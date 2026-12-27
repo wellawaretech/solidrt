@@ -130,3 +130,27 @@ async fn a_build_with_intl_lists_it() {
   // The toLocaleString family stays the engine's with Intl too.
   assert_eq!(sink.captured().log(), "object\ntrue\n1234.5");
 }
+
+/// Says whether the runtime has flux:ssh: the module and its capability.
+const HAS_SSH: &str = r#"
+  let ssh = await import("flux:ssh").catch(() => null)
+  console.log(typeof ssh?.connect)
+  console.log(Flux.capabilities.includes("ssh"))
+"#;
+
+// A build without the `ssh` feature has no module and no capability.
+#[cfg(not(feature = "ssh"))]
+#[tokio::test]
+async fn a_build_without_ssh_has_no_ssh() {
+  let sink = LogSink::new();
+  engine(&sink, Arc::new(Mutex::new(Vec::new()))).eval_source(HAS_SSH).await;
+  assert_eq!(sink.captured().log(), "undefined\nfalse");
+}
+
+#[cfg(feature = "ssh")]
+#[tokio::test]
+async fn a_build_with_ssh_lists_it() {
+  let sink = LogSink::new();
+  engine(&sink, Arc::new(Mutex::new(Vec::new()))).eval_source(HAS_SSH).await;
+  assert_eq!(sink.captured().log(), "function\ntrue");
+}

@@ -240,15 +240,17 @@ name from `Flux.capabilities`, so the app sees the same list on all platforms.
 
 The Android packer and the iOS packer (for the simulator) are available now.
 The other columns show what each packer will declare when it is available. On
-iOS, the texts that ask for the camera and the microphone name the app:
-`<displayName> uses the camera.`
+iOS, the texts that ask for the camera, the microphone and the local network
+name the app: `<displayName> uses the camera.` iOS asks for the local network at
+the first connection to an address there. That connection can fail before the
+user answers, so an app must let the user try again.
 
 | Name | Android | iOS and macOS | Windows (MSIX) | Flatpak | Snap |
 |---|---|---|---|---|---|
 | `camera` | `CAMERA` | `NSCameraUsageDescription`; sandbox `com.apple.security.device.camera` | `webcam` | camera portal | `camera` plug |
 | `microphone` | `RECORD_AUDIO` | `NSMicrophoneUsageDescription`; sandbox `com.apple.security.device.audio-input` | `microphone` | `--socket=pulseaudio` | `audio-record` plug |
 | `haptics` | `VIBRATE` | nothing | nothing | nothing | nothing |
-| `internet` | `INTERNET` | sandbox `com.apple.security.network.client`; iOS nothing | `internetClient` | `--share=network` | `network` plug |
+| `internet` | `INTERNET` | `NSLocalNetworkUsageDescription`; sandbox `com.apple.security.network.client` | `internetClient` | `--share=network` | `network` plug |
 | `wake` | `RECEIVE_BOOT_COMPLETED` | iOS `UIBackgroundModes` `fetch` and `BGTaskSchedulerPermittedIdentifiers` (later); macOS nothing | nothing | nothing | nothing |
 | `exact-wake` | `SCHEDULE_EXACT_ALARM` | nothing | nothing | nothing | nothing |
 | `notify` | `POST_NOTIFICATIONS` | iOS nothing (the app asks for the `UNUserNotificationCenter` authorization when it runs); macOS nothing | nothing | nothing | nothing |

@@ -68,6 +68,7 @@ the runtime modules:
 | `child_process` | `flux:subprocess` |
 | `http` | `flux:http` |
 | `net` | `flux:net` |
+| `ssh2` (npm) | `flux:ssh` |
 | `dialog` (Electron) | `flux:dialog` |
 | `clipboard` (Electron) | `navigator.clipboard` (text, and a PNG image where `Flux.availability("clipboard-image")` is `"available"`) |
 | `Notification` (Electron) | `flux:notify`, on Linux and Android |

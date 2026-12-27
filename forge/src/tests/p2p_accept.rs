@@ -42,7 +42,7 @@ fn closed_by_peer(reason: &[u8]) -> String {
   format!("connection lost: closed by peer: {}", String::from_utf8_lossy(reason))
 }
 
-async fn bind(protocols: &[&str]) -> Endpoint {
+pub(super) async fn bind(protocols: &[&str]) -> Endpoint {
   let alpns = protocols.iter().map(|p| p.as_bytes().to_vec()).collect();
   Endpoint::bind(BindOptions { alpns, ..Default::default() }).await.expect("the endpoint binds")
 }
@@ -51,7 +51,7 @@ fn acceptor(server: &Endpoint, protocol: &str) -> Acceptor {
   server.acceptor(protocol.as_bytes()).expect("a listed protocol")
 }
 
-async fn direct_ticket(server: &Endpoint) -> String {
+pub(super) async fn direct_ticket(server: &Endpoint) -> String {
   let options = TicketOptions { addresses: TicketAddresses::All, ..Default::default() };
   server.ticket(options).await.expect("a ticket")
 }

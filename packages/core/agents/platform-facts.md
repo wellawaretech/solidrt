@@ -79,8 +79,9 @@ haptics is probed once at start, so it is never `"unknown"`.
 `permission(name)` is whether the user allows the app a device. The
 names are `camera`, `microphone`, `exact-wake`, `notify` and `alarm`; any
 other name throws a TypeError.
-Haptics and internet are not permissions: no platform asks the user for
-them. A name the project switched off in `solidrt.uses` is not a
+Haptics and internet are not permissions: no name here reports them. iOS
+asks the user at the first connection to the local network. That connection
+can fail before the user answers, so let the user try again. A name the project switched off in `solidrt.uses` is not a
 permission either: `permission(name)` throws a TypeError on it.
 
 - `"granted"`: the user allowed it. An open is expected to stream.

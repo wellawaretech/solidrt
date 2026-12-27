@@ -344,6 +344,12 @@ Shaped, not started.
   Billing, WorkManager, ...) can be neither dropped nor added per runtime;
   open: what that costs each app, and how per-app configuration such as a
   Firebase project reaches the stock code."
+- **[A project's own Android Player installs beside the stock one](backlog/android-project-player-provider-conflict.md)** [2026-12-27]
+  "The Player APK that `sol android` derives for a project with a custom
+  runtime gets the project's application id and label, but keeps the names
+  that the build made from the old id, such as the authority of androidx's
+  startup provider, so Android refuses to install it on a device that has the
+  stock Player: rename them all, as the pack path does."
 - **[Control-API queries stall after the Android picker returns a pick](backlog/android-query-stall-after-picker.md)** [2026-10-15]
   On the tablet, after a file dialog pick that kept the app behind DocumentsUI
   for minutes, queries to the client (dialog state, debug list, settle) timed
@@ -662,9 +668,9 @@ Shaped, not started.
   draws. Planned, additive - createFont takes a list of styles, each with its
   own face entries in the one faces list, prepareText picks a style by index,
   and the (face, id) pair stays the cell key.
-- **[forge data safety - write_atomic survives a power loss, the fetch cache never serves one user's response to another](backlog/forge-data-safety.md)** [2026-12-19]
-  write_atomic renames its temporary file without syncing it, so on ext4 and
-  f2fs a power loss can leave an empty file where the doc promises the old
+- **[forge data safety - an atomic write survives a power loss, the fetch cache never serves one user's response to another](backlog/forge-data-safety.md)** [2026-12-19]
+  write with atomic renames its temporary file without syncing it, so on ext4
+  and f2fs a power loss can leave an empty file where the doc promises the old
   one; the fetch disk cache keys on the URL alone and ignores credentials and
   Vary, so with ForceCache a response fetched with one user's Authorization is
   served to another request; sync before the rename and key the cache on what
@@ -1235,6 +1241,11 @@ Shaped, not started.
   because its cells are made room for by one eviction and repack after
   another. Below the cap a new style paints in about 0.5 ms, and a growth of
   the atlas costs 5 to 40 ms.
+- **[TextInput - a mode for a password, which hides the text](backlog/text-input-password-mode.md)** [2026-12-27]
+  TextInput draws every value in clear text, and the password hint changes the
+  keyboard only, so an app that asks for a password makes the text transparent
+  and the user sees no sign of what they type; add a mode that draws one dot
+  for each character, with copy and cut off, on the same buffer and caret.
 - **[Center single-line labels by their cap band](backlog/text-label-centering.md)** [2026-09-27]
   Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px
   base, 0 at 14px), because the line leading splits in proportion to ascent
@@ -2519,6 +2530,14 @@ Finished, kept for the reasoning.
   standards/ was named for its contract, so placement was a judgment call; the
   layers are now crate-level siblings standards_plugins/, forge_plugins/ and
   alloy_plugins/, which makes it mechanical.
+- **[flux:ssh - an SSH client in the runtime](done/flux-ssh.md)** [2026-12-27]
+  Done 2026-12-27 - flux:ssh is an SSH client over a forge::ssh core on the
+  russh crate (which the maintainer accepted as an exception to the
+  single-publisher rule), the same on every target - commands and shells in
+  the shape of flux:subprocess, streams in the shape of flux:net, an explicit
+  host key, key generation; write of flux:fs takes private; before, an app
+  reached another machine over SSH only through the ssh program, which iOS
+  forbids and Android does not have.
 - **[flux web standards fidelity - Headers, Request and Response, console, timers, rejection reporting](done/flux-standards-fidelity.md)** [2026-12-21]
   flux's Headers cannot be iterated and refuses the sequence init, Response
   accepts any status and fetch takes no Request, console prints a Map as {}

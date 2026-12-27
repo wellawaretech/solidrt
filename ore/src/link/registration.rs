@@ -175,12 +175,9 @@ pub(crate) mod freedesktop {
     out
   }
 
-  // A config file is replaced whole or not at all: written next to its
-  // place and renamed over it.
-  fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
+  // A config file is replaced whole or not at all.
+  pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    crate::file_replace::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
   }
 }
 

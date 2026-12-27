@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex as SyncMutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use socket2::{Domain, Protocol, SockAddr, Socket, Type};
+use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -109,6 +109,48 @@ pub async fn probe(host: &str, port: u16, timeout_ms: u64) -> Liveness {
 
 #[cfg(feature = "tls")]
 type TlsTcp = TlsStream<TcpStream>;
+
+/// The stream of a `Conn` taken apart (`Conn::take`), its halves joined
+/// again: for a protocol that runs over it.
+pub enum Carrier {
+  Tcp(TcpStream),
+  #[cfg(feature = "tls")]
+  Tls(Box<TlsStream<TcpStream>>),
+}
+
+impl Carrier {
+  /// The remote peer's address. It fails on a socket that is dead.
+  pub fn peer_addr(&self) -> io::Result<SocketAddr> {
+    match self {
+      Carrier::Tcp(tcp) => tcp.peer_addr(),
+      #[cfg(feature = "tls")]
+      Carrier::Tls(tls) => tls.get_ref().0.peer_addr(),
+    }
+  }
+
+  /// Move the socket to the runtime this is called on. A socket belongs to
+  /// the runtime that opened it, and makes no progress while that runtime's
+  /// thread is busy; a TLS session above it moves along unchanged. The error
+  /// is the OS's, and leaves the carrier where it was. Panics outside a
+  /// runtime, as tokio's sockets do.
+  pub fn rehome(&mut self) -> io::Result<()> {
+    match self {
+      Carrier::Tcp(tcp) => rehome(tcp),
+      #[cfg(feature = "tls")]
+      Carrier::Tls(tls) => rehome(tls.get_mut().0),
+    }
+  }
+}
+
+/// Replace `tcp` by the same socket registered with the current runtime. A
+/// tokio socket cannot change its runtime, so this is a second descriptor of
+/// the socket; the first closes here, which the connection does not notice.
+fn rehome(tcp: &mut TcpStream) -> io::Result<()> {
+  let twin: std::net::TcpStream = SockRef::from(&*tcp).try_clone()?.into();
+  twin.set_nonblocking(true)?; // tokio adopts only nonblocking sockets
+  *tcp = TcpStream::from_std(twin)?;
+  Ok(())
+}
 
 /// The read half of a `Conn`: the TCP half, or a half of a split TLS stream.
 enum ReadPart {
@@ -331,6 +373,40 @@ impl Conn {
     } // else a write is in flight; its closed branch drops the half
   }
 
+  /// Take the stream out, for a protocol that runs over it (TLS, SSH). The
+  /// `Conn` is spent: its view ends (a pending read as end-of-stream) and
+  /// its writes fail. Waits for a write in flight to finish first. Fails, and
+  /// takes nothing, on a `Conn` that is closed, half-closed, or whose peer
+  /// ended its side. `api` names the call in the error.
+  pub async fn take(&self, api: &str) -> Result<Carrier, String> {
+    let mut write_slot = self.write.lock().await;
+    let Some(write) = write_slot.take() else {
+      return Err(format!("{api}: {}", self.write_closed()));
+    };
+    let Some(read) = self.read.take() else {
+      *write_slot = Some(write);
+      drop(write_slot);
+      // A close() while the slot was locked could not drop the half.
+      if self.closing.is_closed() {
+        self.release();
+        return Err(format!("{api}: {}", self.write_closed()));
+      }
+      return Err(format!("{api}: the connection's read side has ended"));
+    };
+    // Ends the old view and its writes; the halves are out of their slots
+    // already, so nothing is dropped.
+    self.closing.close();
+    match (read, write) {
+      (ReadPart::Tcp(read), WritePart::Tcp(write)) => {
+        read.reunite(write.into_inner()).map(Carrier::Tcp).map_err(|e| format!("{api}: {e}"))
+      }
+      #[cfg(feature = "tls")]
+      (ReadPart::Tls(read), WritePart::Tls(write)) => Ok(Carrier::Tls(Box::new(read.unsplit(write)))),
+      #[cfg(feature = "tls")]
+      _ => Err(format!("{api}: the connection's halves are of two streams")),
+    }
+  }
+
   fn write_closed(&self) -> String {
     if self.closing.is_closed() {
       self.closing.write_error(CONN_CLOSED)
@@ -428,28 +504,19 @@ pub enum TlsRole {
 
 /// Upgrade an open plain `Conn` to TLS in `role`, and return the new
 /// `Conn`; the handshake is bounded by `timeout_ms`. The old `Conn` is spent
-/// whatever the outcome: its view ends (a pending read as end-of-stream)
-/// and its writes fail. Waits for a write in flight to finish first. Fails
-/// on a `Conn` that is TLS already, closed, half-closed, or whose peer ended
-/// its side.
+/// (`Conn::take`), also when the handshake fails. Fails, and leaves the
+/// `Conn` as it was, on one that is TLS already, closed, half-closed, or
+/// whose peer ended its side.
 #[cfg(feature = "tls")]
 pub async fn start_tls(conn: &Conn, timeout_ms: u64, role: TlsRole) -> Result<Conn, String> {
-  let mut write = conn.write.lock().await;
-  match write.as_ref() {
-    Some(WritePart::Tcp(_)) => {}
-    Some(WritePart::Tls(_)) => return Err("startTls: the connection is TLS already".to_string()),
-    None => return Err(format!("startTls: {}", conn.write_closed())),
+  // Checked before the take, so a TLS connection stays usable.
+  let tls_already = "startTls: the connection is TLS already";
+  if matches!(*conn.write.lock().await, Some(WritePart::Tls(_))) {
+    return Err(tls_already.to_string());
   }
-  let Some(ReadPart::Tcp(read)) = conn.read.take() else {
-    return Err("startTls: the connection's read side has ended".to_string());
+  let Carrier::Tcp(stream) = conn.take("startTls").await? else {
+    return Err(tls_already.to_string());
   };
-  let Some(WritePart::Tcp(write)) = write.take() else {
-    return Err("startTls: the connection's write side has ended".to_string());
-  };
-  // Ends the old view and its writes; the halves are out of their slots
-  // already, so nothing is dropped.
-  conn.closing.close();
-  let stream = read.reunite(write.into_inner()).map_err(|e| e.to_string())?;
   let peer = conn.peer;
   let timeout = Duration::from_millis(timeout_ms);
   let (upgraded, identity) = match role {

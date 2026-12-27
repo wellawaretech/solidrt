@@ -7,7 +7,8 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use super::TempDir;
+use super::fs::next_temporaries;
+use super::{symlink, TempDir};
 use crate::cache::Cache;
 use crate::stream::ByteStream;
 
@@ -69,16 +70,17 @@ async fn wait_for_entry(cache: &Cache, key: &str) -> (Vec<u8>, Vec<u8>) {
   panic!("entry for {key} never committed");
 }
 
-/// The writer's temp file is removed by a background task; wait for the
-/// directory to empty out (bounded), then assert nothing was left behind.
-async fn wait_for_empty(dir: &std::path::Path) {
+/// A background task makes the writer's temp file and removes it. Wait
+/// (bounded) until the directory holds `count` files. A test that waits for
+/// none has to see the temp file first: before it, the directory is empty too.
+async fn wait_for_files(dir: &std::path::Path, count: usize) {
   for _ in 0..200 {
-    if std::fs::read_dir(dir).map(|rd| rd.count()).unwrap_or(0) == 0 {
+    if std::fs::read_dir(dir).map(|rd| rd.count()).unwrap_or(0) == count {
       return;
     }
     tokio::time::sleep(Duration::from_millis(10)).await;
   }
-  panic!("cache dir {} not cleaned up", dir.display());
+  panic!("cache dir {} never held {count} files", dir.display());
 }
 
 #[tokio::test]
@@ -101,6 +103,34 @@ async fn scan_lists_committed_entries() {
   assert!(crate::cache::scan(&tmp.join("missing")).is_empty());
 }
 
+/// What is at a name that a writer tries for its temporary is not followed.
+#[tokio::test]
+async fn a_store_does_not_follow_a_symlink_at_its_temporary_name() {
+  let (tmp, dir) = temp_dir("planted");
+  let cache = Cache::new(dir.clone(), 1024 * 1024);
+  drain(cache.store("k", b"old".to_vec(), body(&[b"old"]))).await;
+  wait_for_entry(&cache, "k").await;
+  let entry = std::fs::read_dir(&dir).expect("the cache").next().expect("the entry").expect("the entry").path();
+  let elsewhere = tmp.join("elsewhere");
+  std::fs::write(&elsewhere, b"theirs").expect("write");
+  for name in next_temporaries(&entry, ore::file_new::MAX_BESIDE_NAMES / 2) {
+    if !symlink(&elsewhere, &name) {
+      return;
+    }
+  }
+  drain(cache.store("k", b"new".to_vec(), body(&[b"new"]))).await;
+  // The entry that is there stays until the new one takes its place.
+  for _ in 0..200 {
+    if wait_for_entry(&cache, "k").await.0 == b"new" {
+      break;
+    }
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+  assert_eq!(wait_for_entry(&cache, "k").await, (b"new".to_vec(), b"new".to_vec()));
+  assert!(!std::fs::symlink_metadata(&entry).expect("meta").is_symlink());
+  assert_eq!(std::fs::read(&elsewhere).expect("read"), b"theirs");
+}
+
 #[tokio::test]
 async fn roundtrip() {
   let (_tmp, dir) = temp_dir("roundtrip");
@@ -120,14 +150,15 @@ async fn roundtrip() {
 async fn no_commit_on_body_error() {
   let (_tmp, dir) = temp_dir("body-error");
   let cache = Cache::new(dir.clone(), 1024 * 1024);
-  let tee = cache.store("k", b"m".to_vec(), failing_body(&[b"partial"]));
-  let (passthrough, errored) = drain(tee).await;
+  let mut tee = cache.store("k", b"m".to_vec(), failing_body(&[b"partial"]));
+  let first = next_chunk(&mut tee).await.expect("first chunk").expect("first chunk ok");
   // The consumer sees exactly what the network delivered, error included.
-  assert_eq!(passthrough, b"partial");
-  assert!(errored);
+  assert_eq!(&first[..], b"partial");
+  wait_for_files(&dir, 1).await;
+  assert_eq!(drain(tee).await, (vec![], true));
 
   // Nothing committed and the temp file is cleaned up.
-  wait_for_empty(&dir).await;
+  wait_for_files(&dir, 0).await;
   assert!(cache.lookup("k").await.is_none());
 }
 
@@ -138,9 +169,10 @@ async fn no_commit_on_abandoned_stream() {
   let mut tee = cache.store("k", b"m".to_vec(), body(&[b"first", b"second"]));
   let first = next_chunk(&mut tee).await.expect("first chunk").expect("first chunk ok");
   assert_eq!(&first[..], b"first");
+  wait_for_files(&dir, 1).await;
   drop(tee);
 
-  wait_for_empty(&dir).await;
+  wait_for_files(&dir, 0).await;
   assert!(cache.lookup("k").await.is_none());
 }
 

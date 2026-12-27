@@ -37,16 +37,21 @@ build-opt:
 # The interpreted wasm lane on a desktop is a cargo line with `wasm` alone
 # (okf/notes/wasm-vs-js-throughput.md). Intl is a standard global the stock
 # runtime has, so it is here too.
-FLUX_FEATURES = --features ktx2,wasm-native,http,p2p,p2p-relay,intl,test
+FLUX_FEATURES = ktx2,wasm-native,http,p2p,p2p-relay,intl,ssh,test
+# flux:test/ssh-server, the SSH server that the tests of this repository log
+# in to. Only the tests need it, so the publish profile leaves it out.
+ifneq ($(PROFILE),release-opt)
+  FLUX_FEATURES := $(FLUX_FEATURES),ssh-test-server
+endif
 
 # fluxrt is the runner a packed flux program ships on: the networking a
 # headless program had before the modules became features (HTTP with TLS,
 # and the p2p endpoint), and Intl: a packed flux program keeps the
 # standard globals it had under `flux`.
-FLUXRT_FEATURES = --features http,p2p,intl
+FLUXRT_FEATURES = --features http,p2p,intl,ssh
 
 flux:
-	cargo build $(CARGO_PROFILE_FLAG) $(FLUX_FEATURES) --bin flux
+	cargo build $(CARGO_PROFILE_FLAG) --features $(FLUX_FEATURES) --bin flux
 	$(call stage-bin,flux)
 
 fluxc:

@@ -122,10 +122,12 @@ export type AppInfo = {
 
 // The purpose string each `uses` name needs on iOS: the iOS column of the
 // declaration table in pack/docs.md. iOS ends an app that opens the camera
-// or the microphone without one.
+// or the microphone without one. It shows the one for the local network at
+// the first connection there, and never in an app that makes none.
 const USAGE_DESCRIPTIONS: Record<string, { key: string; what: string }> = {
   camera: { key: "NSCameraUsageDescription", what: "the camera" },
   microphone: { key: "NSMicrophoneUsageDescription", what: "the microphone" },
+  internet: { key: "NSLocalNetworkUsageDescription", what: "the local network" },
 }
 
 /** A packed app's Info.plist, as a dictionary for plistXml. */

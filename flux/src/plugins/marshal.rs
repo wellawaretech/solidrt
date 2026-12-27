@@ -21,7 +21,7 @@ use rquickjs::{
   qjs, Array, ArrayBuffer, Coerced, Ctx, Exception, FromJs, Function, IntoJs, Object, Promise, TypedArray, Value,
 };
 
-use crate::pending::PendingOps;
+use crate::pending::{Hold, PendingOps};
 use crate::plugins::js_error::JsResult;
 
 /// An optional argument: `opts: OptArg<Object>`, `code: OptArg<u16>`, ...
@@ -234,12 +234,24 @@ pub fn bool_opt<'js>(ctx: &Ctx<'js>, opts: &Object<'js>, key: &str, api: &str) -
   }
 }
 
-/// Bridge a fallible native async op that completes by itself to a JS
-/// promise. The engine is held as work in flight (of `kind`, see
-/// `PendingOps`) from this call until the op ends, and the outcome is wrapped
-/// in `JsResult` (so an `Err(String)` rejects as a clean JS `Error`, with no
-/// `IO Error:` prefix): `Ok(with_in_flight(&ctx, "file", async move {
-/// work().await }))`.
+/// Bridge a fallible native async op to a JS promise. The engine is held by
+/// `hold` until the op ends, and an error of the op rejects as `E` says
+/// (`ThrowJs`).
+pub fn with_hold<T, E, F>(hold: Hold, fut: F) -> Promised<impl Future<Output = JsResult<T, E>>>
+where
+  F: Future<Output = Result<T, E>>,
+{
+  Promised(async move {
+    let r = fut.await;
+    drop(hold);
+    JsResult(r)
+  })
+}
+
+/// `with_hold` for an op that completes by itself. The engine is held as work
+/// in flight (of `kind`, see `PendingOps`) from this call until the op ends,
+/// and an `Err(String)` rejects as a clean JS `Error`, with no `IO Error:`
+/// prefix: `Ok(with_in_flight(&ctx, "file", async move { work().await }))`.
 pub fn with_in_flight<'js, T, F>(
   ctx: &Ctx<'js>,
   kind: &'static str,
@@ -248,12 +260,7 @@ pub fn with_in_flight<'js, T, F>(
 where
   F: Future<Output = Result<T, String>>,
 {
-  let hold = PendingOps::of(ctx).in_flight(kind);
-  Promised(async move {
-    let r = fut.await;
-    drop(hold);
-    JsResult(r)
-  })
+  with_hold(PendingOps::of(ctx).in_flight(kind), fut)
 }
 
 /// `with_in_flight` for an op that waits on the outside world with no bound
@@ -267,12 +274,7 @@ pub fn with_standing<'js, T, F>(
 where
   F: Future<Output = Result<T, String>>,
 {
-  let hold = PendingOps::of(ctx).standing(kind);
-  Promised(async move {
-    let r = fut.await;
-    drop(hold);
-    JsResult(r)
-  })
+  with_hold(PendingOps::of(ctx).standing(kind), fut)
 }
 
 /// One step of a Rust-backed async iterator, returned owned from `next()`:
@@ -325,14 +327,13 @@ pub fn attach_async_iterator<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) -> rquickjs
   define_field(obj, PredefinedAtom::SymbolAsyncIterator, Function::new(ctx.clone(), |this: This<Value<'js>>| this.0)?)
 }
 
-/// Mark a returned promise as handled at the JS-engine level before its result is
-/// read natively through `MaybePromise`/`into_future`. `PromiseFuture::poll`
-/// takes a fast path: when the promise has already settled (e.g. a handler
-/// synchronously returns `Promise.reject(e)`), it reads the result via
-/// `JS_PromiseResult` directly and never calls `.then()`/`.catch()`. QuickJS's
-/// unhandled-rejection tracker only clears when a reaction is attached, so
-/// without this a rejection we genuinely route to `error()` is still reported at
-/// the checkpoint (`plugins/rejections.rs`) as if nobody looked at it.
+/// Mark a returned promise as handled at the JS-engine level, for one whose
+/// result is read natively in a later turn or not at all. The first poll of
+/// `MaybePromise`/`into_future` marks it by itself: it attaches a reaction to
+/// a pending promise, and reads a rejected one through `Promise::result`,
+/// which marks it. Until that poll QuickJS's unhandled-rejection tracker
+/// reports the rejection at the checkpoint (`plugins/rejections.rs`) as if
+/// nobody looked at it.
 ///
 /// The reaction must be a real no-op rejection handler, not `Undefined`:
 /// `.then(_, undefined)` marks this promise handled but yields a derived promise

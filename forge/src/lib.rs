@@ -8,8 +8,8 @@
 //! `header` and `status`, the URL and the `URLSearchParams` list in
 //! `url`, text encoding, the console's counters and text layout), the random source
 //! (`random`), the Web Crypto operations over AWS-LC (`crypto`: digest,
-//! random values and UUIDs, ECDSA P-256 and P-384 and HMAC keys), the
-//! decoders, the
+//! random values and UUIDs, ECDSA P-256 and P-384 and HMAC keys), the SSH
+//! client (`ssh`), the decoders, the
 //! audio mixer (which opens ore's playback device), barcode decoding, the
 //! shared byte-stream primitive, and the logging sink. What reaches the OS
 //! or SDL (anything per platform, any `cfg(target_os)`) is ore's, the OS
@@ -52,6 +52,7 @@ pub mod http;
 pub mod image;
 #[cfg(feature = "intl")]
 pub mod intl;
+mod io_runtime;
 pub mod isolate;
 #[cfg(feature = "ktx2")]
 pub mod ktx2;
@@ -69,6 +70,8 @@ pub mod seek;
 pub mod share;
 pub mod source;
 pub mod sqlite;
+#[cfg(feature = "ssh")]
+pub mod ssh;
 pub mod status;
 pub mod stream;
 pub mod subprocess;

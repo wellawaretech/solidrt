@@ -636,16 +636,25 @@ pub(crate) fn collect_json(read: BodyRead<'_>) -> BodyFuture<'_, JsonValue> {
 /// Return type of the iterator's `next()`: a promise resolving to one step.
 type IterStepFuture = Promised<Pin<Box<dyn Future<Output = StreamStep>>>>;
 
-/// One step of a native byte stream as JS reads it: a failed read is a
-/// `TypeError`, or a "NotReadableError" `DOMException` for a blob over a
-/// file that changed.
-struct StreamStep(Result<Step<JsBytes>, std::io::Error>);
+/// How a failed read of a native byte stream reaches JS: throws it, and
+/// answers the error to return to the engine.
+pub(crate) type ThrowRead = fn(&Ctx<'_>, &std::io::Error) -> rquickjs::Error;
+
+/// A failed read is a `TypeError`, or a "NotReadableError" `DOMException` for
+/// a blob over a file that changed: what a whole-body read of the same stream
+/// gives.
+fn throw_read(ctx: &Ctx<'_>, error: &std::io::Error) -> rquickjs::Error {
+  throw_blob_error(ctx, forge::blob::BlobError::of(error), rquickjs::Exception::throw_type)
+}
+
+/// One step of a native byte stream as JS reads it.
+struct StreamStep(Result<Step<JsBytes>, std::io::Error>, ThrowRead);
 
 impl<'js> IntoJs<'js> for StreamStep {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     match self.0 {
       Ok(step) => step.into_js(ctx),
-      Err(error) => Err(throw_blob_error(ctx, forge::blob::BlobError::of(&error), rquickjs::Exception::throw_type)),
+      Err(error) => Err((self.1)(ctx, &error)),
     }
   }
 }
@@ -660,7 +669,18 @@ pub(crate) fn byte_stream_readable<'js>(
   stream: ByteStream,
   hold: impl Fn() -> Hold + 'static,
 ) -> rquickjs::Result<Object<'js>> {
-  let iter = byte_stream_iterable(ctx, stream, hold)?;
+  byte_stream_readable_with(ctx, stream, hold, throw_read)
+}
+
+/// `byte_stream_readable` for a stream whose errors have a class of their
+/// own: `throw` makes them.
+pub(crate) fn byte_stream_readable_with<'js>(
+  ctx: &Ctx<'js>,
+  stream: ByteStream,
+  hold: impl Fn() -> Hold + 'static,
+  throw: ThrowRead,
+) -> rquickjs::Result<Object<'js>> {
+  let iter = byte_stream_iterable(ctx, stream, hold, throw)?;
   readable_from(ctx, iter)
 }
 
@@ -676,13 +696,13 @@ pub(crate) fn byte_stream_readable<'js>(
 /// pulls; `hold` is taken for each read and released when it lands, so an
 /// abandoned iterator holds nothing. The caller decides its class: a
 /// response body is work in flight, a running child's output or an open
-/// socket's input is standing. A failed read rejects with a `TypeError`,
-/// the text a whole-body read of the same stream gives (a blob's changed
-/// file: a "NotReadableError" `DOMException`).
+/// socket's input is standing. A failed read rejects with what `throw` makes
+/// of it.
 fn byte_stream_iterable<'js>(
   ctx: &Ctx<'js>,
   stream: ByteStream,
   hold: impl Fn() -> Hold + 'static,
+  throw: ThrowRead,
 ) -> rquickjs::Result<Object<'js>> {
   let cell = Rc::new(RefCell::new(Some(stream)));
   // Ended by `return()`: a `next()` in flight at that moment ends now and
@@ -703,14 +723,14 @@ fn byte_stream_iterable<'js>(
           // Take the stream out so no RefCell borrow is held across the await. A
           // concurrent (un-awaited) next() finding it gone just reports done.
           let Some(mut stream) = cell.borrow_mut().take() else {
-            return StreamStep(Ok(Step(None)));
+            return StreamStep(Ok(Step(None)), throw);
           };
           let item = tokio::select! {
             item = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)) => item,
             _ = ended.closed() => None,
           };
           drop(hold);
-          StreamStep(match item {
+          let step = match item {
             Some(Ok(chunk)) => {
               if !ended.is_closed() {
                 *cell.borrow_mut() = Some(stream);
@@ -719,7 +739,8 @@ fn byte_stream_iterable<'js>(
             }
             Some(Err(e)) => Err(e),
             None => Ok(Step(None)),
-          })
+          };
+          StreamStep(step, throw)
         })))
       }
     }),

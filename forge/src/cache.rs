@@ -14,11 +14,11 @@ use futures_core::Stream;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
+use crate::fs::blocking;
 use crate::stream::ByteStream;
 
 /// Guards the header read against a corrupt or foreign file claiming an
@@ -186,43 +186,40 @@ async fn write_entry(
   max_entry_bytes: u64,
   max_bytes: u64,
 ) -> io::Result<()> {
-  tokio::fs::create_dir_all(&dir).await?;
-  // Unique per writer, so concurrent stores of one key cannot corrupt each
-  // other's temp file; the last committed rename wins.
-  static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-  let tmp = dest.with_extension(format!("{}-{}.tmp", std::process::id(), TMP_SEQ.fetch_add(1, Ordering::Relaxed)));
-
-  let result = write_tmp(&tmp, meta, &mut rx, max_entry_bytes).await;
-  match result {
-    Ok(true) => {
-      // Rename over an existing entry; Windows needs the target gone first.
-      if tokio::fs::rename(&tmp, &dest).await.is_err() {
-        let _ = tokio::fs::remove_file(&dest).await;
-        tokio::fs::rename(&tmp, &dest).await?;
-      }
-      evict(&dir, max_bytes).await;
-      Ok(())
-    }
-    Ok(false) => {
-      let _ = tokio::fs::remove_file(&tmp).await;
-      Ok(())
-    }
-    Err(e) => {
-      let _ = tokio::fs::remove_file(&tmp).await;
-      Err(e)
-    }
+  // Its own name for each writer, so concurrent stores of one key cannot
+  // corrupt each other's temporary; the last committed rename wins.
+  let (made_in, beside) = (dir.clone(), dest.clone());
+  let (tmp, file) = blocking(move || {
+    std::fs::create_dir_all(&made_in)?;
+    ore::file_new::create_beside(&beside, ore::file_new::create)
+  })
+  .await?;
+  let mut file = tokio::fs::File::from_std(file);
+  let written = write_tmp(&mut file, meta, &mut rx, max_entry_bytes).await;
+  if !matches!(written, Ok(true)) {
+    // While the file is still open, so no other file can have its number.
+    drop(tmp);
+    return written.map(|_| ());
   }
+  drop(file);
+  blocking(move || {
+    ore::file_replace::replace(tmp.path(), &dest)?;
+    tmp.keep();
+    Ok(())
+  })
+  .await?;
+  evict(&dir, max_bytes).await;
+  Ok(())
 }
 
 /// Returns Ok(true) on a committed body, Ok(false) on an abandoned or
-/// oversized one. The file handle closes on return, before the rename.
+/// oversized one.
 async fn write_tmp(
-  tmp: &Path,
+  file: &mut tokio::fs::File,
   meta: Vec<u8>,
   rx: &mut mpsc::UnboundedReceiver<WriteMsg>,
   max_entry_bytes: u64,
 ) -> io::Result<bool> {
-  let mut file = tokio::fs::File::create(tmp).await?;
   file.write_all(&(meta.len() as u32).to_le_bytes()).await?;
   file.write_all(&meta).await?;
   let mut written: u64 = 0;

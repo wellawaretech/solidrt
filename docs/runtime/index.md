@@ -135,6 +135,7 @@ serve({
 | `flux:http` | HTTP and WebSocket servers, with routing. |
 | `flux:net` | TCP and UDP sockets, and TLS sockets with the `tls` capability. |
 | `flux:p2p` | Direct peer-to-peer connections, with no server between the peers. |
+| `flux:ssh` | Log in to a different computer: run programs there, with their input and output as streams, open a terminal, and connect through it. Refer to [SSH](/runtime/ssh/). |
 | `flux:mdns` | Service discovery on the local network. |
 | `flux:sqlite` | SQLite. It runs on its own thread. |
 | `flux:subprocess` | Start and control processes. |
@@ -584,6 +585,8 @@ stock runtime:
 - `intl`: the `Intl` global for en-US. Without it, `Intl` is not there.
   The `toLocaleString` methods never use their arguments, with or
   without `intl`.
+- `ssh`: `flux:ssh`, the SSH client. It adds approximately 3 MB to the
+  runtime (1.3 MB with gzip).
 
 A runtime that needs fewer capabilities changes the line. The line must
 then name all the features that the runtime keeps:

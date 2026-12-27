@@ -94,11 +94,6 @@ pub use schedule::{request_code, Fire, Record, ScheduledWake};
 const FILE_NAME: &str = "wakes.json";
 /// Where a schedule file that does not parse is moved, beside it.
 const BROKEN_FILE_NAME: &str = "wakes.json.broken";
-/// The file a write goes to before it replaces the schedule's, with the
-/// process id between the two parts, so two processes never write the same
-/// temp file.
-const TEMP_FILE_PREFIX: &str = "wakes.json.";
-const TEMP_FILE_SUFFIX: &str = ".tmp";
 
 /// Why a wake call did not work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -601,13 +596,11 @@ fn arm_one(schedule: &mut Schedule, wake: &ScheduledWake) {
   }
 }
 
-/// Write the schedule to its file: a temp file, then a rename over the
-/// old one. A failure is logged; the schedule in memory stays.
+/// Write the schedule to its file, whole or not at all (`file_replace`). A
+/// failure is logged; the schedule in memory stays.
 fn persist(store: &Store) {
-  let temp = store.dir.join(format!("{TEMP_FILE_PREFIX}{}{TEMP_FILE_SUFFIX}", std::process::id()));
   let written = std::fs::create_dir_all(&store.dir)
-    .and_then(|()| std::fs::write(&temp, store.schedule.encode()))
-    .and_then(|()| std::fs::rename(&temp, store.dir.join(FILE_NAME)));
+    .and_then(|()| crate::file_replace::write(&store.dir.join(FILE_NAME), store.schedule.encode().as_ref()));
   if let Err(e) = written {
     log::warn!("[ore] The wake schedule could not be written to {}: {e}", store.dir.display());
   }

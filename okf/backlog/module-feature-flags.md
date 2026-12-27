@@ -214,6 +214,17 @@ with `default-features = false`; a flux build without it has
 trimmed runtime that lacks it shows only in that `typeof`: the build-time
 check below covers it too.
 
+## ssh
+
+Landed 2026-12-27 with [flux-ssh](../done/flux-ssh.md), born a feature:
+forge's `ssh` owns russh (`forge::ssh`), flux's gates `flux:ssh` and the
+`"ssh"` capability, lattice lists it in `default` and in `go`, and the
+`flux` and `fluxrt` binaries name it. It needs no `tls`: russh runs on the
+AWS-LC that `forge::crypto` brings to every build. Checked: no russh in
+`cargo tree` for lattice with `default-features = false`, and a flux build
+without it has no `"ssh"` capability (`flux/tests/capabilities.rs`). Its
+size is in [runtime-optimization](../horizon/runtime-optimization.md).
+
 ## The build-time check
 
 With the player carrying everything, a trimmed runtime's missing module

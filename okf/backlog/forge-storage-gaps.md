@@ -19,8 +19,9 @@ stands. Durability and the cache key are
    set in one buffer; no row iteration, no `interrupt`, no backup or
    serialize, no interactive transaction (the module doc says so), no user
    functions. A large export or a runaway query has no way out.
-2. **fs** (`forge/src/fs.rs`): `write_atomic`, `rm` and `rename` exist;
-   copy, a temporary file or directory, and a file lock do not.
+2. **fs** (`forge/src/fs.rs`): `write` (with `atomic` and `private`), `rm`
+   and `rename` exist; copy, a temporary file or directory, and a file
+   lock do not.
 3. **Fetch cache** (`forge/src/fetch.rs`: "No freshness model"): a cached
    body is served as long as it is there. No `Cache-Control` max-age, no
    `ETag` or `Last-Modified` revalidation.

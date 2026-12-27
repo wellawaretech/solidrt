@@ -91,7 +91,9 @@ only the instance id and forwards to a free `*_impl` fn. Models:
 `spatial.rs`, `gpu.rs`, `tree.rs`.
 
 `plugins/` holds what the layers share: `js_error.rs` + `marshal.rs` +
-`value.rs` + `seekable.rs`, the marshalling toolkit; `js_source.rs`, the
+`options.rs` + `value.rs` + `seekable.rs`, the marshalling toolkit
+(`options.rs` reads the fields of an options argument, each with a
+`TypeError` that names the call and the field); `js_source.rs`, the
 loader of the per-engine JS sources (below); `events.rs`, the event
 bus mechanism (listener registry, sticky cache, standing hold) with no JS
 surface of its own, which forge plugins and lattice build their `on`/`once`
@@ -260,6 +262,9 @@ assertion. Capture only Rust state; reach the object through `This`. See
 Fallible async work returns a `Promised` future whose `Output` is
 `JsResult<T>` (from `crate::plugins::js_error`), wrapping a `Result<T, String>`.
 The error message becomes a clean JS `Error` inside `JsResult`'s `IntoJs`.
+An error with a class of its own implements `ThrowJs` and travels as the `E` of
+`JsResult<T, E>`; `with_hold` and `writable_to` take it, and
+`byte_stream_readable_with` takes the function that throws a failed read.
 
 Why not return `rquickjs::Error` from the future: a `Promised` future cannot
 capture `Ctx` (the future outlives the closure's borrow), and
@@ -277,7 +282,10 @@ runs on the JS thread with `ctx` in hand, so the rejection is a plain `Error`.
   before the future is built, not inside it; `with_in_flight` and
   `with_standing` (`marshal.rs`) do both for a plain fallible future. A new
   async binding decides its class by one question: does it end without
-  anyone else acting?
+  anyone else acting? Work that waits for an answer of the app is standing
+  meanwhile, and in flight again from the job that settles the answer on
+  (`on_settled`), not from the next poll of its task: a `settle` can end
+  between the two. See `LoginHold` in `forge_plugins/ssh.rs`.
 
 ## Never panic on JS input
 
@@ -290,14 +298,18 @@ from JS.
 
 ## Awaiting a JS promise natively
 
-Before reading a JS-returned promise through `MaybePromise`/`into_future`,
-mark it observed: `PromiseFuture::poll` takes a fast path for already-settled
-promises that never attaches a reaction, so QuickJS's unhandled-rejection
-tracker reports a rejection you are about to handle as if nobody looked at
-it. Attach a real no-op rejection handler (a function) - NOT `undefined`,
-since `.then(_, undefined)` yields a derived promise that re-rejects with the
-same reason and is itself unhandled. See `mark_observed` in
-`forge_plugins/serve.rs`.
+A JS-returned promise read through `MaybePromise`/`into_future` counts as
+handled from the first poll on: `PromiseFuture::poll` attaches a reaction to
+a pending promise, and rquickjs marks a rejected one as handled when it reads
+the result. A promise that is polled in the turn that made it needs nothing.
+
+Call `mark_observed` (`plugins/marshal.rs`) when the first poll can come after
+the turn ends, or not at all: the future waits behind other work, or is
+dropped in a `select`. Until then QuickJS's unhandled-rejection tracker
+reports a rejection you are about to handle as if nobody looked at it. The
+handler it attaches is a real no-op function - NOT `undefined`, since
+`.then(_, undefined)` yields a derived promise that re-rejects with the same
+reason and is itself unhandled.
 
 ## Fire-and-forget callbacks
 

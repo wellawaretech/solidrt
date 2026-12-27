@@ -66,7 +66,7 @@ jobs:
       # workspace build carries them through lattice; flux's own are named
       # so its gui video plugin and texture marshalling compile here too.
       - name: Check
-        run: cargo check --workspace --all-targets --features flux/video,flux/ktx2,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay,flux/intl
+        run: cargo check --workspace --all-targets --features flux/video,flux/ktx2,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay,flux/intl,flux/ssh,flux/ssh-test-server
 
       # A runtime that trims lattice's capabilities (default-features =
       # false) must still build: every cfg a feature gates is checked here,
@@ -74,14 +74,15 @@ jobs:
       - name: Check without capabilities
         run: cargo check -p lattice --no-default-features
       # ... and links none of a trimmed capability's crates: here Intl's
-      # formatters and zone rules (ICU4X's locale core stays, under url).
+      # formatters and zone rules (ICU4X's locale core stays, under url), and
+      # the SSH library with its keys.
       # The tree goes to a file first, so a failing cargo tree fails the step
       # instead of reading as an empty match.
-      - name: No Intl without the feature
+      - name: No Intl and no SSH without the feature
         run: |
           cargo tree -p lattice --no-default-features -e normal --prefix none > lattice-trimmed-tree.txt
-          if grep -E '^(icu_datetime|icu_time|icu_calendar|icu_plurals|icu_decimal|icu_locale|icu_locale_fallback|icu_pattern|fixed_decimal|jiff) ' lattice-trimmed-tree.txt; then
-            echo "A lattice build without intl links the crates above"
+          if grep -E '^(icu_datetime|icu_time|icu_calendar|icu_plurals|icu_decimal|icu_locale|icu_locale_fallback|icu_pattern|fixed_decimal|jiff|russh|ssh-key) ' lattice-trimmed-tree.txt; then
+            echo "A lattice build without intl and ssh links the crates above"
             exit 1
           fi
 
@@ -99,7 +100,7 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
-        run: cargo test --workspace --exclude forge --no-fail-fast --features flux/video-encode,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay,flux/intl
+        run: cargo test --workspace --exclude forge --no-fail-fast --features flux/video-encode,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay,flux/intl,flux/ssh
 
       # `go` is not a default feature, so the step above compiles none of the
       # client-only code - including lattice's app-store and dev-server-tunnel
@@ -155,15 +156,32 @@ jobs:
 
       # One test at a time: the worker tests measure real sleeps against the
       # clock, and on a shared 3-core macOS runner 132 parallel tests made
-      # the worker wake 58 ms late. The whole suite takes ~9 s serially.
+      # the worker wake 58 ms late. The whole suite takes ~3 min serially,
+      # half a minute of it forge::ssh (large RSA keys in a debug build).
       # Twice for forge::wasm: with `wasm-native` the tests run on wasmtime
       # (the native lane), with `wasm` alone on wasmi (the lane the 32-bit and
       # iOS builds ship), so both engines meet the same contract on every
       # platform.
       - name: Test forge
-        run: cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
+        run: cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl,ssh -- --test-threads=1
       - name: Test forge, interpreted wasm lane
-        run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
+        run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode,intl,ssh -- --test-threads=1
+
+      # forge::ssh against an OpenSSH and a Dropbear server, both pinned: the
+      # tests above log in to a server made with forge's own SSH library, and
+      # two sides that share a mistake agree. One platform: what differs from
+      # server to server is the protocol, not the machine under it.
+      - name: Start the SSH servers
+        if: matrix.platform == 'linux'
+        run: .github/scripts/ssh-test-servers.sh
+      - name: Test forge::ssh against them
+        if: matrix.platform == 'linux'
+        # A filter that finds no test passes, so the last line looks for some.
+        # `shell: bash` also fails the step when cargo in the pipe does.
+        shell: bash
+        run: |
+          cargo test -p forge --lib --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl,ssh -- --ignored ssh::real --test-threads=1 | tee "$RUNNER_TEMP/ssh-real.txt"
+          grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/ssh-real.txt"
 
       # ore, the OS layer under forge, built here already: its per-platform
       # code (the signal sources and their default action among it) on each
@@ -219,10 +237,10 @@ jobs:
         uses: ./.github/actions/linux-system-deps
 
       - name: Test flux
-        run: cargo test -p flux --lib --features test,http,intl
-      # A build without a capability (default features: no `intl`) has none
-      # of it: no Intl global, no capability name.
-      - name: Test flux without intl
+        run: cargo test -p flux --lib --features test,http,intl,ssh
+      # A build without a capability (default features: no `intl`, no
+      # `ssh`) has none of it: no Intl global, no module, no capability name.
+      - name: Test flux without capabilities
         run: cargo test -p flux --test capabilities
       # Ubuntu 24.04 restricts unprivileged user namespaces through
       # AppArmor (actions/runner-images#10443; the image change that would
@@ -235,7 +253,8 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Intl and Date agree on the local zone (per zone through TZ on Unix,
       # the present moment in the system zone on Windows), and ore's system
-      # zone fact on this OS (ore's other tests run on Linux only).
+      # zone fact on this OS (ore's other tests run in `check` on Linux
+      # x64 and in test-forge elsewhere).
       - name: Test Intl against Date
         run: cargo test -p flux --features intl --test intl_zone
       - name: Test the time zone fact
@@ -361,6 +380,7 @@ jobs:
         run: |
           bun packages/cli/src/main.ts test --only app
           bun packages/cli/src/main.ts test --only app examples/reading-list
+          bun packages/cli/src/main.ts test --only app examples/ssh
 
       # `sol run` stops whole, its dev client included: the one job with a
       # client staged. The file runs on the flux binary (the server's
@@ -483,13 +503,13 @@ jobs:
       # Mac hardware): okf/backlog/live-player-tests-virtual-clock.md.
       - name: Test forge
         run: >-
-          cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
+          cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl,ssh -- --test-threads=1
           --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
           --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
       - name: Test forge, interpreted wasm lane
         if: ${{ !cancelled() }}
         run: >-
-          cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
+          cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode,intl,ssh -- --test-threads=1
           --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
           --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
 
@@ -499,8 +519,8 @@ jobs:
 
       - name: Test flux
         if: ${{ !cancelled() }}
-        run: cargo test -p flux --lib --features test,http,intl
-      - name: Test flux without intl
+        run: cargo test -p flux --lib --features test,http,intl,ssh
+      - name: Test flux without capabilities
         if: ${{ !cancelled() }}
         run: cargo test -p flux --test capabilities
       - name: Test Intl against Date

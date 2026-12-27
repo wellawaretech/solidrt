@@ -1222,6 +1222,33 @@ impl Stream {
     }
   }
 
+  /// Take the stream out, for a protocol that runs over it (SSH). The
+  /// `Stream` is spent: its view ends (a pending read as end-of-stream) and
+  /// its writes fail. Waits for a write in flight to finish first. Fails, and
+  /// takes nothing, on a `Stream` that is closed, finished, or whose peer
+  /// ended its side. `api` names the call in the error. The connection's own
+  /// tasks stay on the runtime of its endpoint.
+  pub async fn take_io(&self, api: &str) -> Result<ConnIo, String> {
+    let mut send_slot = self.send.lock().await;
+    let Some(send) = send_slot.take() else {
+      return Err(format!("{api}: {}", self.write_closed()));
+    };
+    let Some(recv) = self.recv.take() else {
+      *send_slot = Some(send);
+      drop(send_slot);
+      // A close() while the slot was locked could not end the half.
+      if self.closing.is_closed() {
+        self.release();
+        return Err(format!("{api}: {}", self.write_closed()));
+      }
+      return Err(format!("{api}: the stream's read side has ended"));
+    };
+    // Ends the old view and its writes; the halves are out of their slots
+    // already, so nothing is dropped.
+    self.closing.close();
+    Ok(ConnIo { conn: self.conn.clone(), io: tokio::io::join(recv, SendHalf(send)) })
+  }
+
   /// The remote peer's endpoint id.
   pub fn remote_id(&self) -> String {
     self.conn.remote_id().to_string()
@@ -1286,14 +1313,20 @@ impl tokio::io::AsyncWrite for SendHalf {
 
 /// One connection as a tokio byte duplex: the joined recv/send halves of its
 /// first bi-stream, holding the `Connection` so the QUIC connection lives
-/// exactly as long as the io handle. Built by `Endpoint::connect_io` and `Acceptor::next_io`; its errors
-/// carry their causes, as a `Stream`'s do.
+/// exactly as long as the io handle. Built by `Endpoint::connect_io`,
+/// `Acceptor::next_io` and `Stream::take_io`; its errors carry their causes,
+/// as a `Stream`'s do.
 pub struct ConnIo {
   conn: Connection,
   io: tokio::io::Join<RecvHalf, SendHalf>,
 }
 
 impl ConnIo {
+  /// The remote peer's endpoint id.
+  pub fn remote_id(&self) -> String {
+    self.conn.remote_id().to_string()
+  }
+
   /// A future resolving once the QUIC connection fully closes (peer close or
   /// idle timeout). Await it after the io has been consumed and served: bytes
   /// written to QUIC are only guaranteed delivery while a connection handle is

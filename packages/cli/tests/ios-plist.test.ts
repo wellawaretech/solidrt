@@ -84,7 +84,9 @@ test("an app's Info.plist carries its identity and the purpose strings its uses 
   expect(info.CFBundleShortVersionString).toBe("1.2.0")
   expect(info.MinimumOSVersion).toBe("17.0")
   expect(info.NSCameraUsageDescription).toBe("Example & Co uses the camera.")
+  expect(info.NSLocalNetworkUsageDescription).toBe("Example & Co uses the local network.")
   expect(info.NSMicrophoneUsageDescription).toBe(undefined)
+  expect(appInfo({ ...app, uses: ["camera"] }).NSLocalNetworkUsageDescription).toBe(undefined)
 })
 
 test("the asset catalog's keys join the Info.plist", () => {

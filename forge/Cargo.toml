@@ -77,6 +77,15 @@ p2p = ["tls", "dep:iroh", "dep:netwatch"]
 # a peer itself. Not a cargo default (it pulls the relay's HTTP server
 # stack); lattice's default set turns it on. See okf/done/video-encode.md.
 p2p-relay = ["tls", "dep:iroh-relay", "dep:iroh-base", "dep:netwatch"]
+# forge::ssh (flux:ssh): the SSH client over russh, with key generation and
+# reading; the pkcs8 feature reads the envelope of an encrypted key before
+# russh decrypts it. Not a cargo default. See okf/done/flux-ssh.md.
+ssh = ["dep:russh", "pkcs8/encryption"]
+# forge::ssh::test_server: the SSH server in this process that the tests run
+# against, forge's own and those of a crate that marshals forge::ssh. Acts
+# only with `ssh`. No shipped binary has it: flux/Makefile turns it on for a
+# `flux` that is not built with the publish profile.
+ssh-test-server = []
 # forge::ktx2: compressed textures - KTX2 files of Basis Universal texel data
 # transcoded to the device's block format (ETC2, BC7), and the encoder that
 # bakes them. The vendored Basis Universal (forge/vendor/basis_universal, a
@@ -122,6 +131,10 @@ intl = [
   "dep:zerotrie",
   "dep:jiff",
 ]
+
+[[example]]
+name = "wasm_inspect"
+required-features = ["wasm"]
 
 [dependencies]
 log = { workspace = true }
@@ -246,6 +259,24 @@ iroh-base = { version = "=1.7.0", default-features = false, features = ["key"], 
 # declares the crate; `server` is the HTTP relay, and the metrics and ring
 # TLS it implies are what iroh picks for the client half too.
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"], optional = true }
+# The SSH protocol behind `ssh` (forge::ssh), on AWS-LC like forge::crypto. A
+# named exception to the rule against single-publisher crates
+# (okf/done/flux-ssh.md, "The library"): bump it at each of its advisories
+# (.github/TOOLCHAIN.md). The feature list leaves out compression, CBC, DSA
+# and the pre-release algorithms; `kex-dh` and `hash-sha1` serve only the
+# older names that an app lists itself (forge::ssh::algorithms).
+russh = { version = "=0.67.1", default-features = false, features = [
+  "aws-lc-rs",
+  "cipher-aes-ctr",
+  "cipher-aes-gcm",
+  "kex-ecdh",
+  "kex-mlkem",
+  "kex-dh",
+  "key-ecdsa",
+  "key-rsa",
+  "key-encryption",
+  "hash-sha1",
+], optional = true }
 # Cross-platform PATH lookup for the subprocess `which` (handles Windows PATHEXT).
 which = "=8.0.7"
 # UDP socket options the flux:net multicast beacon needs (SO_REUSEADDR/REUSEPORT)
@@ -357,3 +388,5 @@ cmake = "=0.1.58"
 [dev-dependencies]
 # The HTTP/2 server of the fetch tests: an HTTP/2 host takes no per-host slot.
 hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
+# A clock that the tests of a timer move themselves (forge::ssh).
+tokio = { workspace = true, features = ["test-util"] }

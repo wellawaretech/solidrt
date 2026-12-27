@@ -112,8 +112,7 @@ impl<T> BoundedWrite<T> {
     WRITE_MAX_BYTES
   }
 
-  /// The stream beneath (flux:net's start of TLS takes it back).
-  #[cfg(any(feature = "tls", test))]
+  /// The stream beneath (`net::Conn::take` takes it back).
   pub(crate) fn into_inner(self) -> T {
     self.inner
   }

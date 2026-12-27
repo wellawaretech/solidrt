@@ -4,9 +4,9 @@
 //
 // One versioned struct holds everything the dev client remembers across runs;
 // add fields here as more state needs persisting. Writers should load(), mutate,
-// then save() so concurrent fields are not clobbered. Saves are atomic (write a
-// temp file, then rename over the target) so a crash mid-write never leaves a
-// half-written config behind.
+// then save() so concurrent fields are not clobbered. Saves are atomic
+// (ore::file_replace), so a crash mid-write never leaves a half-written config
+// behind.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -53,8 +53,7 @@ pub fn load() -> Config {
   }
 }
 
-/// Persist the config via a temp-file-then-rename so the target is never seen
-/// half-written.
+/// Persist the config, so that the file is never seen half-written.
 pub fn save(config: &Config) {
   let Some(path) = config_path() else { return };
   let json = match serde_json::to_vec_pretty(config) {
@@ -64,13 +63,8 @@ pub fn save(config: &Config) {
       return;
     }
   };
-  let tmp = path.with_extension("json.tmp");
-  if let Err(e) = std::fs::write(&tmp, &json) {
+  if let Err(e) = ore::file_replace::write(&path, &json) {
     log::warn!("[sgo] config write failed: {e}");
-    return;
-  }
-  if let Err(e) = std::fs::rename(&tmp, &path) {
-    log::warn!("[sgo] config rename failed: {e}");
   }
 }
 

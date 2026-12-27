@@ -12,12 +12,8 @@
 //! source that cannot seek (an HTTP 200, a chunked feed) refuses a restart
 //! with `Unsupported`; a forward skip on it is always read through.
 //!
-//! Producers run on one lazily started I/O runtime: a current_thread runtime
-//! on its own thread, alive for the process. Not the host's runtime: the flux
-//! binaries run current_thread on the JS thread, and a producer awaiting a
-//! socket must not share it. Because the runtime is never dropped, a
-//! cancelled name lookup (getaddrinfo on tokio's blocking pool) cannot hang a
-//! close.
+//! Producers run on the forge I/O runtime (`crate::io_runtime`), not the
+//! host's: a producer awaiting a socket must not share the JS thread.
 //!
 //! Reconnects belong to the pump: on a seekable source any transport error,
 //! early end or stall reopens the producer at the offset reached, under a
@@ -45,11 +41,14 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+#[cfg(feature = "http")]
+use std::sync::OnceLock;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::io_runtime;
 #[cfg(feature = "http")]
 use crate::stream::to_byte_stream;
 use crate::stream::ByteStream;
@@ -248,7 +247,7 @@ impl Reader {
       cancel: CancellationToken::new(),
       ring_bytes,
     });
-    io_runtime().spawn(pump(shared.clone(), producer));
+    io_runtime::handle().spawn(pump(shared.clone(), producer));
     Reader { shared, pos: 0 }
   }
 
@@ -410,25 +409,6 @@ impl Handle {
 }
 
 // --- The pump ---
-
-/// The forge I/O runtime: started on first use, on its own thread, never
-/// dropped.
-fn io_runtime() -> &'static tokio::runtime::Handle {
-  static HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-  HANDLE.get_or_init(|| {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-      .name("forge-io".into())
-      .spawn(move || {
-        let runtime =
-          tokio::runtime::Builder::new_current_thread().enable_all().build().expect("build the forge I/O runtime");
-        let _ = tx.send(runtime.handle().clone());
-        runtime.block_on(std::future::pending::<()>());
-      })
-      .expect("spawn the forge I/O thread");
-    rx.recv().expect("the forge I/O runtime reports its handle")
-  })
-}
 
 async fn pump(shared: Arc<Shared>, mut producer: impl Producer) {
   loop {

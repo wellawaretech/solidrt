@@ -11,6 +11,8 @@ use crate::net::*;
 use crate::stream::ByteStream;
 use crate::tls::*;
 
+use super::net::{assert_a_banner_survives_the_move, assert_runs_while_the_host_is_blocked, echo_server, BannerServer};
+
 // The fixtures and how they were made: data/tls/README.md. The fetch tests
 // use them too.
 pub(super) const CA: &[u8] = include_bytes!("data/tls/ca.pem");
@@ -25,7 +27,7 @@ pub(super) const SELF_SIGNED_PIN: &str = include_str!("data/tls/self-signed.pin"
 
 /// How long a test waits for something that must not happen.
 const QUIET_MS: u64 = 300;
-const CONNECT_MS: u64 = 5000;
+pub(super) const CONNECT_MS: u64 = 5000;
 
 async fn next_chunk(stream: &mut ByteStream) -> Result<Option<Vec<u8>>, String> {
   match poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
@@ -53,7 +55,7 @@ pub(super) fn server_config_of(cert: &[u8], key: &[u8], client_auth: ClientAuth,
   .expect("server config")
 }
 
-fn private_ca_client() -> ClientOptions {
+pub(super) fn private_ca_client() -> ClientOptions {
   ClientOptions { ca_certs: vec![CA.to_vec()], ..Default::default() }
 }
 
@@ -327,11 +329,15 @@ async fn start_tls_ends_a_pending_read_as_end_of_stream() {
 #[tokio::test]
 async fn start_tls_refuses_a_tls_or_half_closed_conn() {
   let server = server_config_of(SERVER, SERVER_KEY, ClientAuth::None, &[]);
-  let (client, _server, _listener) = handshake(server, &private_ca_client(), "localhost").await;
+  let (client, server, _listener) = handshake(server, &private_ca_client(), "localhost").await;
   let client = client.expect("client handshake");
   let config = client_config(&private_ca_client()).expect("client config");
   let err = start_tls(&client, CONNECT_MS, as_client(config.clone(), "localhost")).await.err().expect("refused");
   assert!(err.contains("TLS already"), "{err}");
+  // The refusal leaves the TLS connection as it was.
+  client.write(b"still here".to_vec()).await.expect("write");
+  let server = server.expect("accepted conn");
+  assert_eq!(soon(next_chunk(&mut server.readable())).await, Ok(Some(b"still here".to_vec())));
 
   let listener = listen("127.0.0.1", 0).await.expect("listen");
   let (plain, _peer) = tokio::join!(connect("127.0.0.1", port_of(&listener), CONNECT_MS), listener.accept());
@@ -371,6 +377,25 @@ async fn start_tls_upgrades_both_sides_of_a_plain_connection() {
     assert!(old.write(b"x".to_vec()).await.is_err(), "the old Conn is spent");
     assert_eq!(soon(next_chunk(&mut old.readable())).await, Ok(None));
   }
+}
+
+#[test]
+fn a_moved_tls_stream_runs_while_the_host_is_blocked() {
+  let server = server_config_of(SERVER, SERVER_KEY, ClientAuth::None, &[]);
+  let port = echo_server(listen_tls("127.0.0.1", 0, server));
+  let config = client_config(&private_ca_client()).expect("client config");
+  let name = server_name("localhost").expect("name");
+  assert_runs_while_the_host_is_blocked(connect_tls("127.0.0.1", port, CONNECT_MS, config, name, None));
+}
+
+#[test]
+fn a_banner_in_a_tls_stream_survives_the_move() {
+  let config = server_config_of(SERVER, SERVER_KEY, ClientAuth::None, &[]);
+  let server = BannerServer::start(listen_tls("127.0.0.1", 0, config));
+  let port = server.port;
+  let config = client_config(&private_ca_client()).expect("client config");
+  let name = server_name("localhost").expect("name");
+  assert_a_banner_survives_the_move(server, connect_tls("127.0.0.1", port, CONNECT_MS, config, name, None));
 }
 
 // ---- generated certificates --------------------------------------------------

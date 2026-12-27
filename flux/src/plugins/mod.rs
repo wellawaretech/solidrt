@@ -15,6 +15,8 @@ pub mod events;
 pub mod js_error;
 pub(crate) mod js_source;
 pub mod marshal;
+#[cfg(feature = "ssh")]
+pub(crate) mod options;
 pub(crate) mod rejections;
 pub mod seekable;
 pub mod value;
@@ -82,6 +84,12 @@ pub(crate) async fn init_context(
   resolver.add_module("flux:net");
   loader.add_module("flux:net", crate::forge_plugins::net::NetModule);
 
+  #[cfg(feature = "ssh")]
+  {
+    resolver.add_module("flux:ssh");
+    loader.add_module("flux:ssh", crate::forge_plugins::ssh::SshModule);
+  }
+
   resolver.add_module("flux:mdns");
   loader.add_module("flux:mdns", crate::forge_plugins::mdns::MdnsModule);
 
@@ -128,6 +136,11 @@ pub(crate) async fn init_context(
   {
     resolver.add_module(crate::test_plugins::MODULE_NAME);
     loader.add_module(crate::test_plugins::MODULE_NAME, crate::test_plugins::TestModule);
+  }
+  #[cfg(feature = "ssh-test-server")]
+  {
+    resolver.add_module(crate::test_plugins::ssh_server::MODULE_NAME);
+    loader.add_module(crate::test_plugins::ssh_server::MODULE_NAME, crate::test_plugins::ssh_server::SshServerModule);
   }
   #[cfg(all(feature = "test", feature = "gui"))]
   {
@@ -292,6 +305,8 @@ const BASE_CAPABILITIES: &[&str] = &[
   "p2p",
   #[cfg(feature = "p2p-relay")]
   "p2p-relay",
+  #[cfg(feature = "ssh")]
+  "ssh",
   "process",
   "path",
   "subprocess",

@@ -1,8 +1,10 @@
-use std::future::poll_fn;
+use std::future::{poll_fn, Future};
 use std::time::Duration;
 
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+use crate::io_runtime;
 use crate::net::*;
 use crate::stream::ByteStream;
 
@@ -201,4 +203,261 @@ async fn dropping_the_read_view_keeps_the_half_and_keeps_writing() {
   // close() releases it: a new view ends at once.
   client.close();
   assert!(matches!(soon(next_chunk(&mut client.readable())).await, Ok(None)));
+}
+
+// ---- a Conn taken apart -----------------------------------------------------
+
+/// A plain connection over loopback: the client's end and the server's.
+async fn pair() -> (Conn, Conn) {
+  let listener = listen("127.0.0.1", 0).await.expect("listen");
+  let port = listener.local_addr().expect("bound address").port();
+  let (client, server) = tokio::join!(connect("127.0.0.1", port, 1000), listener.accept());
+  (client.expect("connect"), server.expect("accept").expect("accepted conn"))
+}
+
+#[tokio::test]
+async fn take_gives_the_stream_and_spends_the_conn() {
+  let (client, server) = pair().await;
+  let mut view = client.readable();
+  // The app's read is still pending when the stream is taken.
+  let (pending, taken) = soon(async { tokio::join!(next_chunk(&mut view), client.take("take")) }).await;
+  assert_eq!(pending, Ok(None));
+  let Ok(Carrier::Tcp(mut stream)) = taken else { panic!("a plain connection gives its TCP stream") };
+  assert_eq!(client.write(b"x".to_vec()).await, Err("connection is closed".to_string()));
+  assert_eq!(client.take("again").await.err().as_deref(), Some("again: connection is closed"));
+
+  stream.write_all(b"up").await.expect("write");
+  assert_eq!(soon(next_chunk(&mut server.readable())).await, Ok(Some(b"up".to_vec())));
+  server.write(b"down".to_vec()).await.expect("answer");
+  let mut answer = [0u8; 4];
+  soon(stream.read_exact(&mut answer)).await.expect("read");
+  assert_eq!(&answer, b"down");
+}
+
+#[tokio::test]
+async fn take_waits_for_a_write_in_flight() {
+  /// More than the socket buffers of both ends hold, so the write is still
+  /// in flight when the take starts.
+  const BYTES: usize = 32 * 1024 * 1024;
+  let (client, server) = pair().await;
+  let mut from_client = server.readable();
+  let drained = async {
+    let mut got = 0;
+    while got < BYTES {
+      got += soon(next_chunk(&mut from_client)).await.expect("read").expect("the write goes on").len();
+    }
+    got
+  };
+  let (written, taken, got) = tokio::join!(client.write(vec![7u8; BYTES]), client.take("take"), drained);
+  assert_eq!(written, Ok(()));
+  assert!(taken.is_ok());
+  assert_eq!(got, BYTES);
+}
+
+#[tokio::test]
+async fn a_refused_take_takes_nothing() {
+  // Half-closed: the reads go on.
+  let (client, server) = pair().await;
+  client.close_write().await.expect("half-close");
+  assert_eq!(client.take("take").await.err().as_deref(), Some("take: write side is closed"));
+  server.write(b"answer".to_vec()).await.expect("answer");
+  assert_eq!(soon(next_chunk(&mut client.readable())).await, Ok(Some(b"answer".to_vec())));
+
+  // The peer ended its side: the writes go on.
+  let (client, server) = pair().await;
+  server.close_write().await.expect("half-close");
+  assert_eq!(soon(next_chunk(&mut client.readable())).await, Ok(None));
+  let refused = client.take("take").await.err();
+  assert_eq!(refused.as_deref(), Some("take: the connection's read side has ended"));
+  client.write(b"still here".to_vec()).await.expect("write");
+  assert_eq!(soon(next_chunk(&mut server.readable())).await, Ok(Some(b"still here".to_vec())));
+}
+
+/// The half a refused take puts back does not outlive a `close()` that found
+/// its slot locked: the peer sees the end while the `Conn` is still held.
+#[test]
+fn a_close_during_a_refused_take_ends_the_connection() {
+  /// The two calls meet in a window of some instructions, so they are tried
+  /// often, the close a little later each time.
+  const ROUNDS: usize = 1000;
+  const MAX_DELAY_SPINS: usize = 200;
+  let host = host();
+  for round in 0..ROUNDS {
+    let (client, server) = host.block_on(async {
+      let (client, server) = pair().await;
+      server.close_write().await.expect("half-close");
+      assert_eq!(soon(next_chunk(&mut client.readable())).await, Ok(None));
+      (client, server)
+    });
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+      scope.spawn(|| {
+        start.wait();
+        for _ in 0..round % MAX_DELAY_SPINS {
+          std::hint::spin_loop();
+        }
+        client.close();
+      });
+      start.wait();
+      assert!(host.block_on(client.take("take")).is_err());
+    });
+    let end = host.block_on(async { soon(next_chunk(&mut server.readable())).await });
+    assert_eq!(end, Ok(None), "round {round}");
+    drop(client);
+  }
+}
+
+/// An echo server on a thread and runtime of its own, for one connection to
+/// the listener `listen` binds; the port it is on.
+pub(super) fn echo_server(listen: impl Future<Output = Result<Listener, String>> + Send + 'static) -> u16 {
+  let (tx, rx) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    host().block_on(async {
+      let listener = listen.await.expect("listen");
+      tx.send(listener.local_addr().expect("bound address").port()).expect("report the port");
+      let Ok(Some(conn)) = listener.accept().await else { return };
+      let mut incoming = conn.readable();
+      while let Ok(Some(chunk)) = next_chunk(&mut incoming).await {
+        if conn.write(chunk).await.is_err() {
+          break;
+        }
+      }
+    });
+  });
+  rx.recv().expect("the echo server is up")
+}
+
+/// A runtime as the `flux` binary, an isolate and the windowless host have
+/// it: nothing on it runs while its thread is busy.
+pub(super) fn host() -> tokio::runtime::Runtime {
+  tokio::runtime::Builder::new_current_thread().enable_all().build().expect("build the host's runtime")
+}
+
+/// Open a connection to an echo server on a `host`, move its stream to the
+/// I/O runtime, and use it there while the host's thread is blocked.
+pub(super) fn assert_runs_while_the_host_is_blocked(connect: impl Future<Output = Result<Conn, String>>) {
+  /// Wide enough for a loaded machine; a stream that is still the host's
+  /// makes no progress at all.
+  const BUDGET: Duration = Duration::from_secs(5);
+  let host = host();
+  let mut carrier = host.block_on(async {
+    let conn = connect.await.expect("connect");
+    // Used here first, so the socket is known to the host's runtime.
+    conn.write(b"host".to_vec()).await.expect("write");
+    assert_eq!(soon(next_chunk(&mut conn.readable())).await, Ok(Some(b"host".to_vec())));
+    conn.take("take").await.expect("take")
+  });
+  let (tx, rx) = std::sync::mpsc::channel();
+  io_runtime::handle().spawn(async move {
+    carrier.rehome().expect("rehome");
+    match carrier {
+      Carrier::Tcp(stream) => round_trips(stream).await,
+      #[cfg(feature = "tls")]
+      Carrier::Tls(stream) => round_trips(*stream).await,
+    }
+    let _ = tx.send(());
+  });
+  rx.recv_timeout(BUDGET).expect("the round trips end while the host's thread is blocked");
+  drop(host);
+}
+
+/// A server that speaks once and first, as SSH's do, on a thread and
+/// runtime of its own, for one connection to the listener `listen` binds.
+pub(super) struct BannerServer {
+  pub(super) port: u16,
+  go: std::sync::mpsc::Sender<()>,
+  sent: std::sync::mpsc::Receiver<()>,
+}
+
+const BANNER: &[u8] = b"SSH-2.0-test\r\n";
+
+impl BannerServer {
+  pub(super) fn start(listen: impl Future<Output = Result<Listener, String>> + Send + 'static) -> BannerServer {
+    let (port_tx, port_rx) = std::sync::mpsc::channel();
+    let (go, on_go) = std::sync::mpsc::channel();
+    let (on_sent, sent) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+      host().block_on(async {
+        let listener = listen.await.expect("listen");
+        port_tx.send(listener.local_addr().expect("bound address").port()).expect("report the port");
+        let Ok(Some(conn)) = listener.accept().await else { return };
+        on_go.recv().expect("the client is connected");
+        conn.write(BANNER.to_vec()).await.expect("write the banner");
+        on_sent.send(()).expect("report the banner");
+        // Nothing more, and the connection open, until the client is gone.
+        let _ = next_chunk(&mut conn.readable()).await;
+      });
+    });
+    BannerServer { port: port_rx.recv().expect("the banner server is up"), go, sent }
+  }
+
+  /// Send the banner, and wait until it is on its way.
+  fn speak(&self) {
+    self.go.send(()).expect("the server waits for the word");
+    self.sent.recv().expect("the banner is sent");
+  }
+}
+
+/// Open a connection to `server` on a `host`, let the banner come in
+/// unread, and only then move the stream: the I/O runtime has to find bytes
+/// that no new event of the socket announces.
+pub(super) fn assert_a_banner_survives_the_move(
+  server: BannerServer,
+  connect: impl Future<Output = Result<Conn, String>>,
+) {
+  /// Wide enough for a loaded machine.
+  const BUDGET: Duration = Duration::from_secs(5);
+  let host = host();
+  let conn = host.block_on(connect).expect("connect");
+  server.speak();
+  let mut carrier = host.block_on(async {
+    let mut carrier = conn.take("take").await.expect("take");
+    let socket = match &mut carrier {
+      Carrier::Tcp(stream) => stream,
+      #[cfg(feature = "tls")]
+      Carrier::Tls(stream) => stream.get_mut().0,
+    };
+    // Looked at and left there: it is in the socket now.
+    soon(socket.peek(&mut [0u8])).await.expect("the banner comes in");
+    carrier
+  });
+  let (tx, rx) = std::sync::mpsc::channel();
+  io_runtime::handle().spawn(async move {
+    carrier.rehome().expect("rehome");
+    let mut banner = [0u8; BANNER.len()];
+    let read = match &mut carrier {
+      Carrier::Tcp(stream) => stream.read_exact(&mut banner).await,
+      #[cfg(feature = "tls")]
+      Carrier::Tls(stream) => stream.read_exact(&mut banner).await,
+    };
+    let _ = tx.send(read.map(|_| banner).map_err(|e| e.to_string()));
+  });
+  let read = rx.recv_timeout(BUDGET).expect("the banner is read while the host's thread is blocked");
+  assert_eq!(read.as_ref().map(|banner| &banner[..]), Ok(BANNER));
+  drop(host);
+}
+
+async fn round_trips(mut stream: impl AsyncRead + AsyncWrite + Unpin) {
+  /// Enough that every one but the first waits for a new event of the socket.
+  const ROUND_TRIPS: u8 = 50;
+  for round in 0..ROUND_TRIPS {
+    stream.write_all(&[round]).await.expect("write");
+    stream.flush().await.expect("flush");
+    let mut echoed = [0u8];
+    stream.read_exact(&mut echoed).await.expect("read");
+    assert_eq!(echoed, [round]);
+  }
+}
+
+#[test]
+fn a_moved_plain_stream_runs_while_the_host_is_blocked() {
+  let port = echo_server(listen("127.0.0.1", 0));
+  assert_runs_while_the_host_is_blocked(connect("127.0.0.1", port, 1000));
+}
+
+#[test]
+fn a_banner_in_a_plain_stream_survives_the_move() {
+  let server = BannerServer::start(listen("127.0.0.1", 0));
+  let port = server.port;
+  assert_a_banner_survives_the_move(server, connect("127.0.0.1", port, 1000));
 }

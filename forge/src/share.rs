@@ -17,6 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::blob::{Blob, BlobError};
+use crate::fs::WriteOptions;
 
 /// The folder under the app's cache folder that holds the staged files,
 /// owned by the runtime.
@@ -144,7 +145,7 @@ async fn write_files(folder: &Path, files: &[Staged]) -> Result<Vec<String>, Sta
     let dir = folder.join(i.to_string());
     tokio::fs::create_dir_all(&dir).await.map_err(|e| StageError::Io(format!("{}: {e}", dir.display())))?;
     let path = dir.join(safe_name(&file.name)).to_string_lossy().into_owned();
-    crate::fs::write_blob(&path, &file.blob, false).await.map_err(|e| match BlobError::of(&e) {
+    crate::fs::write_blob(&path, &file.blob, WriteOptions::default()).await.map_err(|e| match BlobError::of(&e) {
       BlobError::NotReadable(message) => StageError::Blob(BlobError::NotReadable(message)),
       BlobError::Io(message) => StageError::Io(message),
     })?;

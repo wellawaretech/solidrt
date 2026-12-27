@@ -29,7 +29,7 @@ The interpreter also brings real advantages: it starts fast, uses little memory,
 
 ## Why is the executable so large?
 
-Because everything is built in. The stock runtime is around 50 MB stripped, and it carries every capability an application can reach: a WebAssembly compiler, video and audio codecs, SQLite, a TLS stack, peer-to-peer networking, and image, SVG and barcode decoders, on top of the renderer and the JavaScript engine. Nothing is a plugin you install per platform.
+Because everything is built in. The stock runtime is around 70 MB stripped, and it carries every capability an application can reach: a WebAssembly compiler, video and audio codecs, SQLite, a TLS stack, an SSH client, peer-to-peer networking, and image, SVG and barcode decoders, on top of the renderer and the JavaScript engine. Nothing is a plugin you install per platform.
 
 If your application does not need all of that, a [runtime of your own](README.md#built-to-grow) builds in only the features it uses, and gives a smaller binary.
 
