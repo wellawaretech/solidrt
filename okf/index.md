@@ -127,6 +127,13 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   cancelNotification, notifications), the notify and alarm permissions, the
   kind degradation rule, and the pack's uses patching extended with notify and
   alarm."
+- **[Lists in the rich text editor](plans/rich-text-lists.md)** [2026-12-27]
+  A document can carry a list attribute per paragraph, but the editor draws no
+  marker and no indent, and Enter and Backspace know nothing of lists. The
+  plan - core's editor layout takes one indent per paragraph and each line
+  reports its x, the RichTextEditor draws bullets and numbers in that indent,
+  and the keys follow Quill. It also fixes the first layout of a multiline
+  field, which breaks the whole text into one line per character.
 - **[Scheduled wakes: run the app at a time](plans/scheduled-wakes.md)** [2026-12-07]
   "ore::wake (a pure schedule core with a file, an Android arm over
   AlarmManager, a desktop timer arm), one pending-fires queue every host

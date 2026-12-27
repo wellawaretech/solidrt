@@ -8,7 +8,7 @@ created: 2026-08-18
 
 Status 2026-09-23: steps 1-3b below shipped; what remains is inline atoms
 (real atoms need laid-out children in detached text, the open engine
-question) and lists (a left-margin marker and indent in the shell).
+question) and lists, planned in [rich-text-lists](../plans/rich-text-lists.md).
 
 ## Symptom
 
