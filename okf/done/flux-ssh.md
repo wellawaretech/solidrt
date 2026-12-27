@@ -1198,3 +1198,54 @@ overturn, with the surface review. The item did not say these.
 - **russh's internals.** The slots, the credit at the take and the late
   `disconnected` are not documented by russh. The tests of commit 4 and 5
   hold them, so a bump that changes one fails there.
+
+## Follow-up of 2026-12-27: `close()` of a program
+
+An app that ran a launcher on a device (stop a service, run a program, start
+the service again) had no way to end one program and let the launcher clean
+up: `kill()` sends SIGKILL, for which no shell runs its `trap`, and
+`session.close()` ends every program of the session.
+
+| Decision | Reason |
+|---|---|
+| `child.close()` closes the channel and sends no signal, as `SshStream.close()` and a dropped child do | The three are one mechanism in `forge::ssh` (`ChannelState::close`) |
+| `kill()` after `close()` does nothing, with a name or without one | Its signal would go out or not by when the task of the channel ends |
+| The next program does not wait for a closed one | Nobody asked it to end, so its end is not near |
+| The `timeoutMs` of a command and `maxOutputBytes` still kill | An app that needs a clean end has a timer of its own and `close()` |
+| `close()` sends CHANNEL_CLOSE and nothing is read after it. Rejected: end stdin, and go on reading and dropping the output until the program ends | A program that never ends would send its output over the network unseen for the life of the session. The app can ask for that way itself: close `stdin`, cancel both outputs, wait for `status()` |
+
+Seen at OpenSSH 9.6 and Dropbear 2022.83, with a script that has a
+`trap ... EXIT`:
+
+| | OpenSSH | Dropbear |
+|---|---|---|
+| `child.close()`, `session.close()` | It cleans up | It cleans up |
+| `child.kill()` | It does not | It does not |
+| Output after `close()` | SIGPIPE, which ends a script that does not ignore it before it cleans up | Goes on for the window (2 MiB). Then the program stops until the session ends: Dropbear still counts the window, and russh forgot the channel |
+| `close()` with a terminal | SIGHUP | The program gets nothing, no end of stdin either |
+
+### Upload to Dropbear over WiFi
+
+The question was whether an upload over WiFi is slower than with OpenSSH's
+`ssh`, 3 MiB at a time. It is not. An ARMv7 device with two cores and Dropbear 2025.89, over WiFi
+(6 ms round trip), release, the two clients in turns, median (range):
+
+| | `-W` of Dropbear | `flux:ssh` | `ssh` |
+|---|---|---|---|
+| On an open connection, 9 each | default | 756 ms (689 to 823) | 842 ms (764 to 888) |
+| The same | 262144 | 190 ms (156 to 223) | 212 ms (179 to 285) |
+| With a login for each, 8 each | default | 908 ms (820 to 980) | 1007 ms (953 to 1072) |
+| The same without the login, in writes of 16 KiB, 8 | default | 643 ms (634 to 699) | |
+| The same without the login, in one write, 8 | default | 724 ms (642 to 778) | |
+| The login alone, 16 and 8 | default | 178 ms (172 to 202) | 213 ms (199 to 228) |
+
+The time of `ssh` has the start of its program in it, and on an open
+connection the start of the channel too. So `flux:ssh` is not
+slower here, and the table does not show that it is faster.
+
+The window of Dropbear (24 KiB by default) is the limit of both clients: 3 MiB
+is 128 windows, and each one takes a round trip. The same on the desktop, with
+`netem` on the loopback, median of 6: 271 ms at a delay of 1 ms each way and
+669 ms at 2.5 ms, where 128 round trips are 256 and 640 ms (`ssh`: 284 and
+855 ms; the last is more than its start explains, and nobody looked for the
+cause).

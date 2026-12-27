@@ -257,6 +257,38 @@ test("kill ends the program and the connection to it, and the session goes on", 
   expect((await session.command("say on").output()).stdout).toBe("on\n")
 })
 
+test("close ends the connection to a program without a signal", async () => {
+  let server = serve()
+  // Longer than a test may take: the next program does not wait for this one.
+  let session = await login(server, { waitForKilledMs: 600_000 })
+  let child = await session.command("say up; stubborn; hang").spawn()
+  let reader = child.stdout.getReader()
+  await says(reader, "up")
+  let write = failure(child.stdin.getWriter().write(new Uint8Array(8 * MIB)))
+  child.close()
+  // Nothing is left to kill, and a wrong name is still a wrong name.
+  child.kill()
+  child.kill("SIGTERM")
+  expect(thrown(() => child.kill("SIGNOPE" as any))).toBeInstanceOf(TypeError)
+  expect(await child.status()).toEqual({ code: null, signal: null, success: false })
+  expect((await write).code).toBe("refused")
+  expect((await reader.read()).done).toBe(true)
+  expect((await session.command("say on").output()).stdout).toBe("on\n")
+  await until(() => server.record().closed >= 1)
+  expect(server.record().signals).toEqual([])
+})
+
+// For a program that must end by itself: `close` gives its output no window.
+test("a program with both outputs cancelled runs to its end", async () => {
+  let server = serve()
+  let session = await login(server)
+  // More than the window and what waits unread, on each of them.
+  let child = await session.command(`drain; out ${8 * MIB}; err ${8 * MIB}; exit 3`).spawn()
+  await Promise.all([child.stdin.close(), child.stdout.cancel(), child.stderr.cancel()])
+  expect((await child.status()).code).toBe(3)
+  expect(server.record().signals).toEqual([])
+})
+
 // A killed program that does not end gets a second signal long before the
 // session's default wait is over. A machine under load can be late, so one of
 // a few sessions has to show it.

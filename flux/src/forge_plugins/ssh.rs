@@ -711,6 +711,12 @@ impl<'js> IntoJs<'js> for JsChild {
     })?;
     define_field(&object, "kill", kill)?;
 
+    let close = Function::new(ctx.clone(), {
+      let child = child.clone();
+      move || child.close()
+    })?;
+    define_field(&object, "close", close)?;
+
     let resize = Function::new(ctx.clone(), {
       let child = child.clone();
       move |ctx: Ctx<'_>, cols: Value<'_>, rows: Value<'_>| {

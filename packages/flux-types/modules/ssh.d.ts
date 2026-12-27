@@ -289,6 +289,10 @@ declare module "flux:ssh" {
      * Without a name: asks the server to kill the program ("SIGKILL") and
      * ends the connection to it at once. The session stays open.
      *
+     * A program cannot catch "SIGKILL". Thus a script does not run its
+     * `trap`, and does not clean up. Use {@link RemoteChild.close} for a
+     * program that must.
+     *
      * SSH does not promise that the program ends. A server can ignore the
      * signal, and Dropbear sends it to the first process of the command line
      * only. With OpenSSH a program that goes on keeps its place in the
@@ -307,16 +311,38 @@ declare module "flux:ssh" {
      * With a name: asks the server one time to send that signal to the
      * program. A server can ignore it, or lose it while the program starts.
      * After the program ended, this does nothing.
+     *
+     * Nothing goes out after `close()` or after a `kill()` without a name.
      * "SIGSTOP", "SIGCONT" and the other names that SSH does not have throw a
      * `TypeError`.
      */
     kill(signal?: SignalName): void
+    /**
+     * Ends the connection to the program at once, and sends no signal. The
+     * session stays open. The streams end after the bytes that are here
+     * already, {@link RemoteChild.status} settles, and a write that waits or
+     * comes later rejects.
+     *
+     * The program gets the end of its stdin, after the signals and the writes
+     * that completed before. Thus a program that reads its stdin can stop by
+     * itself and clean up. One that does not read it can go on, and with
+     * OpenSSH it keeps its place in the session until it ends. The next
+     * program of the session does not wait for it.
+     *
+     * With a `pty` this depends on the server: OpenSSH sends "SIGHUP", and
+     * Dropbear tells the program nothing. Call `kill("SIGHUP")` first.
+     *
+     * With Dropbear a program that writes more than 2 MiB after this stops
+     * until the session ends. For such a program, close `stdin`, cancel
+     * `stdout` and `stderr`, and wait for {@link RemoteChild.status}.
+     */
+    close(): void
     /** Tells the program a new size of its terminal. Throws without `pty`. */
     resize(cols: number, rows: number): void
     /**
      * Resolves when the server reports the end of the program. After
-     * `kill()`, and when the server gives no report, `code` and `signal` are
-     * both `null`. Rejects when the session ends first.
+     * `kill()` and `close()`, and when the server gives no report, `code` and
+     * `signal` are both `null`. Rejects when the session ends first.
      */
     status(): Promise<RemoteStatus>
   }
