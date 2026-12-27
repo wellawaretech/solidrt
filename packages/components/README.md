@@ -386,17 +386,42 @@ function Notes() {
 }
 ```
 
-Drawn attributes - inline: `bold`, `italic`, `underline`, `code` (mono), `color` (a color string), `link` (a URL string: primary color, underlined); block: `heading: 1 | 2 | 3`. Other attributes are carried in the document and ignored by the drawing; font-affecting ones feed the text geometry too, so caret and wrap follow the drawn glyphs. Inline atoms (U+FFFC) render as their placeholder character for now.
+Drawn attributes - inline: `bold`, `italic`, `underline`, `code` (mono), `color` (a color string), `link` (a URL string: primary color, underlined); block: `heading: 1 | 2 | 3`, `list: "bullet" | "ordered"`, `indent: 1..8`. Other attributes are carried in the document and ignored by the drawing; font-affecting ones feed the text geometry too, so caret and wrap follow the drawn glyphs. Inline atoms (U+FFFC) render as their placeholder character for now.
+
+A paragraph with `list` is a list item: it shows a bullet or a number, and its text starts one step (2 em) to the right. Each `indent` level adds a step, also to a paragraph that is not in a list. Numbers count per level and show as 1, a, i by level. A bullet item does not interrupt the numbers of its level; a paragraph outside a list restarts them. The marker is not part of the text: the caret, the selection and a copy skip it. A list gets a wider indent when a number needs the room.
+
+| Key, while the user edits | Result |
+| --- | --- |
+| Enter in an empty item | The paragraph leaves the list. |
+| Backspace at the start of a paragraph | One `indent` level less, then out of the list, then the paragraph joins the one above. |
+| Tab, Shift+Tab with a list item in the selection | One level more or less for every selected paragraph. With no level to take back, Shift+Tab moves the focus. |
+
+Set `tabIndents={false}` to leave Tab to the focus navigation. A keyboard user then leaves a list with Tab; Escape always leaves the field.
+
+A toolbar uses the document buffer. The keys above are the editor's own: a call on the buffer does only what it says.
+
+```jsx
+let toggle = (list) => editor.formatBlock({ list: editor.blockAttributes().list === list ? null : list })
+
+<Button onPress={() => toggle("ordered")}>Numbers</Button>
+<Button onPress={() => editor.formatBlock(indentBy(1))}>In</Button>
+```
+
+There are no check lists, no start number and no right-to-left lists. Typing "- " does not start a list.
 
 API: `RichTextEditor`, `RichTextEditorProps` - typed and commented in [src/rich-text-editor.tsx](./src/rich-text-editor.tsx).
 
 ### Document model
 
-The value model behind `RichTextEditor`: a `Document` is `{ text, runs, blocks }` - plain text plus attributed runs (inline formatting) and per-paragraph blocks. `plainDocument(text)` builds one from a string; `createDocumentBuffer(doc)` wraps one in the editing API (`format`, `formatBlock`, `insertAtom`, `attributes`, selection and edits) that `editorRef` hands out. `ATOM` is the inline-atom placeholder character (U+FFFC) for embedded objects.
+The value model behind `RichTextEditor`: a `Document` is `{ text, runs, blocks }` - plain text plus attributed runs (inline formatting) and per-paragraph blocks. `plainDocument(text)` builds one from a string; `createDocumentBuffer(doc)` wraps one in the editing API (`format`, `formatBlock`, `insertAtom`, `attributes`, `blockAttributes`, selection and edits) that `editorRef` hands out. `ATOM` is the inline-atom placeholder character (U+FFFC) for embedded objects.
+
+`formatBlock` takes a patch for every selected paragraph, or a function that gives each paragraph its own patch from the attributes it has. `indentBy(steps)` is such a function: it moves a paragraph that many levels, from no `indent` to the deepest level (8).
+
+A paragraph ends at `"\n"`. Another line break, such as U+2028, starts a new line in the same paragraph.
 
 The shapes (`Document`, `DocumentRun`, `Attributes`, `AttributePatch`, `DocumentBuffer`) are exported so an app can build, inspect, persist, and transform documents outside the editor.
 
-API: `createDocumentBuffer`, `plainDocument`, `ATOM`, `Document`, `DocumentRun`, `DocumentBuffer`, `DocumentBufferOptions`, `Attributes`, `AttributePatch` - typed and commented in [src/rich-text-document.ts](./src/rich-text-document.ts).
+API: `createDocumentBuffer`, `plainDocument`, `indentBy`, `ATOM`, `Document`, `DocumentRun`, `DocumentBuffer`, `DocumentBufferOptions`, `Attributes`, `AttributePatch` - typed and commented in [src/rich-text-document.ts](./src/rich-text-document.ts).
 
 ### ScrollView
 

@@ -1,13 +1,13 @@
 ---
 title: Lists in the rich text editor
-description: A document can carry a list attribute per paragraph, but the editor draws no marker and no indent, and Enter and Backspace know nothing of lists. The plan - core's editor layout takes one indent per paragraph and each line reports its x, the RichTextEditor draws bullets and numbers in that indent, and the keys follow Quill. It also fixes the first layout of a multiline field, which breaks the whole text into one line per character.
+description: Done 2026-12-27 - a document could carry a list attribute per paragraph, but the editor drew no marker and no indent, and Enter and Backspace knew nothing of lists. Now core's editor layout takes one indent per paragraph and each line reports its x, the RichTextEditor draws bullets and numbers in that indent, and the keys follow Quill. The first layout of a multiline field no longer breaks the whole text into one line per character.
 created: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Lists in the rich text editor
 
-State: planned, waits for the approval. The shape (`indents`, `list`,
-`indent`, Enter on an empty item) is agreed. This is the "lists" part of
+State: approved by the maintainer and built on 2026-12-27. This is the "lists" part of
 [rich-text-editor](../backlog/rich-text-editor.md); inline atoms stay there.
 
 ## Problem
@@ -114,9 +114,10 @@ Another `list` value is carried and not drawn, as for every attribute. An
 
 ### components: keys
 
-`RichTextEditor` gives `EditorField` a wrapped buffer, so a hardware key and
-an on-screen keyboard take the same path. The buffer that `editorRef` hands
-out is not wrapped: a call does what it says.
+`EditorField` asks its caller first for these keys (`onEditKey`, internal). It
+asks for the "\n" of an on-screen keyboard too, and not for a paste. The
+document buffer knows nothing of the keys: a call through `editorRef` does
+what it says.
 
 | Key, with a collapsed caret | Result |
 | --- | --- |
@@ -126,8 +127,9 @@ out is not wrapped: a call does what it says.
 | Tab, Shift+Tab in a list, also with a range | One level more or less, for each paragraph of the selection |
 
 Tab works only while the user edits. Shift+Tab on an item with no `indent`
-is not consumed, so it moves the focus back. `EditorField` gets one internal
-prop for this.
+is not consumed, so it moves the focus back. The prop `tabIndents` of `RichTextEditor` (default `true`)
+turns the Tab rows off: `false` leaves Tab to the focus navigation, and the
+app indents with `indentBy`.
 
 ### components: what a toolbar needs
 
@@ -155,6 +157,8 @@ a patch function and not a method of the buffer.
 | `list` and `heading` together on one paragraph | Quill lets one replace the other: our block attributes are independent |
 | The list gets wider for a wide number | A cut or an overlapping number |
 | The first layout is unwrapped until the width is known | A separate item: it is the same function and the same review |
+| Until then the field holds its text in the flow, undrawn, and the layout engine wraps it | A height that the field computes: no number is right before the width is known (see below) |
+| An app's own growing editor does the same itself, and the doc comment of `createTextEditorLayout` says how | A helper in core: a new public name, for an editor that few apps make |
 
 Left out, and documented as such: check lists, a start number, a list made
 by typing "- ", and right-to-left lists ([text-bidi](../backlog/text-bidi.md)).
@@ -186,29 +190,110 @@ being made.
 
 ## Measurements
 
-Release client on the desktop, before and after, for 50 and 400 paragraphs:
-the first frame, one keystroke in the middle, and one width change per
-frame. `TextInput` with no indents must not get slower.
+Release client, production bundle, desktop, 100 paragraphs of 58 characters:
+one frame in ms, from the write to the last round of layout handlers, the
+layout passes between them included. "Before" is one run, "after" the median
+of three.
 
-## Not known yet
+| Case | Before | After |
+| --- | --- | --- |
+| `TextInput`: first frame | 1317 | 23 |
+| `TextInput`: one keystroke | 11 | 9.4 |
+| `TextInput`: one width change | 0.4 | 0.3 |
+| `RichTextEditor`: first frame | 2631 | 41 |
+| `RichTextEditor`: one keystroke | 59 | 12 |
+| `RichTextEditor`: one caret step | 61 | 0.3 |
+| `RichTextEditor`: one width change | 61 | 0.3 |
+| Numbered list: first frame | 2384 | 66 |
+| Numbered list: one keystroke | 54 | 19 |
 
-- A mount of 400 paragraphs in `RichTextEditor` took about 30 s in the
-  probe, and the `setFocus` after it threw a reactive write error. The time
-  follows from point 2. The cause of the error is not known; step 1 finds it.
-- Whether the on-screen keyboard on Android sends Backspace when the caret is
-  at the start of the whole text. This needs a phone or a tablet.
-- That Tab in a list does not also move the focus of `createFocusNav` follows
-  from the code (a consumed key does not reach the window). A test in step 4
-  shows it.
+The first frame takes three rounds before and after.
 
-## Open questions
+"Before" draws no markers. The gain on an edit has three causes: the text is
+shaped again only when the text, its runs or its font change; the paragraphs
+are cut into intervals once per document; and a line that did not change
+writes nothing.
 
-1. **Does Tab indent in a list?** In a list, a keyboard user can then not
-   leave the editor forwards with Tab; Escape leaves it. Recommendation: yes,
-   as in Quill and every editor in the prior art, only while the user edits.
-2. **Does the lane run beside `lane/virtual-list`?** The source files are
-   different: that plan changes scrolling, layout and `Text`. But both
-   lanes change the packages `core` and `components`, and GUARDRAILS.md
-   section 4 allows a second lane only when it shares no crate or package.
-   Recommendation: yes, with two rules: never measure in both at the same
-   time, and the second lane to merge regenerates the shared docs and index.
+## Found while building
+
+- With the old first layout, a `RichTextEditor` of 400 paragraphs took over a
+  minute to mount in the test host, and a `setFocus` right after the mount
+  threw REACTIVE_WRITE_IN_OWNED_SCOPE. The new layout does neither, also with
+  6000 paragraphs, and with 24000 lines in the first frame. The cause of the
+  error was not found: the number of lines alone does not give it.
+- With the bundled fonts every line of the editor has the same baseline, code
+  included. `EditorLine.ascent` matters for a code font with other metrics; a
+  core test covers it, no components test does.
+
+- **The first layout needs the layout rounds of `lane/virtual-list`**
+  (commit "onResize and onScroll report ..."). A field that is one row per
+  paragraph until its width is known changes its height in the same frame.
+  With one run of the `onLayout` handlers per frame, a `ScrollView` around it
+  kept the range of the short field, and the field did not scroll to its
+  caret. With the rounds, both are right in the first frame. `main` has the
+  same fault when a field in a `ScrollView` gets narrower; the rounds fix
+  that too. So this lane is based on that lane and lands after it.
+- **No height that a field computes before its width is known is right.** The
+  height of the unwrapped text is too small: a `ScrollView` cut its offset to
+  it when a long field in it was built again, and the user was thrown to the
+  top. A line per character, which the old first layout asked for too, is too
+  large: a list that measures its rows heard 6254 px for a row of 206, dropped
+  the rows after it and did not settle, and a `ScrollView` beside the field
+  got no height. So the field holds its text in the flow for that one pass
+  (`editor-sizer.tsx`). The first height is then the last one, or less than a
+  pixel over it where a line has a part of a pixel.
+- What can still differ is a word wider than its line, by the kerning of its
+  letters: `<text>` shapes the letters of a split word apart, and the editor
+  keeps the word's own caret stops. A break can then come a letter earlier in
+  the first height.
+- **`splitWide` did not break as `<text>` does**, although its comment said so.
+  It kept two letters on one line at the end of a run, which then stood out of
+  the field, and it could put a space on a line of its own. Now white space
+  hangs after the letter before it, as in `<text>`.
+- **The last letter of a line of a split word could be missing.** Alone, such a
+  line is a hair wider than in its word, so the `<d-text>` with the width of
+  the line wrapped it and `maxLines` dropped the rest ("TokyoTowe" for
+  "TokyoTower"). The lines are now anchored texts, which do not wrap.
+- A field that wraps was 1 px too tall: the height of its lines, 21.000002,
+  was rounded up to 22. Fixed.
+- **A column with no width of its own gives a field the wrong first height**,
+  when something other than the field makes the column as wide as it is (a
+  centred form as wide as its title). taffy measures a stretched item at the
+  width that is available, not at the width that the column gets
+  ([taffy-auto-width-column-item-height](../upstream/taffy-auto-width-column-item-height.md)).
+  It holds for any content and stays wrong there; the field corrects itself in
+  the next round of the same frame.
+- **`createScroll` clamped its offset in every round of a frame**, and a round
+  in which the content is short for a moment cost the offset for good. It now
+  clamps the offset from before the first cut, so that only the last round of
+  the frame counts. This holds for any content that measures itself, not for
+  text fields alone. The virtual list's own case, a shift behind the clamp in
+  one round, needs the same offset, so there is one record for both: per axis,
+  the offset before the cut and what moved it since. Rejected: one record per
+  case, which disagree when a shift and a cut meet in one frame.
+- A viewport of width 0 counts as not measured, as one with no box does.
+- `setDocument` put the caret at the length of the old text; fixed.
+- **A press on a field's padding only focused the field**, and the caret
+  stayed where it was: a finger that aimed at the start of the text missed it
+  by a pixel, and Backspace deleted at the end. The field finds the caret
+  stop now, not its inner box, as browsers do.
+
+## Checked with an on-screen keyboard
+
+On an Android tablet, with taps on the keys of its keyboard, reading the
+document after each one: Enter in an item, in an empty item and in the middle
+of a line; Backspace at the start of an indented item, of an item and of the
+text; a held Backspace down to the empty text; a word of the suggestions in a
+new item; a plain multiline field. All do what a physical keyboard does. Not
+checked: iOS.
+
+## Answers of the maintainer
+
+1. **Does Tab indent in a list?** Yes by default, and it is configurable
+   (`tabIndents`).
+2. **Does the lane run beside `lane/virtual-list`?** Yes, when there are no
+   large conflicts. Checked on 2026-12-27: that lane changes no file of the
+   editor. The shared files are docs, types and the index. It does change
+   how often an `onLayout` handler runs in one frame, and the editor layout
+   has such a handler: run the editor tests again when both are merged. The
+   two lanes never measure at the same time.

@@ -57,6 +57,7 @@ The `sol` CLI, the dev server, MCP, debug commands, examples and probes.
 
 ## Runtime
 
+- A start-anchored `<d-text>` that was never painted (outside the window, inside a clip narrower than the text) reports the clip box's width as its bounds instead of its own; a boxed one reports its own. Seen in the tree and through `findAll().box`.
 - lattice entry (`path_app`, lattice/src/entry.rs:477): a script path that cannot be read panics ("Failed to read '--help'": `solidrt --help` and `solidrt-go --help` exit 101 with a panic, as any missing path does); print the error and exit with the usage code instead (reachable input never panics).
 - ore/src/link/registration.rs: iOS falls in the freedesktop branch (`unix`, not macOS, not Android), so `registerProtocolHandler()` there writes a desktop entry; iOS declares its scheme in the bundle, give it the macOS branch's answer.
 - ore child on Windows (`resume` in ore/src/child.rs): call `ResumeThread` until the count it answers is 1 or less (bounded by the system's 127), so a child a third party suspended again is not left suspended in its job; compile and run it on the Windows PC (written once on 2026-12-23, taken out unbuilt).

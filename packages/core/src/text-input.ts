@@ -112,7 +112,8 @@ export function createTextBuffer(options: TextBufferOptions = {}): TextBuffer {
   let setCaret = (offset: number) => setSelectionState({ anchor: offset, focus: offset })
 
   let step = (text: string, offset: number, direction: "left" | "right"): number => {
-    if (options.step) return Math.max(0, Math.min(options.step(text, offset, direction), text.length))
+    if (options.step)
+      return Math.max(0, Math.min(options.step(text, offset, direction), text.length))
     return direction === "left" ? Math.max(0, offset - 1) : Math.min(text.length, offset + 1)
   }
 
@@ -191,7 +192,11 @@ export function createTextBuffer(options: TextBufferOptions = {}): TextBuffer {
 export type TextEditorLayoutInput = {
   text: string
   font: MeasureTextOptions
-  /** Styled ranges over `text` (prepareText `runs`): the geometry then follows per-run fonts. */
+  /**
+   * Styled ranges over `text` (prepareText `runs`): the geometry then follows
+   * per-run fonts. The text is shaped again for another array, so hand out the
+   * same one while the ranges are the same (a memo).
+   */
   runs?: TextRunRange[]
   /**
    * One character to draw in place of each grapheme of `text`, a line break
@@ -208,18 +213,33 @@ export type TextEditorLayoutInput = {
   caretWidth?: number
   /** Break lines at the viewport width; else one line per hard break. */
   wrap: boolean
+  /**
+   * The left offset of each paragraph, px: its lines start there and wrap at
+   * what is left of the viewport width. A paragraph ends at a "\n" (another
+   * hard break, such as U+2028, is a new line of the same paragraph); one
+   * with no entry has no offset. Not clamped to the viewport.
+   */
+  indents?: readonly number[]
+  /** The font of the blank last line (an empty text, or one ending in a hard break), which no run can cover. Default `font`. */
+  lastLineFont?: MeasureTextOptions
 }
 
-/** One drawn line of an editor: `text` at `y`, `height` tall, for the offsets `start` to `end` of the input's text. */
+/** One drawn line of an editor: `text` at `x`, `y`, `height` tall, for the offsets `start` to `end` of the input's text. */
 export type EditorLine = {
   start: number
   end: number
   /** What the line draws: the input's `text.slice(start, end)`, or the mask once per grapheme of it. */
   text: string
+  /** Where the line starts: its paragraph's indent. */
+  x: number
   y: number
   height: number
-  /** Ink width. */
+  /** From `y` to the baseline. */
+  ascent: number
+  /** Ink width, from `x`. */
   width: number
+  /** Index of the paragraph the line is part of (see TextEditorLayoutInput.indents). */
+  paragraph: number
 }
 
 /** The caret's box in content coordinates (before scroll). */
@@ -255,6 +275,9 @@ export type TextEditorLayout = {
  * a hard break, still gets a (blank) last line to sit the caret on. Caret
  * positions are the units' grapheme stops: the caret x, the nearest position
  * to an x, and a caret step all come from the same shaping that is drawn.
+ * With `indents` each paragraph wraps at what its indent leaves of the width
+ * and its lines start there; every x in and out counts from the content's
+ * left edge, the indent included.
  *
  * The scroll offsets are retained between frames and only adjusted when the
  * caret would fall outside the visible range, so stationary text does not
@@ -264,8 +287,21 @@ export type TextEditorLayout = {
  * the node's own frame, so an ancestor's scale must not change the wrap
  * width), read in onLayout; the post-layout flush drains the update before
  * paint, so lines and scroll track a caret, text or size change in the same
- * frame. A size change that re-breaks nothing (an empty field, lines that
- * still fit, a height-only change) stops at the line placement: the lines,
+ * frame. Until a layout gives the viewport a width the text is placed
+ * unwrapped, a line per hard break, and the lines are not yet as tall as they
+ * are going to be. An editor that grows with its text must not take its
+ * height from them in that first layout: a scroller around it would cut its
+ * offset to the short content. Let the viewport hold the text itself in that
+ * layout, in the flow and undrawn, and put the lines in its place from an
+ * `onLayout` handler once `getLayoutBox` gives the viewport a width; they are
+ * then there before the paint. The first height is the one of the lines when
+ * that text wraps as they do and gives the viewport no width of its own: a
+ * `<view opacity={0} width={0} minWidth="100%" paddingRight={caretWidth}>`
+ * with a `<text>` in the same font, its `runs` as `<span>`s, a `<text>` with a
+ * `marginLeft` for each change of indent, and a space at the end of a text
+ * that is empty or ends in a hard break. A size change that re-breaks
+ * nothing (an empty field, lines that still fit, a height-only change) stops
+ * at the line placement: the lines,
  * the caret and everything the caller derives from them keep their values
  * and re-run nothing, and the placement reads the break inputs through a
  * memo of its own rather than `input()` (which a caller builds per read),
@@ -279,20 +315,38 @@ export function createTextEditorLayout(
 ): TextEditorLayout {
   // Width and height apart: wrapping depends on the width alone, so a
   // height-only change (a field growing with its content) re-breaks nothing.
-  let [viewportWidth, setViewportWidth] = createSignal(0)
+  // The width is null until a layout gives the node one: the text is then placed
+  // unwrapped. Wrapped at a width of 0 it would be a line per grapheme, all of
+  // them mounted by the caller and dropped again in the same frame.
+  let [viewportWidth, setViewportWidth] = createSignal<number | null>(null)
   let [viewportHeight, setViewportHeight] = createSignal(0)
 
   // The font as a value: input() builds a fresh options object per read, so
   // field equality is what lets the metrics below key on the font itself.
   let font = createMemo(() => input().font, { equals: sameOptions })
 
-  // One space in the font: its height sits the synthesized blank line, its
-  // width is the selection's break sliver. Measured once per font, not once
-  // per placement.
-  let space = createMemo(() => measureText(" ", font()))
+  // The width of one space, the selection's break sliver, and the metrics of
+  // the synthesized blank line. Measured once per font, not once per
+  // placement.
+  let breakWidth = createMemo(() => measureText(" ", font()).width)
+  let lastLineFont = createMemo(() => input().lastLineFont ?? font(), { equals: sameOptions })
+  let blankLine = createMemo(() => ({
+    height: measureText(" ", lastLineFont()).height,
+    ascent: prepareText(" ", lastLineFont()).ascent[0]!,
+  }))
 
+  // What the shaping depends on, apart from the rest of the input: a caret
+  // that moves must not prepare the text again. `runs` counts as changed when
+  // it is another array, so a caller keeps the array while its styles hold.
+  let shaping = createMemo(
+    (): ShapeInput => {
+      let { text, runs, mask } = input()
+      return { text, runs, mask }
+    },
+    { equals: (a, b) => a.text === b.text && a.runs === b.runs && a.mask === b.mask },
+  )
   let shown = createMemo((): ShownText => {
-    let { text, runs, mask } = input()
+    let { text, runs, mask } = shaping()
     if (mask != null) return maskText(text, mask, font())
     return {
       units: prepareText(text, { ...font(), runs, carets: true }),
@@ -308,8 +362,8 @@ export function createTextEditorLayout(
   // reaches the placement.
   let breaking = createMemo(
     (): BreakInput => {
-      let { text, wrap, caretWidth = 0 } = input()
-      return { text, wrap, caretWidth }
+      let { text, wrap, caretWidth = 0, indents = NO_INDENTS } = input()
+      return { text, wrap, caretWidth, indents }
     },
     { equals: sameBreakInput },
   )
@@ -327,35 +381,56 @@ export function createTextEditorLayout(
   type Placement = { units: PreparedText; lines: PlacedLine[]; holds: [number, number] }
   let placed = createMemo(
     (prev): Placement => {
-      let { text, wrap, caretWidth } = breaking()
+      let { text, wrap, caretWidth, indents } = breaking()
       // Wrapped lines leave room for the caret at the end of a full line, so a
       // wrapping editor never scrolls horizontally.
-      let width = wrap ? Math.max(0, viewportWidth() - caretWidth) : Infinity
-      let units = wrap ? splitWide(prepared(), width) : prepared()
+      let measured = wrap ? viewportWidth() : null
+      let room = (paragraph: number): number =>
+        measured === null
+          ? Infinity
+          : Math.max(0, measured - caretWidth - (indents[paragraph] ?? 0))
+      let units = measured === null ? prepared() : splitWide(prepared(), text, shown().slice, room)
       let out: PlacedLine[] = []
       let y = 0
-      let cursor = 0
-      let line = layoutNextLine(units, cursor, width)
+      let paragraph = 0
+      let line = layoutNextLine(units, 0, room(paragraph))
       let hardBreak = false
       while (line) {
         out.push({
           start: line.start,
           end: line.end,
           text: shown().slice(line.start, line.end),
+          x: indents[paragraph] ?? 0,
           y,
           height: line.height,
+          ascent: line.ascent,
           width: line.width,
+          paragraph,
           from: line.from,
           to: line.to,
           hardBreak: line.hardBreak,
         })
         y += line.height
         hardBreak = line.hardBreak
-        line = layoutNextLine(units, line.cursor, width)
+        if (hardBreak && endsParagraph(text, line.end)) paragraph++
+        line = layoutNextLine(units, line.cursor, room(paragraph))
       }
       if (out.length === 0 || hardBreak) {
         let n = units.length
-        out.push({ start: text.length, end: text.length, text: "", y, height: space().height, width: 0, from: n, to: n, hardBreak: false })
+        let end = text.length
+        out.push({
+          start: end,
+          end,
+          text: "",
+          x: indents[paragraph] ?? 0,
+          y,
+          ...blankLine(),
+          width: 0,
+          paragraph,
+          from: n,
+          to: n,
+          hardBreak: false,
+        })
       }
       if (prev && prev.units === units) {
         for (let i = 0; i < out.length && i < prev.lines.length; i++) {
@@ -364,7 +439,8 @@ export function createTextEditorLayout(
       }
       // Split units are the width's own (a unit wider than it), so those
       // lines hold for no other width.
-      let holds: [number, number] = units === prepared() ? holdRange(units, out) : [Infinity, Infinity]
+      let holds: [number, number] =
+        units === prepared() ? holdRange(units, out) : [Infinity, Infinity]
       return { units, lines: out, holds }
     },
     { equals: samePlacement },
@@ -379,7 +455,7 @@ export function createTextEditorLayout(
     if (!line) return []
     let stops: { offset: number; x: number }[] = []
     let { first, offset, x } = units.carets!
-    let pen = 0
+    let pen = line.x
     for (let u = line.from; u < line.to; u++) {
       for (let k = first[u]!; k < first[u + 1]!; k++) {
         if (stops.length && stops[stops.length - 1]!.offset === offset[k]) continue
@@ -387,7 +463,7 @@ export function createTextEditorLayout(
       }
       pen += units.advance[u]!
     }
-    if (stops.length === 0) stops.push({ offset: line.start, x: 0 })
+    if (stops.length === 0) stops.push({ offset: line.start, x: line.x })
     return stops
   }
 
@@ -407,7 +483,7 @@ export function createTextEditorLayout(
   // The x of the last stop at or before `offset` on line `index` (an offset
   // inside a grapheme, e.g. from a controlled value, snaps back).
   let xAt = (index: number, offset: number): number => {
-    let x = 0
+    let x = lines()[index]?.x ?? 0
     for (let stop of lineStops(index)) {
       if (stop.offset > offset) break
       x = stop.x
@@ -452,12 +528,11 @@ export function createTextEditorLayout(
     let ls = lines()
     let first = lineOf(start)
     let last = lineOf(end)
-    let breakWidth = space().width
     let out: SelectionRect[] = []
     for (let i = first; i <= last; i++) {
       let line = ls[i]!
-      let x = i === first ? xAt(i, start) : 0
-      let width = i === last ? xAt(i, end) - x : Math.max(line.width - x, 0) + breakWidth
+      let x = i === first ? xAt(i, start) : line.x
+      let width = i === last ? xAt(i, end) - x : Math.max(line.x + line.width - x, 0) + breakWidth()
       if (width <= 0) continue
       out.push({ x, y: line.y, width, height: line.height })
     }
@@ -479,7 +554,8 @@ export function createTextEditorLayout(
     if (direction === "right") {
       for (let u = 0; u < length; u++) {
         if (end[u]! <= offset) continue
-        for (let k = stops.first[u]!; k < stops.first[u + 1]!; k++) if (stops.offset[k]! > offset) return stops.offset[k]!
+        for (let k = stops.first[u]!; k < stops.first[u + 1]!; k++)
+          if (stops.offset[k]! > offset) return stops.offset[k]!
         // Past the unit's shaped text: over its break characters in one step.
         return end[u]!
       }
@@ -487,7 +563,8 @@ export function createTextEditorLayout(
     }
     for (let u = length - 1; u >= 0; u--) {
       if (start[u]! >= offset) continue
-      for (let k = stops.first[u + 1]! - 1; k >= stops.first[u]!; k--) if (stops.offset[k]! < offset) return stops.offset[k]!
+      for (let k = stops.first[u + 1]! - 1; k >= stops.first[u]!; k--)
+        if (stops.offset[k]! < offset) return stops.offset[k]!
       return start[u]!
     }
     return 0
@@ -499,9 +576,9 @@ export function createTextEditorLayout(
   let scrollX = createMemo((prev: number | undefined): number => {
     let { caretWidth, wrap } = breaking()
     if (wrap) return 0
-    let contentWidth = lines().reduce((w, l) => Math.max(w, l.width), 0)
+    let contentWidth = lines().reduce((w, l) => Math.max(w, l.x + l.width), 0)
     let c = caret()
-    return follow(prev ?? 0, c.x, caretWidth, viewportWidth(), contentWidth + caretWidth)
+    return follow(prev ?? 0, c.x, caretWidth, viewportWidth() ?? 0, contentWidth + caretWidth)
   })
   let scrollY = createMemo((prev: number | undefined): number => {
     let ls = lines()
@@ -541,12 +618,15 @@ export function createTextEditorLayout(
 
   onLayout(() => {
     let node = viewport()
-    if (!node) return
-    let box = getLayoutBox(node)
-    let width = box?.width ?? 0
-    let height = box?.height ?? 0
-    if (!keepsBreaks(width)) setViewportWidth(width)
-    if (!keepsScroll(height)) setViewportHeight(height)
+    // A node with no box, or one of no width (a collapsed pane), shows no
+    // text: the lines keep the last width, or none.
+    let box = node && getLayoutBox(node)
+    if (!box) return
+    let breaks = box.width > 0 && (viewportWidth() === null || !keepsBreaks(box.width))
+    if (breaks) setViewportWidth(box.width)
+    // The lines that keepsScroll reads are the ones before a new width, so
+    // with one the height is always written.
+    if (breaks || !keepsScroll(box.height)) setViewportHeight(box.height)
   })
 
   return { lines, caret, caretLine, offsetAtX, selectionRects, lineAtY, step, scrollX, scrollY }
@@ -594,7 +674,10 @@ function clampText(text: string, max: number): string {
 // is then the mask's and the offsets are the text's, which is all that the
 // lines, the caret, the selection and the steps read.
 function maskText(text: string, mask: string, font: MeasureTextOptions): ShownText {
-  if (mask.length !== 1) throw new TypeError(`createTextEditorLayout: mask must be one character, not ${JSON.stringify(mask)}`)
+  if (mask.length !== 1)
+    throw new TypeError(
+      `createTextEditorLayout: mask must be one character, not ${JSON.stringify(mask)}`,
+    )
   let bounds = graphemeBounds(text, font)
   let units = prepareText(mask.repeat(bounds.length - 1), { ...font, carets: true })
   let toText = (at: number) => bounds[at]!
@@ -607,30 +690,78 @@ function maskText(text: string, mask: string, font: MeasureTextOptions): ShownTe
       end: units.end.map(toText),
       carets: { ...carets, offset: carets.offset.map(toText) },
     },
-    slice: (start, end) => mask.repeat(bounds.reduce((n, at) => (at > start && at <= end ? n + 1 : n), 0)),
+    slice: (start, end) =>
+      mask.repeat(bounds.reduce((n, at) => (at > start && at <= end ? n + 1 : n), 0)),
   }
 }
 
-// Wrap units wider than `width` (through their glued pieces) split into one
-// unit per grapheme (from their caret stops), so the greedy breaker wraps
-// them like `<text>`'s overflowWrap "anywhere". Everything else is passed
-// through as is; with nothing to split, the prepared text itself.
-function splitWide(prepared: PreparedText, width: number): PreparedText {
+// Whether the hard break that ends at `end` ends a paragraph too: only "\n"
+// does (see TextEditorLayoutInput.indents).
+const NEWLINE = 10
+function endsParagraph(text: string, end: number): boolean {
+  return text.charCodeAt(end - 1) === NEWLINE
+}
+
+// A grapheme that is white space, by the property the text engine asks.
+const WHITE_SPACE = /^\p{White_Space}+$/u
+
+// Wrap units wider than the `room` of their paragraph (through their glued
+// pieces) split into one unit per grapheme (from their caret stops), so the
+// greedy breaker wraps them as `<text>`'s overflowWrap "anywhere" does. A break
+// can come between any two graphemes, a run's end included; white space stays
+// in the unit of the grapheme before it in its piece, and out of its ink, so it
+// hangs past the end of the line. `drawn` is what the units show of the text
+// between two offsets, which under a mask is not the text itself. One thing is
+// not as in `<text>`: that shapes each grapheme alone, and here they keep the
+// advances they have in the word, kerned, as the line that is drawn has them.
+// Everything else is passed through as is; with nothing to split, the
+// prepared text itself.
+function splitWide(
+  prepared: PreparedText,
+  text: string,
+  drawn: (start: number, end: number) => string,
+  room: (paragraph: number) => number,
+): PreparedText {
   let n = prepared.length
-  let fits = (u: number) => prepared.glue[u] || unitInk(prepared, u) <= width + FIT_SLACK
-  let u0 = 0
-  while (u0 < n && fits(u0)) u0++
-  if (u0 === n) return prepared
   let { start, end, advance, width: ink, ascent, descent, hardBreak, glue, run } = prepared
+  // Units are visited in order, each once per pass.
+  let paragraph = 0
+  let width = room(paragraph)
+  let fits = (u: number) => glue[u] || unitInk(prepared, u) <= width + FIT_SLACK
+  let pass = (u: number) => {
+    if (hardBreak[u] && endsParagraph(text, end[u]!)) width = room(++paragraph)
+  }
+  let u0 = 0
+  while (u0 < n && fits(u0)) pass(u0++)
+  if (u0 === n) return prepared
+  paragraph = 0
+  width = room(paragraph)
   let carets = prepared.carets!
   let out = {
-    start: [] as number[], end: [] as number[], advance: [] as number[], width: [] as number[],
-    ascent: [] as number[], descent: [] as number[], hardBreak: [] as number[], glue: [] as number[],
-    run: [] as number[], first: [] as number[], offset: [] as number[], x: [] as number[],
+    start: [] as number[],
+    end: [] as number[],
+    advance: [] as number[],
+    width: [] as number[],
+    ascent: [] as number[],
+    descent: [] as number[],
+    hardBreak: [] as number[],
+    glue: [] as number[],
+    run: [] as number[],
+    first: [] as number[],
+    offset: [] as number[],
+    x: [] as number[],
   }
   // One unit out: its range and metrics, with source unit `u`'s ascent,
   // descent and run.
-  let push = (u: number, from: number, to: number, pieceAdvance: number, pieceInk: number, hard: number, glued: number) => {
+  let push = (
+    u: number,
+    from: number,
+    to: number,
+    pieceAdvance: number,
+    pieceInk: number,
+    hard: number,
+    glued: number,
+  ) => {
     out.start.push(from)
     out.end.push(to)
     out.advance.push(pieceAdvance)
@@ -645,33 +776,38 @@ function splitWide(prepared: PreparedText, width: number): PreparedText {
   let wide = false
   for (let u = 0; u < n; u++) {
     if (!glue[u]) wide = !fits(u)
+    pass(u)
     let k0 = carets.first[u]!
     let k1 = carets.first[u + 1]!
     if (!wide || k1 - k0 <= 2) {
-      push(u, start[u]!, end[u]!, advance[u]!, ink[u]!, hardBreak[u]!, glue[u]!)
+      push(u, start[u]!, end[u]!, advance[u]!, ink[u]!, hardBreak[u]!, wide ? 0 : glue[u]!)
       for (let k = k0; k < k1; k++) {
         out.offset.push(carets.offset[k]!)
         out.x.push(carets.x[k]!)
       }
       continue
     }
-    for (let k = k0 + 1; k < k1; k++) {
-      let a = carets.offset[k - 1]!
-      let b = carets.offset[k]!
-      let ax = carets.x[k - 1]!
-      let bx = carets.x[k]!
-      let last = k === k1 - 1
+    let white = (k: number) => WHITE_SPACE.test(drawn(carets.offset[k]!, carets.offset[k + 1]!))
+    // Each grapheme lies between two stops, `from` and the next one; `to` is
+    // the stop after the white space that follows it.
+    for (let from = k0, to = k0; from + 1 < k1; from = to) {
+      to = from + 1
+      while (to + 1 < k1 && white(to)) to++
+      let last = to === k1 - 1
+      let x = carets.x[from]!
       push(
         u,
-        a,
-        last ? end[u]! : b,
-        last ? advance[u]! - ax : bx - ax,
-        Math.max(0, Math.min(bx, ink[u]!) - ax),
+        carets.offset[from]!,
+        last ? end[u]! : carets.offset[to]!,
+        (last ? advance[u]! : carets.x[to]!) - x,
+        white(from) ? 0 : Math.max(0, Math.min(carets.x[from + 1]!, ink[u]!) - x),
         last ? hardBreak[u]! : 0,
-        k === k0 + 1 ? glue[u]! : 0,
+        0,
       )
-      out.offset.push(a, b)
-      out.x.push(0, bx - ax)
+      for (let k = from; k <= to; k++) {
+        out.offset.push(carets.offset[k]!)
+        out.x.push(carets.x[k]! - x)
+      }
     }
   }
   out.first.push(out.offset.length)
@@ -687,7 +823,11 @@ function splitWide(prepared: PreparedText, width: number): PreparedText {
     hardBreak: Uint8Array.from(out.hardBreak),
     glue: Uint8Array.from(out.glue),
     run: run ? Int32Array.from(out.run) : undefined,
-    carets: { first: Uint32Array.from(out.first), offset: Uint32Array.from(out.offset), x: Float32Array.from(out.x) },
+    carets: {
+      first: Uint32Array.from(out.first),
+      offset: Uint32Array.from(out.offset),
+      x: Float32Array.from(out.x),
+    },
   }
 }
 
@@ -695,16 +835,20 @@ function splitWide(prepared: PreparedText, width: number): PreparedText {
 // `lines` over `units`: every line's ink fits (min), and no line's first
 // unit fits at the end of the line before it (max), except across a hard
 // break, where it never joins. Greedy breaking is decided line by line on
-// just those two tests, so inside the range the placement is unchanged.
-function holdRange(units: PreparedText, lines: { from: number; to: number; width: number; hardBreak: boolean }[]): [number, number] {
+// just those two tests, so inside the range the placement is unchanged. Both
+// are widths of the viewport, so a line's own indent counts.
+function holdRange(
+  units: PreparedText,
+  lines: { from: number; to: number; x: number; width: number; hardBreak: boolean }[],
+): [number, number] {
   let min = 0
   let max = Infinity
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i]!
-    if (line.width > min) min = line.width
+    if (line.x + line.width > min) min = line.x + line.width
     let next = lines[i + 1]
     if (!next || line.hardBreak || next.from >= units.length) continue
-    let pen = 0
+    let pen = line.x
     for (let u = line.from; u < line.to; u++) pen += units.advance[u]!
     let join = pen + unitInk(units, next.from)
     if (join < max) max = join
@@ -712,10 +856,22 @@ function holdRange(units: PreparedText, lines: { from: number; to: number; width
   return [min, max]
 }
 
-type BreakInput = { text: string; wrap: boolean; caretWidth: number }
+const NO_INDENTS: readonly number[] = []
+
+type ShapeInput = Pick<TextEditorLayoutInput, "text" | "runs" | "mask">
+type BreakInput = { text: string; wrap: boolean; caretWidth: number; indents: readonly number[] }
 
 function sameBreakInput(a: BreakInput, b: BreakInput): boolean {
-  return a.text === b.text && a.wrap === b.wrap && a.caretWidth === b.caretWidth
+  return (
+    a.text === b.text &&
+    a.wrap === b.wrap &&
+    a.caretWidth === b.caretWidth &&
+    sameNumbers(a.indents, b.indents)
+  )
+}
+
+function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
+  return a === b || (a.length === b.length && a.every((n, i) => n === b[i]))
 }
 
 // Font options compared field by field: the same keys with the same values.
@@ -728,12 +884,24 @@ function sameOptions(a: MeasureTextOptions, b: MeasureTextOptions): boolean {
 // The same break (text range) at the same place with the same metrics. Only
 // for lines of the same units, where the range decides the drawn text too.
 function sameLine(a: EditorLine, b: EditorLine): boolean {
-  return a.start === b.start && a.end === b.end && a.y === b.y && a.height === b.height && a.width === b.width
+  return (
+    a.start === b.start &&
+    a.end === b.end &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.height === b.height &&
+    a.ascent === b.ascent &&
+    a.width === b.width &&
+    a.paragraph === b.paragraph
+  )
 }
 
 // Two placements of the same units with the same lines, break for break and
 // metric for metric.
-function samePlacement(a: { units: PreparedText; lines: EditorLine[] }, b: { units: PreparedText; lines: EditorLine[] }): boolean {
+function samePlacement(
+  a: { units: PreparedText; lines: EditorLine[] },
+  b: { units: PreparedText; lines: EditorLine[] },
+): boolean {
   if (a.units !== b.units || a.lines.length !== b.lines.length) return false
   return a.lines.every((l, i) => sameLine(l, b.lines[i]!))
 }
@@ -741,7 +909,13 @@ function samePlacement(a: { units: PreparedText; lines: EditorLine[] }, b: { uni
 // The scroll offset along one axis that keeps [pos, pos + size] within a
 // viewport of `extent`, moved only when it is out of view and clamped to the
 // content.
-function follow(current: number, pos: number, size: number, extent: number, content: number): number {
+function follow(
+  current: number,
+  pos: number,
+  size: number,
+  extent: number,
+  content: number,
+): number {
   if (extent <= 0) return 0
   let next = current
   if (pos < current) next = pos

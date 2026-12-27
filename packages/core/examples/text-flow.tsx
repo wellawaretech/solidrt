@@ -32,7 +32,7 @@ const TEXT =
   "every layout question turned into a re-shape. Prepared text gives the idea back, and this page is that " +
   "loop and nothing else."
 
-type Placed = { x: number, y: number, w: number, text: string }
+type Placed = { x: number; y: number; text: string }
 
 function App() {
   let prepared = prepareText(TEXT, FONT)
@@ -52,7 +52,7 @@ function App() {
       if (2 * half < MIN_BAND) continue
       let line = layoutNextLine(prepared, cursor, 2 * half)
       if (!line) break
-      out.push({ x: cx - line.width / 2, y, w: line.width, text: prepared.text.slice(line.start, line.end) })
+      out.push({ x: cx - line.width / 2, y, text: prepared.text.slice(line.start, line.end) })
       cursor = line.cursor
     }
     // The column beside it continues from the same cursor.
@@ -61,7 +61,7 @@ function App() {
     for (let y = PAD; y + lineH <= height - PAD && cursor < prepared.length; y += lineH) {
       let line = layoutNextLine(prepared, cursor, colW)
       if (!line) break
-      out.push({ x: colX, y, w: line.width, text: prepared.text.slice(line.start, line.end) })
+      out.push({ x: colX, y, text: prepared.text.slice(line.start, line.end) })
       cursor = line.cursor
     }
     return out
@@ -74,10 +74,18 @@ function App() {
   return (
     <window>
       <d-rect color="#f4efe6" />
-      <d-oval x={circle().x} y={circle().y} w={circle().d} h={circle().d} drawStyle="stroke" strokeWidth={1} color="#d8b26a" />
+      <d-oval
+        x={circle().x}
+        y={circle().y}
+        w={circle().d}
+        h={circle().d}
+        drawStyle="stroke"
+        strokeWidth={1}
+        color="#d8b26a"
+      />
       <For each={lines()} keyed={false}>
-        {line => (
-          <d-text x={line().x} y={line().y} w={line().w + 1} {...FONT} color="#2b2620">
+        {(line) => (
+          <d-text anchorX="start" x={line().x} y={line().y} {...FONT} color="#2b2620">
             {line().text}
           </d-text>
         )}

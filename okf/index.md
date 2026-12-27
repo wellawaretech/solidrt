@@ -127,13 +127,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   cancelNotification, notifications), the notify and alarm permissions, the
   kind degradation rule, and the pack's uses patching extended with notify and
   alarm."
-- **[Lists in the rich text editor](plans/rich-text-lists.md)** [2026-12-27]
-  A document can carry a list attribute per paragraph, but the editor draws no
-  marker and no indent, and Enter and Backspace know nothing of lists. The
-  plan - core's editor layout takes one indent per paragraph and each line
-  reports its x, the RichTextEditor draws bullets and numbers in that indent,
-  and the keys follow Quill. It also fixes the first layout of a multiline
-  field, which breaks the whole text into one line per character.
 - **[Scheduled wakes: run the app at a time](plans/scheduled-wakes.md)** [2026-12-07]
   "ore::wake (a pure schedule core with a file, an Android arm over
   AlarmManager, a desktop timer arm), one pending-fires queue every host
@@ -1110,8 +1103,8 @@ Shaped, not started.
   TextInput edits a string, so styled runs, links, inline atoms and block
   attributes could not be authored in-app; the editor exists since 2026-08-19
   (prepareText over styled runs, a document buffer, the shared EditorField
-  shell, RichTextEditor with range selection since 2026-09-02). Open: inline
-  atoms draw as U+FFFC only, and lists have no marker or indent.
+  shell, RichTextEditor with range selection since 2026-09-02). It draws and
+  edits lists since 2026-12-27. Open: inline atoms draw as U+FFFC only.
 - **[Move the TLS, QUIC and DNS stacks off ring](backlog/ring-out-of-tls-quic-dns.md)** [2026-12-21]
   forge's own crypto runs on AWS-LC (aws-lc-rs) since web-crypto, but every
   http and p2p build still compiles and links ring 0.17.14 through rustls,
@@ -3529,6 +3522,13 @@ Finished, kept for the reasoning.
   29 ms at 256 points, with no tessellation); a mesh kept in a GPU buffer
   across frames, drawn with its transform as a uniform or a per-draw matrix,
   would make a retained screen of paths cost its draw calls only.
+- **[Lists in the rich text editor](done/rich-text-lists.md)** [2026-12-27]
+  Done 2026-12-27 - a document could carry a list attribute per paragraph, but
+  the editor drew no marker and no indent, and Enter and Backspace knew
+  nothing of lists. Now core's editor layout takes one indent per paragraph
+  and each line reports its x, the RichTextEditor draws bullets and numbers in
+  that indent, and the keys follow Quill. The first layout of a multiline
+  field no longer breaks the whole text into one line per character.
 - **[Root layer - render the app into a texture effects can read](done/root-layer-effects.md)** [2026-07-27]
   Invert the frame so the app draws into the offscreen MSAA rig and resolves
   into a sampleable layer texture composited to a single-sample window, giving
@@ -5034,6 +5034,11 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   createLoadingBoundary and createRevealOrder from client/hydration.js, but
   those are @internal and stripped from client/hydration.d.ts; with
   skipLibCheck they silently type as any, without it TS2305.
+- **[taffy sizes an item of an auto-width column at the available width](upstream/taffy-auto-width-column-item-height.md)** [2026-12-27]
+  In a flex column with no definite width, a stretched item gets its height at
+  the width that is available to the column, not at the width that the column
+  ends up with. An item whose text takes no part in the column's width (a flex
+  basis of 0) is then too short for its text, which overflows.
 - **[taffy flex-wrap line fit is exact, so a content-sized wrapping row wraps its last item](upstream/taffy-flex-wrap-exact-line-fit.md)** [2026-10-08]
   A wrapping flex row sized to its own max-content, through a padded parent,
   gets an inner width a float ulp under the sum of its items, and the line
