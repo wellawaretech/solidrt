@@ -238,6 +238,55 @@ test("the focused row and the rows beside it stay mounted when they scroll away"
   expect([...probe.mounted].every(item => item >= first && item < last)).toBe(true)
 })
 
+test("Tab to the next control of a row that scrolled far away shows it", async app => {
+  let probe = await mountFocusList(app, item => (
+    <view height={mixed(item)} flexDirection="row">
+      {control(`row ${item} a`, 20)}
+      {control(`row ${item} b`, 20)}
+    </view>
+  ))
+  await app.key("Tab")
+  await app.settle()
+  let row = 0
+  for (let away of [300, 900, 1500]) {
+    probe.list.scrollToIndex(away, { behavior: "instant" })
+    await app.settle()
+    await app.key("Tab")
+    await app.settle()
+    expect(focusedName()).toBe(`row ${row} b`)
+    let { y, height } = app.find({ label: `row ${row} b` }).box
+    expect({ away, inView: y >= -0.5 && y + height <= LIST_VIEW + 0.5 }).toEqual({ away, inView: true })
+    await app.key("Tab")
+    await app.settle()
+    row++
+    expect(focusedName()).toBe(`row ${row} a`)
+  }
+})
+
+test("a wheel that brings the focused row back moves the rows by the wheel, whatever is between", async app => {
+  let probe = await mountFocusList(app, item => control(`row ${item}`, mixed(item)))
+  probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
+  await app.settle()
+  await app.key("Tab")
+  await app.settle()
+  probe.list.scrollToIndex(560, { align: "start", behavior: "instant" })
+  await app.settle()
+  let focused = Number(focusedName()!.slice(4))
+  let deltaY = Math.round(probe.list.rowBox(focused).start - probe.scroll.offset().y - 100)
+  let places = () => new Map([...probe.mounted].map(item => [item, app.find({ label: `row ${item}` }).box.y]))
+  let moved = 0
+  let before = places()
+  await app.input([{ type: "wheel", x: 10, y: 10, deltaX: 0, deltaY }])
+  for (let frame = 0; frame < 120; frame++) {
+    let now = places()
+    let shared = [...now.keys()].find(item => before.has(item) && now.get(item)! > 0 && now.get(item)! < LIST_VIEW)!
+    moved += now.get(shared)! - before.get(shared)!
+    before = now
+    await app.frame()
+  }
+  expect(Math.abs(moved + deltaY) < 1).toBe(true)
+})
+
 test("a TextInput in a row keeps its text and the focus while it is scrolled away", async app => {
   let probe = await mountFocusList(app, item => (
     <view height={50} label={`row ${item}`}>

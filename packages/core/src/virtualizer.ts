@@ -24,7 +24,7 @@ import {
   createSignal,
   flush,
   getObserver,
-  isPending,
+  latest,
   onCleanup,
   untrack,
 } from "@solidjs/signals"
@@ -328,8 +328,8 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   let measuredNow = new Set<number>()
   // Whether the offset moved in it.
   let moving = false
-  // Whether the flush that runs carries the shift of a measurement.
-  let shifting = false
+  // Whether the flush that runs carries an offset that the list wrote itself.
+  let correcting = false
   let target: Target | undefined
 
   // ---- What there is ----
@@ -640,6 +640,13 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
 
   // ---- Taking it into use ----
 
+  /** Counts the shift of a basis anew, by where the rows are now. */
+  let reshift = (next: Basis) => {
+    next.shift = 0
+    next.pastEnd = false
+    keepInPlace(inUse!, next, next.movesInUse)
+  }
+
   /** Brings a basis up to date that takes the place of the one in use. The rows
    * can have been measured since it was made: a change of the data waits while
    * a new row does, and sizes that the app gives are not measured ones. Answers
@@ -656,9 +663,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     // the step of the change made too.
     let waited = next.since !== frames
     if (!inUse || !painted || !(late || waited)) return late
-    next.shift = 0
-    next.pastEnd = false
-    keepInPlace(inUse, next, next.movesInUse)
+    reshift(next)
     return true
   }
 
@@ -713,9 +718,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     (ready) => {
       if (!ready || restored) return
       restored = true
-      let offset = Math.fround(Math.min(initial!.offset, along(untrack(scroll.range))))
-      scroll.scrollTo({ ...offsetOf(offset), behavior: "instant" })
-      moveTo(offset)
+      scroll.scrollTo({ ...offsetOf(initial!.offset), behavior: "instant" })
     },
   )
 
@@ -723,55 +726,66 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
 
   let reported = new Map<MountedRow, number>()
 
-  /** The target of an instant scroll that has reached it. */
-  let targetInPlace = (): Target | undefined => {
-    if (target?.behavior !== "instant" || target.asked.length === 0) return undefined
-    return along(untrack(scroll.offset)) === goalOf(target) ? target : undefined
+  /** The basis of a change of the data that waits for a new row. */
+  let waiting = () => {
+    let next = untrack(() => latest(basis))
+    return next === inUse ? undefined : next
+  }
+
+  /** Writes the offset in a layout round. While a change of the data waits,
+   * what is written together with something that the rows depend on waits too,
+   * and the list would not scroll: it is a flush of its own then, and the
+   * window is told behind it. */
+  let writeOffset = (write: () => void) => {
+    if (!waiting()) return write()
+    // What this round wrote is of the sizes as they were.
+    flush()
+    write()
+    correcting = true
+    try {
+      flush()
+    } finally {
+      correcting = false
+    }
   }
 
   /** Runs a change of the sizes in the table, and has what is on the screen
-   * stay there: the target in its place, the anchor without one. Answers
-   * whether the offset had to move for it.
-   *
-   * While a change of the data waits for a new row, what is written together
-   * with something that the rows depend on waits too, and the list would not
-   * scroll: the offset goes in a flush of its own then. */
-  let stayWhile = (goal: Target | undefined, change: () => void): boolean => {
-    let waits = untrack(() => isPending(rows))
-    // What this round wrote is of the sizes as they were.
-    if (waits) flush()
-    let { table, lead } = inUse!
-    let offset = along(untrack(scroll.position))
-    let anchor = goal ? -1 : anchorRow(table, lead, offset, inTree.values(), inWindow)
-    let place = () => (goal ? goalOf(goal) : anchor < 0 ? 0 : startOf(inUse!, anchor))
-    let was = place()
-    change()
-    let shift = place() - was
-    if (shift === 0) return false
-    if (goal) goal.asked.push(place())
-    scroll.shiftBy(offsetOf(shift))
-    if (waits) {
-      shifting = true
-      try {
-        flush()
-      } finally {
-        shifting = false
+   * stay there, the anchor in its place, or go on to the target. Answers
+   * whether the offset had to move for the anchor. */
+  let stayWhile = (change: () => void): boolean => {
+    let to: number | undefined
+    writeOffset(() => {
+      let { table, lead } = inUse!
+      let offset = along(untrack(scroll.position))
+      let anchor = anchorRow(table, lead, offset, inTree.values(), inWindow)
+      let place = () => (anchor < 0 ? 0 : startOf(inUse!, anchor))
+      let was = place()
+      change()
+      let shift = place() - was
+      if (shift !== 0) {
+        scroll.shiftBy(offsetOf(shift))
+        to = along(untrack(scroll.position))
       }
-    }
-    moveTo(along(untrack(scroll.position)))
+      aim()
+    })
+    if (to === undefined) return false
+    moveTo(to)
     return true
   }
 
   /** Takes the sizes of a round. */
-  let measure = (goal: Target | undefined) => {
+  let measure = () => {
     let { table } = inUse!
     let news = false
     let first = false
-    let moved = stayWhile(goal, () => {
+    let next = waiting()
+    let moved = stayWhile(() => {
       for (let [row, size] of reported) {
         row.size = size
         measuredNow.add(row.index)
         if (measureRow(table, row.index, size)) news = true
+        let then = next ? next.movesInUse.to(row.index) : -1
+        if (then >= 0) measureRow(next!.table, then, size)
       }
       reported.clear()
       // The first sizes that there are. From then on the estimate stands while
@@ -781,6 +795,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       if (first) learn(table)
     })
     if (!news) return
+    if (next) reshift(next)
     batches++
     // Rows that moved nothing in view and are enough leave the layout as it
     // is; the window takes their sizes behind the frame (`afterFrame`).
@@ -798,10 +813,10 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     let since = at
     resting = setTimeout(() => {
       resting = undefined
-      if (at !== since || target) return atRest()
+      if (at !== since) return atRest()
       let { table } = inUse!
       if (estimateDrifted(table, ESTIMATE_DRIFT)) {
-        stayWhile(undefined, () => learn(table))
+        stayWhile(() => learn(table))
         tableChanged()
       }
       ask({ whole: true })
@@ -903,7 +918,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       lastOffset = offset
       // Another scroll than the target's own, a finger's or the app's, takes
       // over.
-      if (shifting) target?.asked.push(offset)
+      if (correcting) target?.asked.push(offset)
       if (target && target.asked.length > 0 && !ownOffset(target, offset)) target = undefined
       if (!inUse) return
       // The view has the write already. One that it glides to is painted
@@ -914,8 +929,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       }
       // The rows are there by the first layout of the frame then, with a round
       // more for their sizes than the scroll event leaves them.
-      // Of a shift the measurement tells the window, with the sizes it is for.
-      if (!shifting) moveTo(offset)
+      moveTo(offset)
       // The end is another offset once the rows there are measured. A clamp to
       // a shorter range comes from behind it, and a finger stays on its row.
       if (
@@ -945,11 +959,11 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   // ---- The rounds and the end of a frame ----
 
   let disposed = false
-  let waiting = false
+  let expected = false
   // The microtasks of a frame run behind its paint, and ahead of any other
   // code of the app that an event starts.
   let afterFrame = () => {
-    waiting = false
+    expected = false
     if (disposed) return
     painted = true
     frames++
@@ -968,19 +982,15 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     if (target && arrived(target)) target = undefined
   }
   let expectPaint = () => {
-    if (waiting) return
-    waiting = true
+    if (expected) return
+    expected = true
     queueMicrotask(afterFrame)
   }
   onLayout(() => {
     if (!inUse) return
     round++
-    let inPlace = targetInPlace()
-    let sizes = reported.size > 0
-    if (sizes) measure(inPlace)
-    // A scroll is held to the range of this layout, which does not have the
-    // spacers that come of the sizes. A shift is not.
-    if (!sizes || !inPlace) aim()
+    if (reported.size > 0) measure()
+    else if (target) writeOffset(aim)
     if (!restored && inUse.table.count > 0) setLaidOut(true)
     expectPaint()
   })

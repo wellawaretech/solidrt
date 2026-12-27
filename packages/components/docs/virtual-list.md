@@ -120,7 +120,7 @@ function Messages() {
 **What a row must know.**
 
 - A row unmounts when it is more than the overscan outside the viewport, and its local state goes with it. Keep state that must stay in the data.
-- While a change of the data waits for asynchronous data of a new row, the list shows the rows from before the change and scrolls as usual. Put a `<Loading>` in the row to show the row before its data is there.
+- Put a `<Loading>` in a row that reads asynchronous data. Without it, a new row makes the change of the data wait, and the list shows the rows from before the change. The list scrolls, but it mounts no other rows while the new row is in the range of `mounted()`. A scroll that is longer than the overscan shows a blank band then.
 - The row that holds the focus stays mounted, with the row before it and the row after it, wherever the list scrolls. Thus a `TextInput` keeps its text, and focus navigation goes on from the focused row.
 - A row pads itself. There is no gap prop and no separator prop.
 - An enter animation of a row plays when the row mounts. Usually this is outside the viewport.

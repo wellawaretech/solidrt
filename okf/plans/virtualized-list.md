@@ -293,7 +293,8 @@ type VirtualizerOptions = {
 }
 
 type IndexRange = { start: number; end: number }     // end is exclusive
-type VirtualRow = { index: number; key: unknown; gap: number }
+// The same object while the row is mounted; index and gap are reactive.
+type VirtualRow = { readonly key: unknown; readonly index: number; readonly gap: number }
 type VirtualizerState = { offset: number; sizes: Map<unknown, number> }
 type ScrollToIndexOptions = {
   align?: "start" | "center" | "end" | "nearest"     // default "nearest"
@@ -872,6 +873,29 @@ Appended during the work.
   size it had reports nothing, and at another size it does; the same for a
   handler that is added while the node is out.
 
+- **Stage B: what a row costs in a drag**, for each frame that brings one row
+  in and lets one go. Before the fix round, after it, and a plain `<For>` that
+  swaps one row:
+
+  | | Before | After | Plain swap |
+  |---|---|---|---|
+  | rounds, forward, default estimate | 3 | 1 | 1 |
+  | `shiftBy`, forward | 1 | 0 | - |
+  | runs of the window and the rows | 2 and 2 | 1 (one memo) | - |
+  | layout nodes dirtied | 11.2 | 5.2 | 4 |
+  | layout cache reads | 277.7 | 142 | 77 |
+
+  Backward with an estimate that is off, a frame has 2 rounds and 1 shift: the
+  row is ahead of the anchor. With `itemSize` the layout cache reads are 97.
+  On the desktop with release clients the JS of a frame went from 0.86 to
+  0.70 ms and the frame from 1.55 to 0.97 ms (medians), where the plain swap
+  has 0.48 and 0.69 ms. A window slid by hand, with a wrapper per row and two
+  spacers, has 0.56 and 0.75 ms: that much is the shape of a list.
+- **Stage B: a fuzz of the reviewer** (random scrolls, drags, resizes, inserts
+  and removals against a list with known sizes) found what the tests now hold:
+  the pinned anchor, the removal in the step of a scroll, the holes at the
+  bound.
+
 ## Decided during the work
 
 After the review of stage A.
@@ -968,22 +992,12 @@ After B2.
   is mounted goes by a key object of its own while it is mounted, in
   `VirtualRow.key` and in `resized`. Rejected: throwing, which `<For>` does not
   do either; one record for both, which gives each the size of the other.
-- **The estimate is learned once in a frame, from the first rows that it
-  measures.** A new estimate moves every row, and a far target with them.
-  Evidence: a jump to row 9,000 stopped at the bound, because each batch moved
-  the target by the change of the mean times 9,000.
 - **After a batch the window grows by rows like the ones just measured**, not
   by the mean of the list (`fillWindow`), and only when less than half of the
   overscan is left; after a second batch only when the viewport is open. The
   next frame mounts the rest. Evidence: 200 jumps in a list with sections of
   20 px and 200 px rows. With the mean 9 frames had a blank band (up to 98 px)
-  and 55 stopped at the bound; now none, and none in 18,000 frames of random
-  inserts, removals, resizes and jumps with rows of 20 to 110 px but two that
-  reached the bound with a full picture.
-- **An instant scroll mounts its rows ahead of the first layout.** With
-  `behavior()` "instant" the offset is the one that this frame paints, so the
-  window follows it at once and not from `onScroll`, a round later. Every other
-  motion has one path, the painted offset.
+  and 55 stopped at the bound; now none.
 - **An instant scroll that ends at the end of the content stays at the end**
   until the rows there have their sizes, as `scrollToIndex` keeps its row.
   Evidence: `scrollTo({ y: Infinity })` came to rest up to 100 px short of the
@@ -1018,6 +1032,72 @@ After B2.
   one it knows. A list in a row of a list pins its own row and the outer one.
   Rejected: a `tracked` focus state per row, which is a computation for each
   row on every change of the focus.
+
+After the review of stage B and its device readings: a row that came in during
+a drag cost twice what it does in a plain list.
+
+- **The estimate stands while the list moves.** The mean is learned from the
+  first rows that are measured, and again only at rest (no movement for
+  200 ms), when it is off by more than a tenth. Evidence: each new row moved
+  the mean, and with it the space ahead of the window and the offset, so a
+  forward drag with the default estimate took 3 rounds and a shift for one
+  row. Prior art: virtua learns once and keeps it. Rejected: learning once in
+  every frame, as decided after B2 to hold a far target still. A target is
+  held still by this rule too.
+- **What the view does with a write decides which way the window follows it.**
+  After the props are written, an offset that is also the painted one was
+  taken at once (a finger, an instant scroll), and its rows mount ahead of the
+  frame's layout. An offset that the view glides to is followed from
+  `onScroll`. Rejected: `behavior()` "instant" alone, which leaves the drag a
+  round late; a rule by who wrote the offset, which the list cannot see.
+- **A measurement that shifts nothing and leaves the window covered lays
+  nothing out in its frame.** The table and the tail take it behind the frame.
+  A row ahead of the anchor is still corrected in the frame. Rejected: taking
+  the tail along in the frame, a second layout for a spacer out of view.
+- **A moving list brings in one row in a frame at each end** while half of the
+  overscan is there, and the rest 200 ms after it came to rest. Rejected: all
+  that are missing at once, which puts two rows in one frame and none in the
+  next.
+- **The rows are the same objects while they are mounted.** `VirtualRow` has a
+  reactive `index` and `gap`, so a `<For>` over `rows()` needs no key and runs
+  nothing for the rows that stay. One memo computes the window and its rows.
+  Rejected: a new record per row in each change, which the skin has to map
+  again.
+- **The last round of a frame mounts nothing ahead of the anchor.** What it
+  mounts is painted and not measured, so a wrong estimate would push the rows
+  in view. A blank band is left in one case: each batch of rows comes out much
+  smaller than the one before it. It was seen only with `overscan` 0, and the
+  docs say so.
+- **A shift behind a cut stays in the range of its layout** (`createScroll`, a
+  commit of its own). Rows removed at the end cut the offset, rows ahead of
+  the view measured in the same round shift it, and the sum counted from
+  before the cut lay past the range: that round, and the frame when it was the
+  last one, showed the space behind the list. The sum is held to the range
+  now. The clamp that was rejected after A2 lost the rest of the shift; here
+  the cut has it for the next round. A glide is left alone, because it would
+  start again.
+- **A glide that starts as a row takes the focus holds that row as its
+  target**, when the destination shows the row. The rows between are not
+  measured, and an offset alone would miss it now that the estimate stands.
+- **A change of the data that waits for a new row does not stop the list.**
+  What is written together with a signal that a waiting change depends on
+  waits too, so a row that was measured meanwhile held the scroll offset back:
+  the list did not scroll until the data was there. The shift goes in a flush
+  of its own then. When the change is taken into use, it is brought up to date
+  first: the sizes measured meanwhile, and a shift by where the rows are on
+  the screen now. The same path keeps the first row in place when `itemSize`
+  is taken away. A read of a range outside of tracking computes it, so that it
+  does not throw while a change waits.
+- **Only a row that a frame painted in the window can be the anchor.** A row
+  that the focus kept mounted far away counted as one once a jump brought it
+  into the window, and pushed the row that the jump went to.
+- **`state()` gives the offset among the sizes that it gives.** The next list
+  starts from the mean of these sizes, where this one can have an earlier
+  estimate. Rejected: the estimate in `VirtualizerState`, a new public field.
+- **A pure append is matched as any other change.** The virtualizer sees a
+  count and a key function, so it cannot tell an append from a replaced row
+  without a key per row. Matching skips the equal head and tail, and no row
+  that is mounted runs.
 - **The example glides where the plan had a fling.** Only a finger flings; an
   app has no call for it, and a synthetic gesture does not belong in an
   example. The flings are in the tests.
