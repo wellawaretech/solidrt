@@ -383,6 +383,17 @@ export function getScrollOffset(node: { id: number }): ScrollOffset | null {
 }
 
 /**
+ * Moves a view's scroll offset by a delta together with the motion it is in
+ * (velocity and progress kept), and returns the new destination for the
+ * scrollX/scrollY props to repeat; `null` for a node that is gone or is not a
+ * view. The scroll primitive's own tool: an app shifts through
+ * `Scroll.shiftBy`, which keeps the offset the props are written from.
+ */
+export function shiftScroll(node: { id: number }, dx: number, dy: number): ScrollOffset | null {
+  return tree.shiftScroll(node.id, dx, dy)
+}
+
+/**
  * The texture id of a snapshot boundary's retained rasterization
  * (`repaintBoundary="snapshot"`): the subtree's pixels as a live texture any
  * GPU consumer - a `<texture>`, a shader or draw target binding, a 3d

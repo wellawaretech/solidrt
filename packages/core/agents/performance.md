@@ -24,7 +24,8 @@ Rules, in order of leverage:
    use them for anything interactive), `{ duration, curve }` is a tween
    (`linear | ease | ease-in | ease-out | ease-in-out` or a cubic-bezier
    array; tweens restart from the current value on retarget, CSS
-   semantics). Keys are the animatable property names (the
+   semantics). A write of the value a property already moves to starts
+   nothing again. Keys are the animatable property names (the
    TransitionPropName set: opacity, transform components, color, shadow,
    and x/y/w/h on the detached primitives), `all` as catch-all, and
    `layout`: a layout property (width, height, padding, flex, order)

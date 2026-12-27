@@ -666,12 +666,13 @@ export interface TransitionEndpoint {
  * without overshoot, positive values overshoot, negative values settle
  * sluggishly. A new target while the spring runs keeps position and
  * velocity, so the motion stays continuous - use springs for anything
- * retargeted while moving.
+ * retargeted while moving. A write of the target it already moves to changes
+ * nothing.
  */
 export interface TransitionSpring {
   duration: number
   bounce?: number
-  /** Hold each write for this long (ms) before it applies; a newer write during the hold replaces it and restarts the delay. */
+  /** Hold each write for this long (ms) before it applies; a write of another value during the hold replaces it and restarts the delay. */
   delay?: number
   /**
    * Mount-time enter animation: at the element's first attach the property
@@ -705,12 +706,13 @@ export interface TransitionSpring {
  * always a specific curve; without one the spec reads as a spring).
  * Duration in ms. A new target while the tween runs restarts it from the
  * current value with the full duration (CSS semantics) - designer-timed,
- * one-shot motion.
+ * one-shot motion. A write of the target it already moves to changes
+ * nothing: the tween runs on.
  */
 export interface TransitionTween {
   duration: number
   curve: TransitionCurve
-  /** Hold each write for this long (ms) before it applies; a newer write during the hold replaces it and restarts the delay. */
+  /** Hold each write for this long (ms) before it applies; a write of another value during the hold replaces it and restarts the delay. */
   delay?: number
   /**
    * Mount-time enter animation: at the element's first attach the property

@@ -905,7 +905,9 @@ moves core's peerDependencies and the scaffold's pins
   content silently vanishes (`maxHeight` alone does not size it). The
   runtime warns when this happens. Its `offset()` is the destination of the
   skin's motion, `position()` (a snapshot) where the content is drawn now;
-  `range()` and `viewportSize()` are reactive.
+  `range()` and `viewportSize()` are reactive. When content ahead of the
+  viewport changes size, `shiftBy({ y })` keeps what is on screen in place:
+  the offset, the motion in flight and its destination move by the delta.
 
 - Device/GPU access via subpath imports: @solidrt/core/camera, /microphone,
   /audio, /video, /gpu. Image flow: `decodeImage(bytes)` ->

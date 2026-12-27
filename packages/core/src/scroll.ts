@@ -4,8 +4,8 @@
 // momentum, scrollbars and styling are policy and belong to the component (the
 // "skin") that composes this, the same way createTextEditorLayout backs TextInput.
 
-import { createSignal } from "@solidjs/signals"
-import { getLayoutBox, getScrollOffset } from "./core"
+import { createSignal, untrack } from "@solidjs/signals"
+import { getLayoutBox, getScrollOffset, shiftScroll } from "./core"
 import type { ScrollOffset } from "./types"
 import { onLayout } from "./window"
 import { warnOnce } from "./warn"
@@ -51,6 +51,13 @@ export type Scroll = {
   scrollTo(options: ScrollToOptions): void
   /** Scroll by a delta (positive moves content up/left), clamped to range. */
   scrollBy(options: ScrollToOptions): void
+  /** Move the offset and any motion in flight by a delta, in the next paint:
+   * the glide, its velocity and its destination move along, and nothing
+   * starts or ends. For a correction when content ahead of the viewport
+   * changed size, so that what is on screen stays in place. Leaves
+   * `behavior()` alone. A destination it would move below 0 stops at 0; the
+   * range, which the changed content moves too, clamps at the next layout. */
+  shiftBy(delta: { x?: number; y?: number }): void
 }
 
 /**
@@ -76,7 +83,16 @@ export function createScroll(
   let canX = axis === "horizontal" || axis === "both"
   let canY = axis === "vertical" || axis === "both"
 
-  let [offset, setOffset] = createSignal<ScrollOffset>({ x: 0, y: 0 })
+  // Mirrors the offset signal, whose writes are not readable until the
+  // flush: two scrolls in one batch add up, and a shift can tell a write
+  // that is not applied yet (the signal still holds another object).
+  let latest: ScrollOffset = { x: 0, y: 0 }
+  let [offset, setOffset] = createSignal<ScrollOffset>(latest)
+  let write = (next: ScrollOffset) => {
+    if (next.x === latest.x && next.y === latest.y) return
+    setOffset(next)
+    latest = next
+  }
   let [range, setRange] = createSignal<ScrollOffset>({ x: 0, y: 0 })
   let [viewportSize, setViewportSize] = createSignal({ width: 0, height: 0 })
   let [behavior, setBehavior] = createSignal<ScrollBehavior>("auto")
@@ -103,9 +119,7 @@ export function createScroll(
   })
 
   let set = (x: number, y: number, b: ScrollBehavior = "auto") => {
-    let cur = offset()
-    let next = clamp(x, y)
-    if (next.x !== cur.x || next.y !== cur.y) setOffset(next)
+    write(clamp(x, y))
     if (b !== lastBehavior) {
       lastBehavior = b
       setBehavior(b)
@@ -139,9 +153,7 @@ export function createScroll(
     let rx = canX ? maxX : 0
     let ry = canY ? maxY : 0
     if (r.x !== rx || r.y !== ry) setRange({ x: rx, y: ry })
-    let cur = offset()
-    let next = clamp(cur.x, cur.y)
-    if (next.x !== cur.x || next.y !== cur.y) setOffset(next)
+    write(clamp(latest.x, latest.y))
   })
 
   return {
@@ -153,13 +165,21 @@ export function createScroll(
     range,
     viewportSize,
     behavior,
-    scrollTo: (o) => {
-      let cur = offset()
-      set(o.x ?? cur.x, o.y ?? cur.y, o.behavior)
-    },
-    scrollBy: (o) => {
-      let cur = offset()
-      set(cur.x + (o.x ?? 0), cur.y + (o.y ?? 0), o.behavior)
+    scrollTo: (o) => set(o.x ?? latest.x, o.y ?? latest.y, o.behavior),
+    scrollBy: (o) => set(latest.x + (o.x ?? 0), latest.y + (o.y ?? 0), o.behavior),
+    shiftBy: (d) => {
+      let dx = canX ? (d.x ?? 0) : 0
+      let dy = canY ? (d.y ?? 0) : 0
+      if (dx === 0 && dy === 0) return
+      // A scroll of this batch has not reached the view: the view's motion
+      // is shifted all the same, and the write that follows aims it at the
+      // new offset. With none, the view's own destination is the offset, bit
+      // for bit, so that the props write it back without starting a motion.
+      let applied = untrack(offset) === latest
+      let vp = viewport()
+      let to = vp && shiftScroll(vp, dx, dy)
+      if (applied && to) write({ x: canX ? to.x : 0, y: canY ? to.y : 0 })
+      else write({ x: Math.max(0, latest.x + dx), y: Math.max(0, latest.y + dy) })
     },
   }
 }

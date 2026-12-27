@@ -266,7 +266,7 @@ pub struct Lifecycle {
 /// past the slot finds the motion already that far along). Until then the
 /// element keeps whatever motion or rest it had - a running track toward
 /// an older target keeps going and may settle (and fire its end event)
-/// naturally. A newer write for the pair replaces the hold; a snap write
+/// naturally. A newer write of another value replaces the hold; a snap write
 /// drops it. `remaining_ms` is what is left of the hold, `since_ms` the
 /// stamp it was last counted down to; the count runs at the rate of the
 /// element it writes (`Element::rate`, the spatial arena's shape), so a
@@ -320,6 +320,12 @@ fn from_lanes(lanes: Lanes, kind: AnimKind) -> AnimValue {
     }),
   }
 }
+
+/// How close a tween's curve may be to its end value for a shift that stops
+/// at the floor to solve a new start (`Track::shift`): past it the start is
+/// a division by almost nothing, and the tween starts again from its
+/// present value instead.
+const CURVE_END_EPS: f32 = 1e-3;
 
 /// Interpolation state of one running track. Time lives on the track: a
 /// tween carries how far it has run, a spring integrates each step, so
@@ -393,6 +399,40 @@ impl Track {
     let kind = self.kind;
     let (lanes, settled) = self.step_lanes(dt_ms);
     (from_lanes(lanes, kind), settled)
+  }
+
+  /// Move the whole motion by `delta` (a scalar track): its present value
+  /// and its destination, with the elapsed time and the velocity kept, so
+  /// every later value is the unshifted run's plus `delta`. The destination
+  /// stops at `floor`; the present value moves by `delta` all the same, and
+  /// the rest of the motion ends at the floor.
+  fn shift(&mut self, delta: f32, floor: f32) {
+    let moved = self.to[0] + delta;
+    let to = moved.max(floor);
+    match (&mut self.state, self.spec) {
+      (TrackState::Spring { pos, .. }, _) => pos[0] += delta,
+      (TrackState::Tween { from, elapsed_ms }, TransitionSpec::Tween { duration_ms, curve }) => {
+        if to == moved {
+          from[0] += delta;
+        } else {
+          // Another destination under the same curve: the start is the one
+          // from which the curve, as far as it has run, gives the present
+          // value.
+          let e = curve.eval((*elapsed_ms / duration_ms as f64).clamp(0.0, 1.0) as f32);
+          let present = from[0] + (self.to[0] - from[0]) * e + delta;
+          let left = 1.0 - e;
+          if left.abs() > CURVE_END_EPS {
+            from[0] = (present - to * e) / left;
+          } else {
+            from[0] = present;
+            *elapsed_ms = 0.0;
+          }
+        }
+      }
+      // Paired at creation and on retarget, as in `step_lanes`.
+      (TrackState::Tween { from, .. }, TransitionSpec::Spring { .. }) => from[0] += delta,
+    }
+    self.to[0] = to;
   }
 
   fn step_lanes(&mut self, dt_ms: f64) -> (Lanes, bool) {
@@ -635,6 +675,55 @@ impl Transitions {
     fresh(&mut t);
     self.tracks.push(t);
     true
+  }
+
+  /// Where the pair's value ends up as things stand, in lanes: the held
+  /// write's value, which applies last, else the running track's.
+  fn end(&self, node: u64, prop: AnimProp) -> Option<Lanes> {
+    let held = self.pending.iter().find(|w| w.node == node && w.prop == prop).map(|w| to_lanes(w.to).0);
+    held.or_else(|| self.tracks.iter().find(|t| t.node == node && t.prop == prop).map(|t| t.to))
+  }
+
+  /// Whether a value being written is the one the pair is already on its
+  /// way to. Such a write changes nothing: the track keeps its start, its
+  /// elapsed time and its motion, a held write keeps its hold (CSS starts no
+  /// transition for a value that did not change; the spatial arena's lanes
+  /// follow the same rule). A write back to the running track's destination
+  /// drops the other value held behind it.
+  pub fn already_headed(&mut self, node: u64, prop: AnimProp, to: AnimValue) -> bool {
+    let (to, _) = to_lanes(to);
+    if self.end(node, prop) == Some(to) {
+      return true;
+    }
+    let running = self.tracks.iter().any(|t| t.node == node && t.prop == prop && t.to == to);
+    if running {
+      self.unschedule(node, prop);
+    }
+    running
+  }
+
+  /// `end` of a scalar property: the destination of its motion, None with
+  /// nothing running or held.
+  pub fn destination(&self, node: u64, prop: AnimProp) -> Option<f32> {
+    self.end(node, prop).map(|to| to[0])
+  }
+
+  /// Move the scalar motion of (node, prop) by `delta`: the running track
+  /// (its present value, its start and its destination; the elapsed time
+  /// and the velocity stay) and a held write's value. A destination stops
+  /// at `floor`. Returns where the pair now ends up, None with nothing
+  /// running or held. The element's own value is the caller's to move
+  /// (`RenderTree::shift_scroll`).
+  pub fn shift(&mut self, node: u64, prop: AnimProp, delta: f32, floor: f32) -> Option<f32> {
+    if let Some(t) = self.tracks.iter_mut().find(|t| t.node == node && t.prop == prop) {
+      t.shift(delta, floor);
+    }
+    if let Some(w) = self.pending.iter_mut().find(|w| w.node == node && w.prop == prop) {
+      if let AnimValue::Scalar(to) = &mut w.to {
+        *to = (*to + delta).max(floor);
+      }
+    }
+    self.destination(node, prop)
   }
 
   /// Drop the track and any pending write for (node, prop): a non-animated

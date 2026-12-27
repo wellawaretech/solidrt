@@ -223,7 +223,13 @@ Rules that follow, each learned the hard way:
   time lives on the track, not on a clock: a tween carries how far it has
   run, a spring integrates a step, a held write counts its hold down. The
   stamp only says what app time it is; each advance hands every track the
-  app time since it was last advanced. So a target written before the
+  app time since it was last advanced. A write of the value a property is
+  already on its way to changes nothing (CSS's rule, and the spatial
+  arena's), so only another target starts a tween again. A shift of a
+  scroll offset (`RenderTree::shift_scroll`, `Scroll.shiftBy`) moves a
+  running track with it: the present value, the start and the destination
+  move by the delta, elapsed time and velocity stay, as Chrome's
+  `ScrollOffsetAnimationCurve::ApplyAdjustment` does. So a target written before the
   first frame begins its full duration at the first frame that runs (the
   first stamp is time zero for everything that exists;
   [transition-clock-startup-anchor]), and an element's or a node's

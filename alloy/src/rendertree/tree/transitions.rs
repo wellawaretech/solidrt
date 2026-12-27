@@ -58,6 +58,10 @@ const PAINT_MOTION_PROPS: [AnimProp; 13] = [
   AnimProp::StrokeWidth,
 ];
 
+/// The least scroll offset a shift leaves as a destination: the start of the
+/// content.
+const SCROLL_FLOOR: f32 = 0.0;
+
 impl RenderTree {
   /// Mount-time enter animations: a per-property `from` in the node's
   /// transition declaration snaps the property to `from` and starts a track
@@ -511,6 +515,11 @@ impl RenderTree {
   /// write that reaches the node between that advance and the paint (a
   /// transition-end handler's) retargets the track instead of snapping it
   /// away.
+  ///
+  /// A write of the value the property is already on its way to changes
+  /// nothing (`Transitions::already_headed`): a tween does not start again and a
+  /// held write is not held longer. The rule is a write's only: an enter,
+  /// an exit and a layout slide start the motion they declare.
   pub fn transition_write(&mut self, id: u64, prop: AnimProp, value: Option<AnimValue>) -> bool {
     let animate = value.and_then(|to| {
       let el = self.nodes.get(&id)?;
@@ -527,6 +536,7 @@ impl RenderTree {
       Some((current, to, entry))
     });
     match animate {
+      Some((_, to, _)) if self.transitions.already_headed(id, prop, to) => true,
       Some((current, to, entry)) => {
         let now = self.transitions.now_ms;
         if entry.delay_ms > 0.0 {
@@ -546,6 +556,35 @@ impl RenderTree {
         false
       }
     }
+  }
+
+  /// Move a view's scroll offset by `delta` together with whatever moves
+  /// it: for a correction when content ahead of the viewport changed size.
+  /// The painted offset moves now; a running track keeps its elapsed time
+  /// and velocity and its destination moves along, as does the value of a
+  /// held write (`Transitions::shift`). A destination stops at the start of
+  /// the content; so does the offset of a view at rest, which is its own
+  /// destination. Returns the new destination, the value a property write
+  /// repeats to leave the motion alone. None for an id that is not in the
+  /// tree or not a view.
+  pub fn shift_scroll(&mut self, id: u64, delta: Vector) -> Option<Vector> {
+    let at = self.scroll_offset(id)?;
+    let x = self.shift_scroll_axis(id, AnimProp::ScrollX, at.x, delta.x);
+    let y = self.shift_scroll_axis(id, AnimProp::ScrollY, at.y, delta.y);
+    Some(Vector::new(x, y))
+  }
+
+  fn shift_scroll_axis(&mut self, id: u64, prop: AnimProp, at: f32, delta: f32) -> f32 {
+    if delta == 0.0 {
+      return self.transitions.destination(id, prop).unwrap_or(at);
+    }
+    let moving = self.transitions.any_track(id, &[prop]);
+    let destination = self.transitions.shift(id, prop, delta, SCROLL_FLOOR);
+    let next = if moving { at + delta } else { (at + delta).max(SCROLL_FLOOR) };
+    if next != at {
+      self.edit(id, |el| el.set_anim_value(prop, AnimValue::Scalar(next)));
+    }
+    destination.unwrap_or(next)
   }
 
   /// Note that a layout pass moved or resized a node declaring a `layout`

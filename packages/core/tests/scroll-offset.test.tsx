@@ -16,6 +16,7 @@ import {
   onLayout,
 } from "@solidrt/core"
 import type { Scroll, ScrollOffset } from "@solidrt/core"
+import { shiftScroll } from "flux:rendertree"
 
 const VIEWPORT = 100
 const CONTENT = 1000
@@ -133,4 +134,34 @@ test("createScroll measures in the offset's units under a scale, and follows the
   await app.frame(2)
   expect(scroll!.viewportSize()).toEqual({ width: VIEWPORT, height: 2 * VIEWPORT })
   expect(scroll!.range()).toEqual({ x: 0, y: CONTENT - 2 * VIEWPORT })
+})
+
+test("a shift before the viewport exists moves the offset alone, and stops at 0", async (app) => {
+  let scroll = createScroll(
+    () => undefined,
+    () => undefined,
+  )
+  scroll.shiftBy({ y: 40 })
+  await app.frame()
+  expect(scroll.offset()).toEqual({ x: 0, y: 40 })
+  scroll.shiftBy({ x: 5, y: -60 })
+  await app.frame()
+  expect(scroll.offset()).toEqual({ x: 0, y: 0 })
+})
+
+test("shiftScroll answers with the new destination, for a view only, and refuses what is no number", async (app) => {
+  let view: Node | undefined
+  let text: Node | undefined
+  await app.mount(() => (
+    <view>
+      <view ref={(n: Node) => (view = n)} scrollX={3} scrollY={10} width={1} height={1} />
+      <text ref={(n: Node) => (text = n)}>a</text>
+    </view>
+  ))
+  expect(shiftScroll(view!.id, 1, -4)).toEqual({ x: 4, y: 6 })
+  expect(getScrollOffset(view!)).toEqual({ x: 4, y: 6 })
+  expect(shiftScroll(text!.id, 1, 1)).toBeNull()
+  expect(() => shiftScroll(view!.id, NaN, 0)).toThrow(TypeError)
+  expect(() => shiftScroll(view!.id, 0, Infinity)).toThrow(TypeError)
+  expect(getScrollOffset(view!)).toEqual({ x: 4, y: 6 })
 })

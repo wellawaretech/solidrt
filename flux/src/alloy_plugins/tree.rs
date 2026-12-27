@@ -381,6 +381,7 @@ impl ModuleDef for RenderTreeModule {
     decl.declare("getBoundingBoxViewport")?;
     decl.declare("getLayoutBox")?;
     decl.declare("getScrollOffset")?;
+    decl.declare("shiftScroll")?;
     decl.declare("timeRate")?;
     decl.declare("snapshotTexture")?;
     decl.declare("parseColor")?;
@@ -414,6 +415,7 @@ impl ModuleDef for RenderTreeModule {
     exports.export("getBoundingBoxViewport", Function::new(ctx.clone(), get_bounding_box_viewport)?)?;
     exports.export("getLayoutBox", Function::new(ctx.clone(), get_layout_box)?)?;
     exports.export("getScrollOffset", Function::new(ctx.clone(), get_scroll_offset)?)?;
+    exports.export("shiftScroll", Function::new(ctx.clone(), shift_scroll)?)?;
     exports.export("timeRate", Function::new(ctx.clone(), time_rate)?)?;
     exports.export("snapshotTexture", Function::new(ctx.clone(), snapshot_texture)?)?;
     exports.export("parseColor", Function::new(ctx.clone(), parse_color)?)?;
@@ -1136,6 +1138,22 @@ fn get_layout_box(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
 fn get_scroll_offset(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
   let found = state(&ctx).tree.borrow().scroll_offset(id).map(JsScrollOffset);
   or_null(&ctx, found)
+}
+
+// Moves a view's scroll offset and its motion (RenderTree::shift_scroll) and
+// hands back the new destination.
+fn shift_scroll(ctx: Ctx<'_>, id: u64, dx: f64, dy: f64) -> rquickjs::Result<Value<'_>> {
+  let delta = Vector::new(dx as f32, dy as f32);
+  if !(delta.x.is_finite() && delta.y.is_finite()) {
+    let msg = format!("shiftScroll: the delta must be finite numbers, got {dx}, {dy}");
+    return Err(rquickjs::Exception::throw_type(&ctx, &msg));
+  }
+  let s = state(&ctx);
+  let destination = s.tree.borrow_mut().shift_scroll(id, delta).map(JsScrollOffset);
+  if destination.is_some() {
+    s.gui.platform.request_frame();
+  }
+  or_null(&ctx, destination)
 }
 
 fn snapshot_texture(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<u64> {

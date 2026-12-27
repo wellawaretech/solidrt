@@ -400,6 +400,18 @@ declare module "flux:rendertree" {
    */
   export function getScrollOffset(id: number): { x: number, y: number } | null
   /**
+   * Moves a view's scroll offset by a delta together with the motion it is
+   * in: a running scrollX/scrollY track keeps its elapsed time and velocity,
+   * its destination and the value of a write held by `delay` move along. For
+   * a correction when content ahead of the viewport changed size. A
+   * destination stops at 0. Returns the new destination: writing it to
+   * scrollX/scrollY changes nothing, because a write of the value a property
+   * is already on its way to leaves its motion alone. Null for an id that is
+   * not in the tree and for a node that is not a view. A delta that is not
+   * finite throws a TypeError.
+   */
+  export function shiftScroll(id: number, dx: number, dy: number): { x: number, y: number } | null
+  /**
    * The rate the node's native motion runs at: its `timeScale` property,
    * else the nearest declaring ancestor's, else 1 (in a removed subtree on
    * its way out, the rate of the live parent it leaves from). What JS
