@@ -74,10 +74,13 @@ export type Scroll = {
  * offset is retained between frames and re-clamped in onLayout against the
  * current content-vs-viewport overflow, so the view stays valid when content
  * grows or shrinks (e.g. an offset that scrolled to the bottom snaps up when the
- * list gets shorter). scrollBy/scrollTo clamp against the most recently measured
- * range. Pure geometry: no input handling and no visual policy. Anything beyond
- * clamping (following a growing log, keeping an item in view) is a policy the
- * caller writes against `range()` and `offset()`.
+ * list gets shorter). What counts is the last layout of a frame: content that is
+ * short in one round of the handlers and long again in the next, as a child is
+ * that measures itself, leaves the offset where it was. scrollBy/scrollTo clamp
+ * against the most recently measured range. Pure geometry: no input handling and
+ * no visual policy. Anything beyond clamping (following a growing log, keeping
+ * an item in view) is a policy the caller writes against `range()` and
+ * `offset()`.
  *
  * The viewport node is the clipping box (overflow hidden); the content node is
  * the inner wrapper that holds the children and takes their natural size. Apply
@@ -134,16 +137,35 @@ export function createScroll(
   let maxX = 0
   let maxY = 0
 
-  let clamp = (x: number, y: number): ScrollOffset => ({
-    x: canX ? Math.max(0, Math.min(x, maxX)) : 0,
-    y: canY ? Math.max(0, Math.min(y, maxY)) : 0,
-  })
+  let clampX = (x: number) => (canX ? Math.max(0, Math.min(x, maxX)) : 0)
+  let clampY = (y: number) => (canY ? Math.max(0, Math.min(y, maxY)) : 0)
 
-  // From a round's measurement to the end of the round: the offset as it would
-  // be without that measurement's clamp. A shift in between may be for the
-  // very change that was measured, a row that shrank, and the clamp has then
-  // taken part of it already: it counts from here instead.
-  let unclamped: ScrollOffset | undefined
+  // An axis whose offset a layout of this frame cut to the range, until the
+  // frame is over: the offset it had, and what moved it since. Each later round
+  // of the frame starts over from that offset, not from what was left of it, so
+  // that only the last round counts. Motion to it is aimed twice then: a spring
+  // goes on as it was, a timed curve starts again from where it is.
+  type Move = { by: number } | { shift: number }
+  type Cut = { from: number; moves: Move[] }
+  let cutX: Cut | null = null
+  let cutY: Cut | null = null
+  let cutThisFrame = false
+  // The offset of an axis without the last clamp. A scroll counts from the
+  // range, a shift does not: it may be for the very change that made the cut.
+  let uncut = (cut: Cut | null, at: number, clamp: (v: number) => number): number =>
+    cut
+      ? cut.moves.reduce(
+          (at, move) =>
+            "by" in move
+              ? clamp(clamp(at) + move.by)
+              : Math.max(0, Math.fround(at + Math.fround(move.shift))),
+          cut.from,
+        )
+      : at
+  // From a round's measurement to the end of the round. A shift in between may
+  // be for the very change that was measured, a row that shrank, and the clamp
+  // has then taken part of it already: it counts from the offset before it.
+  let measured = false
   // A shift since the last publish pass. Made in a round, it may be for a
   // change that only the next round lays out (a handler that inserts rows and
   // shifts by their size), so this round's range is not the one to clamp it
@@ -151,13 +173,12 @@ export function createScroll(
   let fresh = false
 
   // NaN has no place in the range and equals nothing, itself included.
-  let set = (api: string, x: number, y: number, b: ScrollBehavior = "auto") => {
+  let set = (api: "scrollTo" | "scrollBy", x: number, y: number, b: ScrollBehavior = "auto") => {
     if (Number.isNaN(x) || Number.isNaN(y)) {
       throw new TypeError(`${api}: x and y must be numbers, got ${x}, ${y}`)
     }
-    let to = clamp(x, y)
-    write(to.x, to.y)
-    if (unclamped) unclamped = latest
+    // An axis that stays where it is keeps a shift that is still to be laid out.
+    write(x === latest.x ? x : clampX(x), y === latest.y ? y : clampY(y))
     if (b === "instant") jumped = true
     if (b !== lastBehavior) {
       lastBehavior = b
@@ -166,7 +187,7 @@ export function createScroll(
   }
 
   onLayout(() => {
-    unclamped = undefined
+    measured = false
     let vp = viewport()
     let ct = content()
     if (!vp || !ct) return
@@ -193,10 +214,22 @@ export function createScroll(
     let rx = canX ? maxX : 0
     let ry = canY ? maxY : 0
     if (r.x !== rx || r.y !== ry) setRange({ x: rx, y: ry })
-    unclamped = latest
-    if (fresh) return
-    let to = clamp(latest.x, latest.y)
-    write(to.x, to.y)
+    measured = true
+    let x = uncut(cutX, latest.x, clampX)
+    let y = uncut(cutY, latest.y, clampY)
+    if (fresh) return write(x, y)
+    if (clampX(x) !== x) cutX ??= { from: x, moves: [] }
+    if (clampY(y) !== y) cutY ??= { from: y, moves: [] }
+    if ((cutX || cutY) && !cutThisFrame) {
+      cutThisFrame = true
+      let frameOver = onBeforeRender(() => {
+        cutX = null
+        cutY = null
+        cutThisFrame = false
+        frameOver()
+      })
+    }
+    write(clampX(x), clampY(y))
   })
 
   // The publish pass runs behind every flush of a frame, when the props are
@@ -218,13 +251,13 @@ export function createScroll(
   }
   onBeforeRender(
     () => {
-      unclamped = undefined
+      measured = false
       if (fresh) {
         fresh = false
         let vp = viewport()
-        let to = clamp(latest.x, latest.y)
+        let inside = clampX(latest.x) === latest.x && clampY(latest.y) === latest.y
         // With nothing else to lay out there would be no next round.
-        if (vp && (to.x !== latest.x || to.y !== latest.y)) requestLayout(vp)
+        if (vp && !inside) requestLayout(vp)
       }
       aim()
     },
@@ -240,8 +273,22 @@ export function createScroll(
     range,
     viewportSize,
     behavior,
-    scrollTo: (o) => set("scrollTo", o.x ?? latest.x, o.y ?? latest.y, o.behavior),
-    scrollBy: (o) => set("scrollBy", latest.x + (o.x ?? 0), latest.y + (o.y ?? 0), o.behavior),
+    scrollTo: (o) => {
+      set("scrollTo", o.x ?? latest.x, o.y ?? latest.y, o.behavior)
+      // An axis that the call names is where the app wants it.
+      if (o.x !== undefined) cutX = null
+      if (o.y !== undefined) cutY = null
+    },
+    scrollBy: (o) => {
+      let { x = 0, y = 0 } = o
+      // In the round of a cut as `uncut` does it: from the range, though a
+      // shift went past it.
+      let fromX = measured && cutX && x !== 0 ? clampX(latest.x) : latest.x
+      let fromY = measured && cutY && y !== 0 ? clampY(latest.y) : latest.y
+      set("scrollBy", fromX + x, fromY + y, o.behavior)
+      if (x !== 0) cutX?.moves.push({ by: x })
+      if (y !== 0) cutY?.moves.push({ by: y })
+    },
     shiftBy: (d) => {
       let { x = 0, y = 0 } = d
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
@@ -250,12 +297,11 @@ export function createScroll(
       let dx = canX ? x : 0
       let dy = canY ? y : 0
       if (dx === 0 && dy === 0) return
-      if (unclamped && unclamped !== latest) {
+      let x0 = measured ? uncut(cutX, latest.x, clampX) : latest.x
+      let y0 = measured ? uncut(cutY, latest.y, clampY) : latest.y
+      if (x0 !== latest.x || y0 !== latest.y) {
         // Back to before this round's clamp; the next round clamps the sum.
-        // A flush in between has sent the view to the clamped offset.
-        if (untrack(offset) === latest) aimed = undefined
-        latest = unclamped
-        setOffset(latest)
+        write(x0, y0)
       }
       // A view that heads for the offset answers with the offset to go on
       // with, bit for bit, so that the props write it back without starting a
@@ -271,11 +317,13 @@ export function createScroll(
         write(canX ? to.x : 0, canY ? to.y : 0)
         aimed = latest
       } else {
-        write(Math.max(0, latest.x + dx), Math.max(0, latest.y + dy))
+        // The sum as the view makes it, so that it is not aimed again for a last bit.
+        write(Math.max(0, latest.x + Math.fround(dx)), Math.max(0, latest.y + Math.fround(dy)))
       }
+      if (dx !== 0) cutX?.moves.push({ shift: dx })
+      if (dy !== 0) cutY?.moves.push({ shift: dy })
       shifted = true
       fresh = true
-      if (unclamped) unclamped = latest
     },
   }
 }
