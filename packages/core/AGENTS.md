@@ -441,7 +441,10 @@ moves core's peerDependencies and the scaffold's pins
   `onTextInput` handler. Focus alone never raises the on-screen keyboard: a
   tap on the focused node (or explicit startTextInput()) does, and never
   while a physical keyboard is attached; on keyboard-equipped platforms the
-  session starts invisibly at focus so text flows immediately.
+  session starts invisibly at focus so text flows immediately. A press
+  outside the focused node blurs it; a control that acts on the field being
+  edited (a formatting button) calls `e.preventDefault()` in its
+  `onPointerDown`, which skips both steps.
   `textInputHints` on the node configures the IME (type/capitalize/
   autocorrect) - identifier fields and terminals want
   `{ capitalize: "none", autocorrect: false }` (OS default auto-capitalizes). Key

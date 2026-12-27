@@ -247,7 +247,16 @@ function syncTextInput(active: boolean): void {
   sessionNodeId = target
   setTextInputActiveSignal(active)
   if (active) tree.setTextInputActive(true, textHints.get(target!))
-  else tree.setTextInputActive(false)
+  else queueMicrotask(stopTextInput)
+}
+
+// The native session stops at the end of the step that ended it, unless
+// another one started by then: a blur and a focus in one handler are a move
+// of the session. Sent at once, the stop would hide the on-screen keyboard on
+// the platform's own time, and that hide would blur the newly focused node
+// (window.ts, keyboardVisibility).
+function stopTextInput(): void {
+  if (!textInputActiveNow) tree.setTextInputActive(false)
 }
 
 /**

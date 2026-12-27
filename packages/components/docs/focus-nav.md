@@ -11,7 +11,7 @@ function App() {
 }
 ```
 
-Spreading the map's handlers on the window is what keeps it cooperative: key events bubble from the focused node, so a focused TextInput keeps its caret keys (and a typed Space) and navigation only sees what nothing else consumed. Pads need no handler; their sources poll.
+Spreading the map's handlers on the window is what keeps it cooperative: key events bubble from the focused node, so a TextInput that the user edits keeps its caret keys (and a typed Space) and navigation only sees what nothing else consumed. Pads need no handler; their sources poll.
 
 Rebind on the nav's own map, or bring a map that also holds the app's actions:
 

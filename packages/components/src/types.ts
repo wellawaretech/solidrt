@@ -6,6 +6,7 @@ import type {
   Gradient,
   LayoutProps,
   TextAlign,
+  TextInputHints,
   Transition,
   TransitionEndEvent,
   TransitionPropName,
@@ -326,6 +327,14 @@ export interface TextLayoutProps extends LayoutProps, FontProps {
 
 /** The layout of an editable text field: the box, plus the font its text is shaped in. */
 export interface EditorLayoutProps extends LayoutProps, FontProps {}
+
+/** What an editable text field asks of the platform's keyboard, read when the user starts to edit. */
+export interface EditorKeyboardProps {
+  /** What the keyboard capitalizes on its own. Default: the platform's, sentences for plain text. */
+  capitalize?: TextInputHints["capitalize"]
+  /** Whether the keyboard corrects, completes and suggests words. Off is a request: some keyboards still suggest. Default: the platform's, on for plain text. */
+  autocorrect?: boolean
+}
 
 // The keys of FontProps, and with them the paragraph-level fields of
 // TextLayoutProps, for splitting a layout object into what the text node

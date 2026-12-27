@@ -23,6 +23,8 @@
 //! the size limits are the one way a window can resize itself. While a
 //! forced size is pending, the user cannot drag the window to another size.
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android_keyboard;
 mod cursors;
 mod density;
 mod open;
@@ -448,14 +450,30 @@ impl Window {
   /// Start (or restart with new options) a text input session. Remembered
   /// for a recreate.
   pub fn start_text_input(&mut self, options: &TextInputOptions) {
+    // SDL hands new settings to a session that already runs on iOS only.
+    // On a desktop the session stops first, which is synchronous, except for
+    // a screen keyboard that shows (Steam's): it opens and closes on requests
+    // to another program, in no sure order, so it keeps what it has. On
+    // Android a stop would hide the keyboard, so it gets the settings while it
+    // shows.
+    #[cfg(target_os = "android")]
+    let restart = self.text_input.is_some();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if self.text_input.is_some() && !self.screen_keyboard_shown() {
+      self.video.text_input().stop(self.held());
+    }
     self.text_input = Some(*options);
     // SDL's default policy ("auto": show the screen keyboard unless
     // SDL_HasKeyboard) is blind on Android, which never registers
     // keyboards; feed it the platform fact so an attached hardware keyboard
     // suppresses the on-screen one.
-    let hint = if physical_keyboard() { "false" } else { "auto" };
-    sdl3::hint::set("SDL_ENABLE_SCREEN_KEYBOARD", hint);
+    let physical = physical_keyboard();
+    sdl3::hint::set("SDL_ENABLE_SCREEN_KEYBOARD", if physical { "false" } else { "auto" });
     start_text_input_with_options(self.held(), options);
+    #[cfg(target_os = "android")]
+    if restart && !physical {
+      android_keyboard::restart(android_keyboard::input_type(options));
+    }
   }
 
   pub fn stop_text_input(&mut self) {
@@ -736,6 +754,14 @@ fn start_text_input_with_options(window: &sdl3::video::Window, opts: &TextInputO
     if let Some(m) = opts.multiline {
       SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, m);
     }
+    // The number the restart uses too, so a field has one input type
+    // whichever of the two shows its keyboard.
+    #[cfg(target_os = "android")]
+    SDL_SetNumberProperty(
+      props,
+      SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
+      android_keyboard::input_type(opts) as i64,
+    );
     SDL_StartTextInputWithProperties(window.raw(), props);
     SDL_DestroyProperties(props);
   }

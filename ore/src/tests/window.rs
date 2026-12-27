@@ -1,4 +1,6 @@
 use crate::display::Rect;
+use crate::text_input::{TextCapitalization, TextInputOptions, TextInputType};
+use crate::window::android_keyboard::input_type;
 use crate::window::{create_image_cursor, normalize_safe_area, resize_via_limits_enabled, start_units, window_units};
 
 /// A desktop window: SDL_GetWindowSize is already logical, so the pixel
@@ -107,4 +109,27 @@ fn resize_via_limits_reads_the_environment_value() {
   assert!(!resize_via_limits_enabled(Some("0")));
   assert!(resize_via_limits_enabled(Some("1")));
   assert!(resize_via_limits_enabled(Some("true")));
+}
+
+/// The Android `InputType` of a field: the numbers are android.text's, as a
+/// `dumpsys input_method` shows them.
+#[test]
+fn android_input_type_of_each_field() {
+  let options = |input_type, autocorrect| TextInputOptions { input_type, autocorrect, ..Default::default() };
+  // Plain text with nothing set: sentences, correction, multiple lines.
+  assert_eq!(input_type(&TextInputOptions::default()), 0x3c001);
+  // A password: its variation, no capitals, no correction and no suggestions.
+  assert_eq!(input_type(&options(Some(TextInputType::PasswordHidden), Some(false))), 0xa0081);
+  assert_eq!(input_type(&options(Some(TextInputType::Username), Some(false))), 0xa0001);
+  assert_eq!(input_type(&options(Some(TextInputType::Email), Some(false))), 0xa0021);
+  // The number class takes no text flags, whatever the knobs say.
+  assert_eq!(input_type(&options(Some(TextInputType::Number), None)), 0x2);
+  assert_eq!(input_type(&options(Some(TextInputType::NumberPasswordHidden), Some(true))), 0x12);
+  let shouted = TextInputOptions {
+    input_type: Some(TextInputType::Name),
+    capitalize: Some(TextCapitalization::Letters),
+    autocorrect: Some(false),
+    multiline: Some(false),
+  };
+  assert_eq!(input_type(&shouted), 0x81061);
 }

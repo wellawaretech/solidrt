@@ -1,13 +1,11 @@
 import { createMemo, createSignal, Errored, Loading, Show } from "@solidrt/core"
-import { Button, Card, Field, SegmentedControl, Text, TextInput, View } from "@solidrt/components"
+import { Button, Card, Field, Pressable, SegmentedControl, Text, TextInput, View } from "@solidrt/components"
 import { SshError } from "flux:ssh"
 import { explain } from "./errors"
 import { connectTo } from "./remote"
 import { forgetHostKey, getOwnKey, lastServer, type Server } from "./store"
 
 const PORT_WIDTH = 96
-// For text that the keyboard must not correct.
-const EXACT = { capitalize: "none", autocorrect: false } as const
 
 // The form goes away during a login. Its fields are here so that they are the
 // same when it comes back. The password is not: the user types it again.
@@ -18,6 +16,7 @@ let [login, setLogin] = createSignal("key")
 
 export function ConnectForm(props: { problem?: unknown }) {
   let [password, setPassword] = createSignal("")
+  let [revealed, setRevealed] = createSignal(false)
 
   let server = (): Server => ({
     host: host().trim(),
@@ -33,22 +32,18 @@ export function ConnectForm(props: { problem?: unknown }) {
       <View layout={{ flexDirection: "row", gap: 12 }}>
         <Field label="Host" layout={{ flex: 1 }}>
           <view label="host">
-            <TextInput value={host()} onInput={setHost} hints={EXACT} />
+            <TextInput value={host()} onInput={setHost} capitalize="none" autocorrect={false} />
           </view>
         </Field>
         <Field label="Port" layout={{ width: PORT_WIDTH }}>
           <view label="port">
-            <TextInput value={port()} onInput={setPort} hints={{ type: "number" }} />
+            <TextInput type="number" value={port()} onInput={setPort} />
           </view>
         </Field>
       </View>
       <Field label="User">
         <view label="user">
-          <TextInput
-            value={username()}
-            onInput={setUsername}
-            hints={{ ...EXACT, type: "username" }}
-          />
+          <TextInput type="username" value={username()} onInput={setUsername} />
         </view>
       </Field>
       <SegmentedControl
@@ -60,15 +55,19 @@ export function ConnectForm(props: { problem?: unknown }) {
         onChange={setLogin}
       />
       <Show when={login() === "password"} fallback={<OwnKey />}>
-        {/* The field has no mode for a password, so its text has no color. */}
-        <Field label="Password" description="The text that you type is not visible.">
+        <Field label="Password">
           <view label="password">
             <TextInput
+              type="password"
+              revealed={revealed()}
               value={password()}
               onInput={setPassword}
               onSubmit={submit}
-              hints={{ ...EXACT, type: "password" }}
-              style={{ color: "transparent" }}
+              endContent={
+                <Pressable onPress={() => setRevealed((shown) => !shown)}>
+                  <Text color="primary">{revealed() ? "Hide" : "Show"}</Text>
+                </Pressable>
+              }
             />
           </view>
         </Field>

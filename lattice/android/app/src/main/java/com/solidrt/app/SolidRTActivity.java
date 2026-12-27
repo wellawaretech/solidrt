@@ -25,6 +25,7 @@ import android.view.InputDevice;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.RelativeLayout;
 
 import androidx.core.app.ShareCompat;
@@ -395,6 +396,20 @@ public class SolidRTActivity extends SDLActivity {
         surface.getHolder().setFormat(PixelFormat.TRANSLUCENT);
         surface.setZOrderMediaOverlay(true);
         return surface;
+    }
+
+    // Gives the keyboard the input type of the field that takes over a text
+    // session (ore window/android_keyboard.rs): SDL leaves a keyboard that
+    // shows as it is, and Android reads the type only when the input
+    // connection starts. SDL's own task sets the type and shows the keyboard;
+    // the restart is posted after it, on the same main looper.
+    public static void restartTextInput(final int inputType) {
+        showTextInput(inputType, 0, 0, 0, 0);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (mTextEdit == null) return;
+            InputMethodManager imm = (InputMethodManager) mTextEdit.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            imm.restartInput(mTextEdit);
+        });
     }
 
     // Native's answer to SolidRTSurface.nativeRedrawNeeded: a frame built

@@ -1,13 +1,12 @@
 import { untrack } from "@solidrt/core"
-import type { TextInputHints } from "@solidrt/core"
 import type { TextRunRange } from "flux:rendertree"
 import { EditorField } from "./editor-field"
 import { createDocumentBuffer, type Attributes, type Document, type DocumentBuffer } from "./rich-text-document"
-import type { EditorLayoutProps, StyleProps, TransitionProps } from "./types"
+import type { EditorKeyboardProps, EditorLayoutProps, StyleProps, TransitionProps } from "./types"
 import { theme } from "./theme"
 import { policy } from "./policy"
 
-export interface RichTextEditorProps extends TransitionProps {
+export interface RichTextEditorProps extends TransitionProps, EditorKeyboardProps {
   value?: Document
   defaultValue?: Document
   onInput?: (value: Document) => void
@@ -26,7 +25,6 @@ export interface RichTextEditorProps extends TransitionProps {
   autoFocus?: boolean
   /** Unconstrained (no `layout.height`, no flex sizing): rows to grow to before scrolling. Default unbounded. */
   maxRows?: number
-  hints?: TextInputHints
 
   ref?: (node: { id: number }) => void
   /** The box, plus the base font (`fontSize` etc., as on TextInput) the document's runs style from. */
@@ -146,7 +144,8 @@ export function RichTextEditor(props: RichTextEditorProps) {
       autoFocus={props.autoFocus}
       multiline
       maxRows={props.maxRows}
-      hints={props.hints}
+      capitalize={props.capitalize}
+      autocorrect={props.autocorrect}
       ref={props.ref}
       layout={props.layout}
       style={{ ...theme.components.richTextEditor, ...props.style }}

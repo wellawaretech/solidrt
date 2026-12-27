@@ -88,7 +88,8 @@ export function ConnectPanel() {
             <TextInput
               layout={{ flexGrow: 1 }}
               placeholder="IP address"
-              hints={{ capitalize: "none", autocorrect: false }}
+              capitalize="none"
+              autocorrect={false}
               onInput={(v) => (hostDraft = v)}
               onSubmit={submit}
             />
@@ -96,7 +97,7 @@ export function ConnectPanel() {
               layout={{ width: 96 }}
               placeholder="port"
               defaultValue={DEFAULT_PORT}
-              hints={{ type: "number" }}
+              type="number"
               onInput={(v) => (portDraft = v)}
               onSubmit={submit}
             />

@@ -3,7 +3,6 @@ import { Button, ScrollView, Text, TextInput, theme, View } from "@solidrt/compo
 import type { Session } from "flux:ssh"
 import { ending, output, run, running, stop } from "./remote"
 
-const EXACT = { capitalize: "none", autocorrect: false } as const
 // How far above the end the output still follows it, for a rounded offset.
 const AT_END_SLACK = 1
 
@@ -29,7 +28,8 @@ export function Terminal(props: { session: Session }) {
             value={line()}
             onInput={setLine}
             onSubmit={start}
-            hints={EXACT}
+            capitalize="none"
+            autocorrect={false}
             layout={{ fontFamily: "mono" }}
           />
         </view>

@@ -175,7 +175,8 @@ function ConnectRemote(props: { onConnect: (address: string) => Promise<string |
           }}
           onSubmit={connect}
           placeholder="host:port"
-          hints={{ capitalize: "none", autocorrect: false }}
+          capitalize="none"
+          autocorrect={false}
         />
       </Field>
       <Button size="sm" onPress={connect}>

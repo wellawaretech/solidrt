@@ -1241,11 +1241,6 @@ Shaped, not started.
   because its cells are made room for by one eviction and repack after
   another. Below the cap a new style paints in about 0.5 ms, and a growth of
   the atlas costs 5 to 40 ms.
-- **[TextInput - a mode for a password, which hides the text](backlog/text-input-password-mode.md)** [2026-12-27]
-  TextInput draws every value in clear text, and the password hint changes the
-  keyboard only, so an app that asks for a password makes the text transparent
-  and the user sees no sign of what they type; add a mode that draws one dot
-  for each character, with copy and cut off, on the same buffer and caret.
 - **[Center single-line labels by their cap band](backlog/text-label-centering.md)** [2026-09-27]
   Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px
   base, 0 at 14px), because the line leading splits in proportion to ascent
@@ -3964,6 +3959,11 @@ Finished, kept for the reasoning.
   height, so filling a flex parent needs the undocumented flexGrow 1 plus
   height 0, and its font is always the theme body size; done means flexGrow
   alone fills and scrolls, and the field takes a font size like Text.
+- **[TextInput - a mode for a password, which hides the text](done/text-input-password-mode.md)** [2026-12-27]
+  TextInput draws every value in clear text, and the password hint changes the
+  keyboard only, so an app that asks for a password makes the text transparent
+  and the user sees no sign of what they type; add a mode that draws one dot
+  for each character, with copy and cut off, on the same buffer and caret.
 - **[A TextInput whose box changes each frame still costs ~2.4 ms per empty field in the post-layout flush](done/text-input-resize-post-layout.md)** [2026-09-24]
   Fixed 2026-09-24: the placement re-read the caller's input() object (some
   twenty reactive reads) on every viewport width change, and each width and

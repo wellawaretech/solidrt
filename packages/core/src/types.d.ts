@@ -399,6 +399,16 @@ export interface PointerEvent {
   // (bubbling), so calling this in a child prevents the enclosing node from
   // seeing it (e.g. a slider claiming a drag so an ancestor scroller ignores it).
   stopPropagation: () => void
+  /**
+   * On a pointer down, keeps the press from what the runtime does with focus
+   * after the handlers: it does not blur a focused node outside the press,
+   * and does not start the text session (the on-screen keyboard) of a
+   * focused node under it. For a control that acts on a text field while
+   * the user edits it: a formatting button, a button that reveals a
+   * password. The handlers around this one still run. No effect on any
+   * other pointer event.
+   */
+  preventDefault: () => void
 }
 
 export interface WheelEvent extends PointerEvent {

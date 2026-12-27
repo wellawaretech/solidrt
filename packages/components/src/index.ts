@@ -3,7 +3,7 @@ export { View, type ViewProps } from "./view"
 export { Text, type TextProps, type TextColor } from "./text"
 export { Image, type ImageProps } from "./image"
 export { SafeArea } from "./safe-area"
-export { TextInput, type TextInputProps } from "./text-input"
+export { TextInput, type TextInputProps, type TextInputType } from "./text-input"
 export { RichTextEditor, type RichTextEditorProps } from "./rich-text-editor"
 export { createDocumentBuffer, plainDocument, ATOM, type Document, type DocumentRun, type DocumentBuffer, type DocumentBufferOptions, type Attributes, type AttributePatch } from "./rich-text-document"
 export { ScrollView, type ScrollViewProps } from "./scroll-view"
@@ -80,6 +80,7 @@ export type {
   ElevationLevel,
   FontProps,
   TextLayoutProps,
+  EditorKeyboardProps,
   EditorLayoutProps,
   Option,
   TransitionProps,

@@ -1,11 +1,27 @@
 import { untrack } from "@solidrt/core"
 import { createTextBuffer } from "@solidrt/core/text-input"
-import type { TextInputHints } from "@solidrt/core"
-import { EditorField } from "./editor-field"
-import type { EditorLayoutProps, StyleProps, TransitionProps } from "./types"
+import type { Element } from "@solidrt/core"
+import { EditorField, type TextInputType } from "./editor-field"
+import type { EditorKeyboardProps, EditorLayoutProps, StyleProps, TransitionProps } from "./types"
 import { theme } from "./theme"
 
-export interface TextInputProps extends TransitionProps {
+export type { TextInputType } from "./editor-field"
+
+export interface TextInputProps extends TransitionProps, EditorKeyboardProps {
+  /**
+   * What the field is for. It picks the platform's keyboard, and turns
+   * `autocorrect` off for `"email"`, `"username"`, `"password"` and `"pin"`.
+   * `"password"` and `"pin"` also hide the text: the field draws one dot for
+   * each character, and copy and cut do nothing. They are single-line only:
+   * with `multiline` they throw. Default `"text"`.
+   */
+  type?: TextInputType
+  /**
+   * Shows the text of a `"password"` or `"pin"` field, for a button that
+   * reveals it. Copy and cut work while it shows. The keyboard still treats
+   * the field as a password, so it does not learn the word.
+   */
+  revealed?: boolean
   value?: string
   defaultValue?: string
   onInput?: (value: string) => void
@@ -21,6 +37,7 @@ export interface TextInputProps extends TransitionProps {
   onBlur?: () => void
 
   placeholder?: string
+  /** In UTF-16 code units, as `string.length`. Text past it is cut, between characters. */
   maxLength?: number
   disabled?: boolean
   autoFocus?: boolean
@@ -36,11 +53,15 @@ export interface TextInputProps extends TransitionProps {
   /** Multiline, unconstrained: rows to grow to before scrolling. Default unbounded. */
   maxRows?: number
   /**
-   * IME behavior for the field's text sessions (keyboard type,
-   * capitalization, autocorrect). Identifier-like fields want
-   * `{ capitalize: "none", autocorrect: false }`.
+   * Content at the end of the field, inside its border: a button that
+   * reveals the password or clears the text, an icon. A press on it changes
+   * no focus: a field keeps the focus and the keyboard it has, and this one
+   * does not get them. A control of your own that stops the pointer down
+   * (`stopPropagation`) calls `preventDefault` too, for the same. It stays
+   * live on a `disabled` field. A string or a number is a unit: muted text,
+   * and a press on it is a press on the field.
    */
-  hints?: TextInputHints
+  endContent?: Element
 
   ref?: (node: { id: number }) => void
   /**
@@ -54,17 +75,16 @@ export interface TextInputProps extends TransitionProps {
 }
 
 // A plain string field over the shared EditorField shell: the buffer is
-// core's createTextBuffer and every line is one d-text of the value's slice.
+// core's createTextBuffer and every line is one d-text of the line's text.
 // Detached text takes its width from the box it is drawn in; +1 so the ink
 // width rounding never wraps a line's own text.
 export function TextInput(props: TextInputProps) {
-  let value = (): string => ""
   return (
     <EditorField
       transition={props.transition}
       onTransitionEnd={props.onTransitionEnd}
-      buffer={(step) => {
-        let buffer = createTextBuffer({
+      buffer={(step) =>
+        createTextBuffer({
           value: () => props.value,
           // A one-shot initial value by contract (see createTextBuffer): read
           // once, deliberately untracked.
@@ -73,12 +93,10 @@ export function TextInput(props: TextInputProps) {
           maxLength: () => props.maxLength,
           step,
         })
-        value = buffer.value
-        return buffer
-      }}
+      }
       renderLine={({ line, font, color }) => (
         <d-text y={line().y} w={line().width + 1} {...font()} color={color()} maxLines={1}>
-          {value().slice(line().start, line().end)}
+          {line().text}
         </d-text>
       )}
       onSubmit={props.onSubmit}
@@ -90,7 +108,11 @@ export function TextInput(props: TextInputProps) {
       autoFocus={props.autoFocus}
       multiline={props.multiline}
       maxRows={props.maxRows}
-      hints={props.hints}
+      type={props.type}
+      revealed={props.revealed}
+      capitalize={props.capitalize}
+      autocorrect={props.autocorrect}
+      endContent={props.endContent}
       ref={props.ref}
       layout={props.layout}
       style={{ ...theme.components.textInput, ...props.style }}

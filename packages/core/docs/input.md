@@ -101,6 +101,7 @@ position in three frames of reference. This makes the code for a drag short:
 | `target` | The id of the deepest element at the pointer. |
 | `currentTarget` | The id of the element whose handler runs. |
 | `stopPropagation` | Stops the event. The elements around this one do not get it. |
+| `preventDefault` | Pointer down only. The runtime then does not change the focus and does not show the on-screen keyboard. |
 
 To drag an element, use `x = parentX - grab offset`. Get the grab offset from
 `localX`/`localY` at the pointer down.

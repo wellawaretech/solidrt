@@ -6,12 +6,15 @@
 // package.
 import {
   For,
+  Show,
   arena,
+  children,
   createEffect,
   createMemo,
   createSignal,
   onCleanup,
   focusedNode,
+  getNodePath,
   onBack,
   setFocus,
   startTextInput,
@@ -24,7 +27,8 @@ import type { Color, Gradient, KeyEvent, PointerEvent, TextInputHints } from "@s
 import type { Element } from "solid-js"
 import type { MeasureTextOptions, TextRunRange } from "flux:rendertree"
 import { registerNavAction } from "./focus-nav"
-import type { EditorLayoutProps, StyleProps, TransitionProps } from "./types"
+import { Text } from "./text"
+import type { EditorKeyboardProps, EditorLayoutProps, StyleProps, TransitionProps } from "./types"
 import { splitTextLayout, splitTransition, transitionEndFor, withTransitionDefaults } from "./types"
 import { colorFade } from "./motion"
 import { Surface } from "./surface"
@@ -44,6 +48,33 @@ const CARET_BLINK_MS = 500
 // offsetAtX compares distances, and every distance to Infinity is Infinity.
 const END_OF_LINE_X = 1e9
 
+// What a hidden field draws for each character: BULLET, as browsers do, and
+// in every bundled font.
+const HIDDEN_CHARACTER = "\u2022"
+
+/** What a text field is for: the keyboard it asks for, and whether it hides its text. */
+export type TextInputType = NonNullable<TextInputHints["type"]>
+
+// The types whose text is a secret: drawn hidden, unless revealed.
+const SECRET_TYPES: readonly TextInputType[] = ["password", "pin"]
+
+// The types a keyboard must not correct: the platform's default is on for
+// every one of them.
+const EXACT_TYPES: readonly TextInputType[] = ["email", "username", ...SECRET_TYPES]
+
+// The keyboard settings of a field's text sessions, from its props.
+export function keyboardHints(
+  props: EditorKeyboardProps & { type?: TextInputType; multiline?: boolean },
+): TextInputHints {
+  let exact = props.type != null && EXACT_TYPES.includes(props.type)
+  return {
+    type: props.type,
+    capitalize: props.capitalize,
+    autocorrect: props.autocorrect ?? (exact ? false : undefined),
+    multiline: props.multiline ? true : undefined,
+  }
+}
+
 /** What the shell hands renderLine for one laid-out line. */
 export type LineRender = {
   line: () => EditorLine
@@ -53,7 +84,7 @@ export type LineRender = {
   color: () => Color | Gradient
 }
 
-export interface EditorFieldProps extends TransitionProps {
+export interface EditorFieldProps extends TransitionProps, EditorKeyboardProps {
   /**
    * Creates the buffer the field edits, given the grapheme `step` from the
    * field's geometry (createTextEditorLayout.step); called once.
@@ -74,7 +105,11 @@ export interface EditorFieldProps extends TransitionProps {
   autoFocus?: boolean
   multiline?: boolean
   maxRows?: number
-  hints?: TextInputHints
+  type?: TextInputType
+  /** Shows the text of a secret type (see SECRET_TYPES). */
+  revealed?: boolean
+  /** Drawn at the end of the field, inside its border. */
+  endContent?: Element
   ref?: (node: { id: number }) => void
   /** The box, plus the font the text is shaped in (theme body font by default; fontSize is scaled by policy.textScale). */
   layout?: EditorLayoutProps
@@ -93,8 +128,8 @@ export interface EditorFieldProps extends TransitionProps {
 // selects (stealing the gesture arena on its first move), Ctrl/Cmd+A selects
 // all; the highlight draws behind the lines while focused, and edits on a
 // range replace it (the buffer's own behavior). Ctrl/Cmd+C/X/V go through
-// navigator.clipboard (copy and cut need a range; single-line paste flattens
-// line breaks). A tap outside the field blurs it (core's outside-tap blur in
+// navigator.clipboard (copy and cut need a range, and text that is not
+// hidden; single-line paste flattens line breaks). A tap outside the field blurs it (core's outside-tap blur in
 // window.ts). Escape and the user's back (core's onBack stack: the Android
 // button, the pad's back) cancel: onCancel fires, then the field blurs.
 // Font options compared field by field: the same keys with the same values.
@@ -109,6 +144,7 @@ export function EditorField(props: EditorFieldProps) {
 
   let node: { id: number } | undefined
   let viewport: { id: number } | undefined
+  let end: { id: number } | undefined
   let blinkId: any = null
 
   // The caret shows solid for a full half-period after any activity (the
@@ -125,7 +161,7 @@ export function EditorField(props: EditorFieldProps) {
     blinkId = setInterval(() => setCaretOn((v) => !v), CARET_BLINK_MS)
   }
   // Activity before the session (a tap's own pointerdown precedes it, and a
-  // navigation-focused field moves its caret with no session yet) or after
+  // navigation-focused field takes Home and End with no session yet) or after
   // it ended (a paste that settles late) has no blink to restart; the
   // editing effect below starts it.
   let restartBlink = () => {
@@ -172,6 +208,19 @@ export function EditorField(props: EditorFieldProps) {
   let buffer = untrack(() => props.buffer)((_text, offset, direction) => editor.step(offset, direction))
   let value = buffer.value
 
+  // Whether the field hides its text now. A hidden text is one line of dots,
+  // with nothing in it to break at, so the combination is a mistake.
+  let secret = (): boolean => {
+    let type = props.type
+    if (type == null || !SECRET_TYPES.includes(type)) return false
+    if (props.multiline) throw new TypeError(`TextInput: type "${type}" does not work with multiline`)
+    return true
+  }
+  let hidden = (): boolean => secret() && !props.revealed
+  // Read once here so that a field made with the mistake throws from its own
+  // component, as one error, and not from each computation that reads it.
+  untrack(secret)
+
   // The selection's text, for copy/cut.
   let selectedText = (): string => {
     let { anchor, focus } = buffer.selection()
@@ -189,8 +238,13 @@ export function EditorField(props: EditorFieldProps) {
     },
   )
 
-  let handlePointerDown = () => {
-    if (props.disabled) return
+  // A press on the end content is that content's own: it reaches the field on
+  // its way up (and goes on to an enclosing scroller), but takes no focus.
+  // Its own handler below keeps core from the rest: the blur of another
+  // field, and the keyboard of this one. A text there is only a label of the
+  // field, and a press on it is one on the field.
+  let handlePointerDown = (e: PointerEvent) => {
+    if (props.disabled || (!endIsText() && end && getNodePath(e.target).includes(end.id))) return
     if (node) setFocus(node.id)
   }
 
@@ -269,9 +323,11 @@ export function EditorField(props: EditorFieldProps) {
 
   // Keys the input consumes stop propagating: an ancestor (or an app-global
   // shortcut on the window) must not also act on an ArrowLeft that moved the
-  // caret. Anything else (e.g. ctrl+s) bubbles on.
+  // caret. Anything else (e.g. ctrl+s) bubbles on, and so does a key of a
+  // control in the end content. The key's target says so, not the focus now:
+  // that control's handler can have moved the focus back to the field.
   let handleKeyDown = (e: KeyEvent) => {
-    if (props.disabled) return
+    if (props.disabled || e.target !== node?.id) return
     let consumed = true
     if (e.key === "Backspace") {
       buffer.deleteBackward()
@@ -279,6 +335,10 @@ export function EditorField(props: EditorFieldProps) {
     } else if (e.key === "Delete") {
       buffer.deleteForward()
       restartBlink()
+    } else if (e.key.startsWith("Arrow") && !textInputActive()) {
+      // Focused but not editing: no caret shows, and the keys are a remote's
+      // way on to the next control (the end content's button, say).
+      consumed = false
     } else if (e.key === "ArrowLeft") {
       buffer.move("left", { extend: e.shiftKey })
       restartBlink()
@@ -306,11 +366,11 @@ export function EditorField(props: EditorFieldProps) {
       // clipboard) alone and lets it bubble to app shortcuts.
       let text = selectedText()
       if (text.length === 0) consumed = false
-      else navigator.clipboard.writeText(text).catch((err) => console.warn("Clipboard copy failed: " + err))
+      else if (!hidden()) navigator.clipboard.writeText(text).catch((err) => console.warn("Clipboard copy failed: " + err))
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
       let text = selectedText()
       if (text.length === 0) consumed = false
-      else {
+      else if (!hidden()) {
         // The range deletes immediately, as native editors cut; a failed
         // clipboard write is reported, not undone.
         navigator.clipboard.writeText(text).catch((err) => console.warn("Clipboard cut failed: " + err))
@@ -463,6 +523,7 @@ export function EditorField(props: EditorFieldProps) {
       text: value(),
       font: font(),
       runs: props.runs?.(),
+      mask: hidden() ? HIDDEN_CHARACTER : undefined,
       caret: buffer.caret(),
       // Constant, not tied to caret visibility: the caret's footprint does not
       // change as it blinks, so reserving the column only when shown would swing
@@ -496,6 +557,13 @@ export function EditorField(props: EditorFieldProps) {
 
   let split = () => splitTransition(props.transition)
 
+  // Resolved once via children(): the test for content and the mount site
+  // must share one build (see Button).
+  let endContent = children(() => props.endContent)
+  // False too, so that `endContent={value() && <Clear />}` draws no empty box.
+  let hasEndContent = () => endContent() != null && endContent() !== false && endContent() !== ""
+  let endIsText = () => typeof endContent() === "string" || typeof endContent() === "number"
+
   return (
     <view
       transition={split().root}
@@ -508,11 +576,11 @@ export function EditorField(props: EditorFieldProps) {
         // ref is read untracked (see handleFocus).
         untrack(() => props.ref)?.(n)
       }}
-      textInputHints={props.multiline ? { multiline: true, ...props.hints } : props.hints}
+      textInputHints={keyboardHints(props)}
       focusable
       cursor="text"
-      flexDirection="column"
-      justifyContent="center"
+      flexDirection="row"
+      alignItems="center"
       minHeight={props.multiline ? 0 : undefined}
       paddingLeft={space("md")}
       paddingRight={space("md")}
@@ -544,49 +612,74 @@ export function EditorField(props: EditorFieldProps) {
         onOutlineTransitionEnd={transitionEndFor("border", props.onTransitionEnd)}
       />
       <view
-        ref={(n: { id: number }) => (viewport = n)}
-        height={viewportHeight()}
-        minHeight={props.multiline ? 0 : undefined}
-        flexGrow={props.multiline ? 1 : 0}
-        flexShrink={props.multiline ? 1 : 0}
+        flexDirection="column"
+        // Where the row sits in a field taller than it, as the layout says.
+        justifyContent={layout().box.justifyContent ?? "center"}
         alignSelf="stretch"
-        overflow="hidden"
-        scrollX={editor.scrollX()}
-        scrollY={editor.scrollY()}
-        onPointerDown={handleViewportPointerDown}
-        onPointerMove={handleViewportPointerMove}
-        onPointerUp={handleViewportPointerEnd}
-        onPointerCancel={handleViewportPointerEnd}
+        flexGrow={1}
+        flexBasis={0}
+        minWidth={0}
+        minHeight={props.multiline ? 0 : undefined}
       >
-        {showPlaceholder() ? (
-          // Start-anchored: the placeholder shapes at its natural width, one
-          // line that never wraps, and the viewport clips it; its box is
-          // the text's own.
-          <d-text anchorX="start" {...font()} color={theme.color.textMuted} maxLines={1}>
-            {props.placeholder ?? ""}
-          </d-text>
-        ) : (
-          <>
-            {focused() ? (
-              <For each={editor.selectionRects(buffer.selection().anchor, buffer.selection().focus)} keyed={false}>
-                {(r) => <d-rect color={theme.color.selection} x={r().x} y={r().y} w={r().width} h={r().height} />}
+        <view
+          ref={(n: { id: number }) => (viewport = n)}
+          height={viewportHeight()}
+          minHeight={props.multiline ? 0 : undefined}
+          flexGrow={props.multiline ? 1 : 0}
+          flexShrink={props.multiline ? 1 : 0}
+          alignSelf="stretch"
+          overflow="hidden"
+          scrollX={editor.scrollX()}
+          scrollY={editor.scrollY()}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={handleViewportPointerEnd}
+          onPointerCancel={handleViewportPointerEnd}
+        >
+          {showPlaceholder() ? (
+            // Start-anchored: the placeholder shapes at its natural width, one
+            // line that never wraps, and the viewport clips it; its box is
+            // the text's own.
+            <d-text anchorX="start" {...font()} color={theme.color.textMuted} maxLines={1}>
+              {props.placeholder ?? ""}
+            </d-text>
+          ) : (
+            <>
+              {focused() ? (
+                <For each={editor.selectionRects(buffer.selection().anchor, buffer.selection().focus)} keyed={false}>
+                  {(r) => <d-rect color={theme.color.selection} x={r().x} y={r().y} w={r().width} h={r().height} />}
+                </For>
+              ) : null}
+              <For each={editor.lines()} keyed={false}>
+                {(line) => props.renderLine({ line, font, color: textColor })}
               </For>
-            ) : null}
-            <For each={editor.lines()} keyed={false}>
-              {(line) => props.renderLine({ line, font, color: textColor })}
-            </For>
-            {showCaret() ? (
-              <d-rect
-                color={textColor()}
-                x={caret().x}
-                y={caret().y + (caret().height - fontSize()) / 2}
-                w={CARET_WIDTH}
-                h={fontSize()}
-              />
-            ) : null}
-          </>
-        )}
+              {showCaret() ? (
+                <d-rect
+                  color={textColor()}
+                  x={caret().x}
+                  y={caret().y + (caret().height - fontSize()) / 2}
+                  w={CARET_WIDTH}
+                  h={fontSize()}
+                />
+              ) : null}
+            </>
+          )}
+        </view>
       </view>
+      <Show when={hasEndContent()}>
+        <view
+          ref={(n: { id: number }) => (end = n)}
+          onPointerDown={(e: PointerEvent) => {
+            if (!endIsText()) e.preventDefault()
+          }}
+          cursor={endIsText() ? undefined : "default"}
+          marginLeft={space("sm")}
+          flexShrink={0}
+          alignSelf={props.multiline ? "flex-end" : "center"}
+        >
+          {endIsText() ? <Text muted>{endContent()}</Text> : endContent()}
+        </view>
+      </Show>
     </view>
   )
 }

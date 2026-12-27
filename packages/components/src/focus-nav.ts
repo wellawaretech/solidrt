@@ -39,7 +39,7 @@ import type { Binding, GamepadDevice, InputMap, KeyboardDevice, Scroll, Vec2 } f
 // reachable as `nav.input` for rebinding; given `input`, it consumes the
 // app's map, which may hold the app's other actions too. Either way the
 // app spreads the map's handlers on the window: keys arrive there only when
-// no focused component consumed them, so a focused TextInput keeps its
+// no focused component consumed them, so a TextInput being edited keeps its
 // caret keys and the Slider its arrows.
 //
 // A held direction repeats on the nav's own timing over the action's rate
@@ -226,7 +226,7 @@ type Placed = { id: number; x: number; y: number }
  * `navigate`, sequential on `cycle`, activation on `select`, consumed from an
  * input map (see FocusNavOptions.input). Spread the map's handlers on the
  * window - keys arrive there only when no focused component consumed them,
- * so a focused TextInput keeps its caret keys:
+ * so a TextInput being edited keeps its caret keys:
  *
  *   let nav = createFocusNav()
  *   <window {...nav.handlers}>...

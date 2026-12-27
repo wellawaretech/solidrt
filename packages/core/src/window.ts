@@ -893,11 +893,17 @@ export function attachWindow(nodeId: number) {
       parentY: (number | null)[]
       [k: string]: any
     }
-    let dispatchPath = (raw: RawPointer, handler: string, reverse: boolean) => {
+    // Returns whether a handler called e.preventDefault(), for the one event
+    // with a default (the pointer down's focus step below).
+    let dispatchPath = (raw: RawPointer, handler: string, reverse: boolean): boolean => {
       let { targets, localX, localY, parentX, parentY, ...e } = raw
       let stopped = false
       e.stopPropagation = () => {
         stopped = true
+      }
+      let prevented = false
+      e.preventDefault = () => {
+        prevented = true
       }
       let n = targets.length
       for (let k = 0; k < n; k++) {
@@ -916,6 +922,7 @@ export function attachWindow(nodeId: number) {
         }
         if (stopped) break
       }
+      return prevented
     }
     let bubble = (raw: RawPointer, handler: string) => dispatchPath(raw, handler, true)
     let dispatchOrdered = (raw: RawPointer, handler: string) => dispatchPath(raw, handler, false)
@@ -948,7 +955,7 @@ export function attachWindow(nodeId: number) {
           console.error("Error in a cancelled recognizer:", err)
         }
       }
-      bubble(raw, "onPointerDown")
+      if (bubble(raw, "onPointerDown")) return
       // Read focus AFTER per-node handlers so a tap that moves focus to a new
       // node is not immediately blurred again.
       let focused = focusedNode()

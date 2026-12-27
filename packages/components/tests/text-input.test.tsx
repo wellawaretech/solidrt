@@ -5,8 +5,9 @@
 // routing run in the client, so this is an app test.
 
 import { test, expect, type Locator } from "@solidrt/test"
-import { onBack } from "@solidrt/core"
+import { createSignal, onBack, startTextInput } from "@solidrt/core"
 import { TextInput } from "../src/index.ts"
+import { keyboardHints } from "../src/editor-field.tsx"
 
 const FIELD_WIDTH = 200
 
@@ -73,11 +74,74 @@ test("a key the field does not keep bubbles to the enclosing handler", async app
     </view>
   ))
   await app.settle()
+  startTextInput()
   // Up in a single-line field is not the field's (a chat history's, say);
   // Left moves the caret and is.
   await app.key("ArrowUp")
   await app.key("ArrowLeft")
   expect(seen).toEqual(["parent ArrowUp"])
+})
+
+test("the arrows go on from a field that has focus and no text session", async app => {
+  let seen: string[] = []
+  await app.mount(() => (
+    <view onKeyDown={e => seen.push(e.key)}>
+      <TextInput autoFocus multiline defaultValue={"ab\ncd"} layout={{ width: FIELD_WIDTH }} />
+    </view>
+  ))
+  await app.settle()
+  // A remote reaches the next control with them.
+  let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
+  for (let key of arrows) await app.key(key)
+  expect(seen).toEqual(arrows)
+  startTextInput()
+  for (let key of arrows) await app.key(key)
+  expect(seen).toEqual(arrows)
+})
+
+test("maxLength cuts between characters", async app => {
+  let family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"
+  let [value, setValue] = createSignal("")
+  await app.mount(() => <TextInput autoFocus maxLength={3} value={value()} onInput={setValue} />)
+  await app.settle()
+  await app.type("ab\u{1F600}")
+  expect(value()).toBe("ab")
+  await app.type(family)
+  expect(value()).toBe("ab")
+  await app.type("cd")
+  expect(value()).toBe("abc")
+  setValue("")
+  await app.type("a\u{1F600}b")
+  expect(value()).toBe("a\u{1F600}")
+})
+
+test("the layout's justifyContent places the row of a tall field", async app => {
+  let top = app.ref()
+  let center = app.ref()
+  await app.mount(() => (
+    <view flexDirection="row">
+      <view ref={top}>
+        <TextInput defaultValue="a" layout={{ width: 100, height: 120, justifyContent: "flex-start" }} />
+      </view>
+      <view ref={center}>
+        <TextInput defaultValue="a" layout={{ width: 100, height: 120 }} />
+      </view>
+    </view>
+  ))
+  let row = viewportOf(center).box
+  expect(row.y + row.height / 2).toBe(60)
+  expect(viewportOf(top).box.y).toBeLessThan(20)
+})
+
+test("the type sets the keyboard, and the props override it", () => {
+  expect(keyboardHints({}).autocorrect).toBe(undefined)
+  expect(keyboardHints({ type: "name" }).autocorrect).toBe(undefined)
+  for (let type of ["email", "username", "password", "pin"] as const) {
+    expect(keyboardHints({ type }).type).toBe(type)
+    expect(keyboardHints({ type }).autocorrect).toBe(false)
+    expect(keyboardHints({ type, autocorrect: true }).autocorrect).toBe(true)
+  }
+  expect(keyboardHints({ capitalize: "none", multiline: true })).toMatchObject({ capitalize: "none", multiline: true })
 })
 
 // The placeholder is text at its natural width, one line, which the field's

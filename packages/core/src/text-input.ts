@@ -30,7 +30,7 @@ export type TextBufferOptions = {
   defaultValue?: string
   /** Called with the new text after every edit, already clamped to maxLength. */
   onInput?: (value: string) => void
-  /** Max length; inserts past it are clamped. */
+  /** Max length in UTF-16 code units, as `string.length`; inserts past it are cut, between characters. */
   maxLength?: () => number | undefined
   /**
    * The offset one caret step left/right of `offset` in `text`: what a
@@ -126,7 +126,7 @@ export function createTextBuffer(options: TextBufferOptions = {}): TextBuffer {
   let replace = (start: number, end: number, text: string) => {
     let v = value()
     let max = options.maxLength?.()
-    if (max != null) text = text.slice(0, Math.max(0, max - (v.length - (end - start))))
+    if (max != null) text = clampText(text, Math.max(0, max - (v.length - (end - start))))
     options.onReplace?.(start, end, text)
     let next = v.slice(0, start) + text + v.slice(end)
     if (options.value?.() == null) setInternalValue(next)
@@ -193,6 +193,15 @@ export type TextEditorLayoutInput = {
   font: MeasureTextOptions
   /** Styled ranges over `text` (prepareText `runs`): the geometry then follows per-run fonts. */
   runs?: TextRunRange[]
+  /**
+   * One character to draw in place of each grapheme of `text`, a line break
+   * included, for a field that hides what it holds: the lines then carry the
+   * masked text (EditorLine.text) and its geometry, in the base font (`runs`
+   * do not apply). Every offset in and out stays an offset into `text`, so
+   * the buffer needs no knowledge of the mask, and the caret and the
+   * selection keep their place when it comes or goes.
+   */
+  mask?: string
   /** Caret offset into `text`. */
   caret: number
   /** Px reserved so the caret stays visible at the viewport edge. Default 0. */
@@ -201,10 +210,12 @@ export type TextEditorLayoutInput = {
   wrap: boolean
 }
 
-/** One drawn line of an editor: `text.slice(start, end)` at `y`, `height` tall. */
+/** One drawn line of an editor: `text` at `y`, `height` tall, for the offsets `start` to `end` of the input's text. */
 export type EditorLine = {
   start: number
   end: number
+  /** What the line draws: the input's `text.slice(start, end)`, or the mask once per grapheme of it. */
+  text: string
   y: number
   height: number
   /** Ink width. */
@@ -280,10 +291,15 @@ export function createTextEditorLayout(
   // per placement.
   let space = createMemo(() => measureText(" ", font()))
 
-  let prepared = createMemo(() => {
-    let { text, runs } = input()
-    return prepareText(text, { ...font(), runs, carets: true })
+  let shown = createMemo((): ShownText => {
+    let { text, runs, mask } = input()
+    if (mask != null) return maskText(text, mask, font())
+    return {
+      units: prepareText(text, { ...font(), runs, carets: true }),
+      slice: (start, end) => text.slice(start, end),
+    }
   })
+  let prepared = () => shown().units
 
   // What the breaks depend on, apart from the rest of the input: the caller
   // builds input() per read (a field's value, font, caret and runs - some
@@ -325,6 +341,7 @@ export function createTextEditorLayout(
         out.push({
           start: line.start,
           end: line.end,
+          text: shown().slice(line.start, line.end),
           y,
           height: line.height,
           width: line.width,
@@ -338,7 +355,7 @@ export function createTextEditorLayout(
       }
       if (out.length === 0 || hardBreak) {
         let n = units.length
-        out.push({ start: text.length, end: text.length, y, height: space().height, width: 0, from: n, to: n, hardBreak: false })
+        out.push({ start: text.length, end: text.length, text: "", y, height: space().height, width: 0, from: n, to: n, hardBreak: false })
       }
       if (prev && prev.units === units) {
         for (let i = 0; i < out.length && i < prev.lines.length; i++) {
@@ -535,6 +552,65 @@ export function createTextEditorLayout(
   return { lines, caret, caretLine, offsetAtX, selectionRects, lineAtY, step, scrollX, scrollY }
 }
 
+// What an editor lays out and draws: the prepared units, whose offsets are
+// into the input's text, and the drawn text between two such offsets.
+type ShownText = { units: PreparedText; slice: (start: number, end: number) => string }
+
+// The offsets of `text` between graphemes, its start and end included: the
+// shaper's caret stops, and the unit ends, since a line break is one step past
+// its unit's stops.
+function graphemeBounds(text: string, font?: MeasureTextOptions): number[] {
+  let units = prepareText(text, { ...font, carets: true })
+  let { first, offset } = units.carets!
+  let bounds = [0]
+  let bound = (at: number) => {
+    if (at > bounds[bounds.length - 1]!) bounds.push(at)
+  }
+  for (let u = 0; u < units.length; u++) {
+    for (let k = first[u]!; k < first[u + 1]!; k++) bound(offset[k]!)
+    bound(units.end[u]!)
+  }
+  return bounds
+}
+
+// The code units of one code point at most: a surrogate pair.
+const CODE_POINT_UNITS = 2
+
+// The start of `text` that fits `max` code units, cut between graphemes: a
+// cut inside one leaves another character, or half of a surrogate pair, which
+// is no text at all. Whether a grapheme ends at `max` depends on what comes
+// before it and the one code point after it, so only that much is measured: a
+// long paste costs no more than the field holds. That slice can itself end in
+// half a pair, hence toWellFormed, which keeps every offset.
+function clampText(text: string, max: number): string {
+  if (text.length <= max) return text
+  let bounds = graphemeBounds(text.slice(0, max + CODE_POINT_UNITS).toWellFormed())
+  return text.slice(0, bounds.findLast((at) => at <= max) ?? 0)
+}
+
+// `text` drawn as one `mask` per grapheme. The units are the mask
+// characters', shaped as one text of their own, with their offsets rewritten
+// to the grapheme boundaries of `text`. The geometry
+// is then the mask's and the offsets are the text's, which is all that the
+// lines, the caret, the selection and the steps read.
+function maskText(text: string, mask: string, font: MeasureTextOptions): ShownText {
+  if (mask.length !== 1) throw new TypeError(`createTextEditorLayout: mask must be one character, not ${JSON.stringify(mask)}`)
+  let bounds = graphemeBounds(text, font)
+  let units = prepareText(mask.repeat(bounds.length - 1), { ...font, carets: true })
+  let toText = (at: number) => bounds[at]!
+  let carets = units.carets!
+  return {
+    units: {
+      ...units,
+      text,
+      start: units.start.map(toText),
+      end: units.end.map(toText),
+      carets: { ...carets, offset: carets.offset.map(toText) },
+    },
+    slice: (start, end) => mask.repeat(bounds.reduce((n, at) => (at > start && at <= end ? n + 1 : n), 0)),
+  }
+}
+
 // Wrap units wider than `width` (through their glued pieces) split into one
 // unit per grapheme (from their caret stops), so the greedy breaker wraps
 // them like `<text>`'s overflowWrap "anywhere". Everything else is passed
@@ -649,7 +725,8 @@ function sameOptions(a: MeasureTextOptions, b: MeasureTextOptions): boolean {
   return ka.length === kb.length && ka.every((k) => a[k] === b[k])
 }
 
-// The same break (text range) at the same place with the same metrics.
+// The same break (text range) at the same place with the same metrics. Only
+// for lines of the same units, where the range decides the drawn text too.
 function sameLine(a: EditorLine, b: EditorLine): boolean {
   return a.start === b.start && a.end === b.end && a.y === b.y && a.height === b.height && a.width === b.width
 }

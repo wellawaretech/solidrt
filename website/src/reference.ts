@@ -229,6 +229,11 @@ async function runtimePages(): Promise<ReferencePage[]> {
 // and its coverage check is the hard gate: every module has a docs/ file).
 const COMPONENT_CONCEPTS = ["theme", "policy", "types", "typography", "spacing"];
 
+// The extension of a components module: its sources are .tsx or .ts.
+async function componentExt(stem: string): Promise<string> {
+  return (await file(`${COMPONENTS}/src/${stem}.tsx`).exists()) ? "tsx" : "ts";
+}
+
 async function componentsPages(): Promise<ReferencePage[]> {
   const BASE = "/extensions/components";
   // Modules in src/index.ts order, with the names it re-exports from each,
@@ -256,14 +261,15 @@ async function componentsPages(): Promise<ReferencePage[]> {
     let m = doc.match(/^# (.+)\n+([\s\S]*)$/);
     if (!m) throw new Error(`packages/components/docs/${stem}.md must start with an h1 title`);
     let [, title, body] = m;
-    let ext = (await file(`${COMPONENTS}/src/${stem}.tsx`).exists()) ? "tsx" : "ts";
+    let ext = await componentExt(stem);
     let rel = `packages/components/src/${stem}.${ext}`;
     let source = await file(`${COMPONENTS}/src/${stem}.${ext}`).text();
     let decls = splitDeclarations(source);
     // A module may re-export from an internal sibling (Pressable's PressState
-    // lives in press.ts); pull those declarations too, one level deep.
+    // lives in press.ts, TextInput's TextInputType in editor-field.tsx); pull
+    // those declarations too, one level deep.
     for (let m of source.matchAll(/^export (?:type )?\{([^}]*)\} from "\.\/([a-z0-9-]+)"/gm)) {
-      let inner = splitDeclarations(await file(`${COMPONENTS}/src/${m[2]}.ts`).text());
+      let inner = splitDeclarations(await file(`${COMPONENTS}/src/${m[2]}.${await componentExt(m[2]!)}`).text());
       for (let name of m[1]!.split(",").map((n) => n.trim().replace(/^type /, "")).filter(Boolean)) {
         let d = inner.get(name);
         if (d && !decls.has(name)) decls.set(name, d);
