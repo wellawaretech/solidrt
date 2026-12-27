@@ -1367,49 +1367,51 @@ fn tree_reply(
   at: Option<(f32, f32)>,
   props: bool,
 ) -> String {
+  // One read of the tree for the whole reply (`RenderTree::reading`).
   let reply = flux::gui::tree::with_tree(ctx, |tree| {
-    let props_tree = props.then_some(tree);
-    if let Some((x, y)) = at {
-      let hit: Vec<_> = tree
-        .hit_path(alloy::rendertree::Point::new(x, y))
-        .into_iter()
-        .filter_map(|node| tree.snapshot_from(Some(node), Some(0)))
-        .map(|node| flux::gui::inspect::node_record(&node, props_tree))
-        .collect();
-      return serde_json::json!({"type": "result", "id": id, "data": {"hit": hit}}).to_string();
-    }
-    if let Some(needle) = search {
-      return match tree.snapshot_matches(root, needle, TREE_MATCH_LIMIT) {
-        Some(matches) => {
-          let entries: Vec<_> = matches
-            .iter()
-            .map(|m| {
-              let mut obj = flux::gui::inspect::node_record(&m.node, props_tree);
-              let map = obj.as_object_mut().expect("a node record is an object");
-              map.remove("children");
-              map.insert("path".into(), m.path.clone().into());
-              obj
-            })
-            .collect();
-          serde_json::json!({"type": "result", "id": id, "data": {"matches": entries, "limit": TREE_MATCH_LIMIT}})
+    tree.reading(|tree| {
+      if let Some((x, y)) = at {
+        let hit: Vec<_> = tree
+          .hit_path(alloy::rendertree::Point::new(x, y))
+          .into_iter()
+          .filter_map(|node| tree.snapshot_from(Some(node), Some(0)))
+          .map(|node| flux::gui::inspect::node_record(&node, tree, props))
+          .collect();
+        return serde_json::json!({"type": "result", "id": id, "data": {"hit": hit}}).to_string();
+      }
+      if let Some(needle) = search {
+        return match tree.snapshot_matches(root, needle, TREE_MATCH_LIMIT) {
+          Some(matches) => {
+            let entries: Vec<_> = matches
+              .iter()
+              .map(|m| {
+                let mut obj = flux::gui::inspect::node_record(&m.node, tree, props);
+                let map = obj.as_object_mut().expect("a node record is an object");
+                map.remove("children");
+                map.insert("path".into(), m.path.clone().into());
+                obj
+              })
+              .collect();
+            serde_json::json!({"type": "result", "id": id, "data": {"matches": entries, "limit": TREE_MATCH_LIMIT}})
+              .to_string()
+          }
+          None => match root {
+            Some(r) => error_reply(id, &format!("no node with id {r}")),
+            None => error_reply(id, "no render tree (the app has not rendered)"),
+          },
+        };
+      }
+      match tree.snapshot_from(root, depth) {
+        Some(node) => {
+          serde_json::json!({"type": "result", "id": id, "data": flux::gui::inspect::node_record(&node, tree, props)})
             .to_string()
         }
         None => match root {
           Some(r) => error_reply(id, &format!("no node with id {r}")),
           None => error_reply(id, "no render tree (the app has not rendered)"),
         },
-      };
-    }
-    match tree.snapshot_from(root, depth) {
-      Some(node) => {
-        serde_json::json!({"type": "result", "id": id, "data": flux::gui::inspect::node_record(&node, props_tree)})
-          .to_string()
       }
-      None => match root {
-        Some(r) => error_reply(id, &format!("no node with id {r}")),
-        None => error_reply(id, "no render tree (the app has not rendered)"),
-      },
-    }
+    })
   });
   reply.unwrap_or_else(|| error_reply(id, "no render tree"))
 }

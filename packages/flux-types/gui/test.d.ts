@@ -50,13 +50,44 @@ declare module "flux:test/gui" {
   export function outline(id: number, props: boolean): string | null
 
   /**
-   * Whether the node is painted where a user could see it: mounted and not
-   * exiting, its painted box still has area once every clipping ancestor
-   * and the window have cut it, and the opacity multiplied up its ancestor
-   * chain is above 0. It says nothing of what is painted over it; `hit`
-   * answers that.
+   * Whether the node is painted where a user could see it, as JSON. It is
+   * when it is mounted and displayed, not exiting, its painted quad still
+   * has area once every clipping ancestor and the window have cut it (a
+   * rotated one along its own edges) and the eye's plane has cut off what
+   * a perspective puts behind it, and the opacity multiplied up its
+   * ancestor chain is above 0. Then the record is `{ "box": { x, y, width,
+   * height }, "aim": { x, y }, "cut": boolean, "region": "box" | "design" |
+   * "glyphs" | "stroke" }`: the bounds of the painted quad as those cuts
+   * leave it, in window coordinates; the point the hit test reaches the
+   * node at (unrounded), inside its pointer region as the same cuts leave
+   * it; whether anything cut the quad at all (a cut can leave the bounds
+   * as they were); and the region the aim is in: the box, a design-size
+   * view's design rect, a text's or a span's first run of glyphs inside
+   * its text's frame, or the band around a line's stroke it takes the
+   * pointer in. For a text or a span whose glyphs are painted, but all
+   * outside the frame its text is hit in, no pointer reaches it and the
+   * record is `{ "box", "aim": null, "cut", "by": id }`, `by` that text.
+   * Otherwise it is `{ "hidden": reason, "by"?: id }`:
+   * `"unmounted"` (no such node, or off the mounted tree), `"not-displayed"`
+   * (`by` is `display: none`: the node itself or the nearest ancestor), or,
+   * the first cause met walking from the node up, `"exiting"` (it or an
+   * ancestor is on its way out), `"transparent"` (`by` faded it out: the
+   * node itself or an ancestor at opacity 0), `"empty"` (its own painted
+   * box has no area), `"no-glyphs"` (a span none of whose glyphs is laid
+   * out), `"behind-eye"` (what was left of it is behind the eye
+   * of a perspective on its chain) or `"clipped"` (`by` cut the last of it
+   * away, or left less than a pointer can be aimed into; the tree root is
+   * the window). It says nothing of what is painted over it; `hit` answers
+   * that.
    */
-  export function visible(id: number): boolean
+  export function visibility(id: number): string
+
+  /**
+   * The `pointerEvents` in force on node `id`, as the hit test resolves it:
+   * its own, else the nearest ancestor's, else `"auto"`. Null when `id` is
+   * no current node.
+   */
+  export function pointerEvents(id: number): "auto" | "none" | "all" | null
 
   /** The ids from the tree root down to `id`; null when `id` is no current node. */
   export function path(id: number): number[] | null

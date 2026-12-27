@@ -18,7 +18,13 @@ export type PointerPoint = {
   parentY: number
 }
 
-export let pointAt = (e: PointerEvent): PointerPoint => ({ clientX: e.clientX, clientY: e.clientY, localX: e.localX, localY: e.localY, parentX: e.parentX, parentY: e.parentY })
+/** The event's point in every frame, or null when the node has none under
+ * the pointer (PointerEvent.localX): no gesture starts or taps there. */
+export let pointAt = (e: PointerEvent): PointerPoint | null => {
+  let { clientX, clientY, localX, localY, parentX, parentY } = e
+  if (localX === null || localY === null || parentX === null || parentY === null) return null
+  return { clientX, clientY, localX, localY, parentX, parentY }
+}
 
 /** Whether the pointer has left the slop circle around the down: the tap
  * slop by default, the double tap's for a second down. The radius is the

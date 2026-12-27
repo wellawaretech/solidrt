@@ -83,8 +83,9 @@ export function createTap(options: TapOptions) {
       if (active !== e.pointerId || (e.button != null && e.button !== 0)) return
       let fire = inside
       cancel()
-      if (!fire) return
       let at = pointAt(e)
+      // Lifted with no point of the node under the pointer: off it.
+      if (!fire || at === null) return
       let run = () => {
         if (!disposed) options.onTap?.(at)
       }

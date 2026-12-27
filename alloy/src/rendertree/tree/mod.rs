@@ -2,11 +2,12 @@ mod geometry;
 mod inspect;
 mod transitions;
 
-pub use inspect::{Match, NodeMatch, NodeQuery, NodeSnapshot};
+pub use inspect::{AimRegion, Hidden, Match, NodeMatch, NodeQuery, NodeSnapshot, Visibility};
 pub use transitions::SlideRemaining;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use taffy::NodeId;
 
@@ -111,6 +112,10 @@ pub struct RenderTree {
   // Fed by the slide diff and the advance, drained by layout/context.rs
   // animated_layouts, which re-adds the ones still in flight.
   resizing: NodeMap<Option<Size>>,
+  // Within `reading`: each text's placed runs, worked out once for the
+  // read (hit::PlacedText), so the pointer regions of a text's every span
+  // cost the text's runs once, not once per span. None outside a read.
+  pub(crate) read_cache: RefCell<Option<NodeMap<crate::rendertree::hit::PlacedText>>>,
 }
 
 // Taffy's CompactLength stores f32 values as tagged pointers (*const ()),
@@ -135,7 +140,39 @@ impl RenderTree {
       damage: DamageLedger::new(),
       reflowed: Vec::new(),
       resizing: NodeMap::default(),
+      read_cache: RefCell::new(None),
     }
+  }
+
+  /// Run `read` as one inspection read of the tree (a `/tree` answer, a
+  /// test's find): what it works out per text for the pointer regions of
+  /// the text and its spans is kept for the read and dropped after it, so
+  /// a read over a text with N spans is linear in them. `read` holds the
+  /// tree shared, so no write reaches it; the one change interior
+  /// mutability could still make, a text laid out anew, takes a paint and
+  /// the platform context, which a read does not hold. That rule is not in
+  /// the type (a read-only view of the whole inspection surface would be),
+  /// so a caller that paints must not do it inside a read. A read inside a
+  /// read is the same read; the cache is dropped when the outermost one
+  /// ends, a panic included.
+  pub fn reading<R>(&self, read: impl FnOnce(&Self) -> R) -> R {
+    if self.read_cache.borrow().is_some() {
+      return read(self);
+    }
+    // Drops the cache when the read ends, however it ends.
+    struct EndRead<'a>(&'a RefCell<Option<NodeMap<crate::rendertree::hit::PlacedText>>>);
+    impl Drop for EndRead<'_> {
+      fn drop(&mut self) {
+        // Held only when a region panicked while it filled the cache; a
+        // second panic here would abort, and the next read starts over.
+        if let Ok(mut cache) = self.0.try_borrow_mut() {
+          *cache = None;
+        }
+      }
+    }
+    *self.read_cache.borrow_mut() = Some(NodeMap::default());
+    let _end = EndRead(&self.read_cache);
+    read(self)
   }
 
   fn reconcile_texture_referencer(&mut self, node_id: u64) {
@@ -1107,9 +1144,10 @@ impl RenderTree {
     }
     let mut text = String::new();
     let mut runs = Vec::new();
+    let mut span_runs = HashMap::new();
     let children = self.node(text_id).children.clone();
     for child_id in children {
-      self.collect_runs(child_id, &RunOverrides::default(), &mut text, &mut runs);
+      self.collect_runs(child_id, &RunOverrides::default(), &mut text, &mut runs, &mut span_runs);
     }
     if let ElementKind::Text(t) = &mut self.node_mut(text_id).kind {
       // An atom's box is the layout pass's to write; a resync keeps the box
@@ -1121,14 +1159,24 @@ impl RenderTree {
       }
       t.computed_text = text;
       t.runs = runs;
+      t.span_runs = span_runs;
     }
   }
 
   /// Depth-first over a span subtree: a span's own text is a run under the
   /// overrides layered so far, then its children under those plus its own. A
   /// laid-out element (necessarily a direct child of the text: an attached
-  /// node cannot sit under a span) is an inline atom run.
-  fn collect_runs(&self, id: u64, inherited: &RunOverrides, text: &mut String, runs: &mut Vec<TextRun>) {
+  /// node cannot sit under a span) is an inline atom run. Each span's runs,
+  /// its own and its subtree's, are one stretch of `runs`, noted in
+  /// `span_runs`.
+  fn collect_runs(
+    &self,
+    id: u64,
+    inherited: &RunOverrides,
+    text: &mut String,
+    runs: &mut Vec<TextRun>,
+    span_runs: &mut HashMap<u64, Range<usize>>,
+  ) {
     let node = self.node(id);
     let ElementKind::Span(span) = &node.kind else {
       if node.has_layout() {
@@ -1145,6 +1193,7 @@ impl RenderTree {
       return;
     };
     let overrides = inherited.layer(&span.overrides);
+    let start = runs.len();
     if !span.text.is_empty() {
       text.push_str(&span.text);
       runs.push(TextRun {
@@ -1157,8 +1206,9 @@ impl RenderTree {
       });
     }
     for &child_id in &node.children {
-      self.collect_runs(child_id, &overrides, text, runs);
+      self.collect_runs(child_id, &overrides, text, runs, span_runs);
     }
+    span_runs.insert(id, start..runs.len());
   }
 
   /// If `node_id` is a Span, or an inline atom (a laid-out child of a Text),

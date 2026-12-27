@@ -206,11 +206,6 @@ pub struct FluxRuntime {
   // are self-contained (own hit test, own coordinates), so nothing observes
   // the order.
   resampler: SharedResampler,
-  // Engine the buffered histories were collected for. The JS listeners (and
-  // the node ids a dispatch would route to) die with their engine on reload,
-  // so a handle change orphans every history; detect it and clear (see
-  // frame()).
-  gate_engine: Option<ExecHandle>,
   // Device-fact bookkeeping (the per-frame hover refresh reads last pointer
   // positions): moves surface only as frame()'s samples now, so their
   // positions are recorded there; downs/ups keep updating it from the batch
@@ -295,7 +290,6 @@ impl FluxRuntime {
       timeline,
       platform,
       resampler,
-      gate_engine: None,
       input_state,
       timing: Arc::new(Mutex::new(JsTiming::default())),
     }
@@ -450,12 +444,8 @@ impl UiRuntime for FluxRuntime {
     let Some(eh) = exec.as_ref() else {
       return;
     };
-    // A replaced engine never saw the downs behind the buffered histories;
-    // restart them so stale positions cannot dispatch into the new engine.
-    if !self.gate_engine.as_ref().is_some_and(|g| g.same_engine(eh)) {
-      self.resampler.clear();
-      self.gate_engine = Some(eh.clone());
-    }
+    // The histories are the current engine's: the engine swap restarted
+    // them before this engine existed (ui_thread's engine build).
     // Sampled at frame-signal time: the alloy loop feeds the vsync's input
     // into the resampler before emitting the signal, so this frame's touch
     // samples are already in the history. Touch is resampled against the

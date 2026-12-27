@@ -43,16 +43,26 @@ agents/testing.md.
   none or several throws (the message lists the texts and labels that are
   there), `findAll` returns them all, `.exists` never throws.
 - Read `.text`, `.box` (painted, window coordinates), `.props` (off-default,
-  JSX names), `.visible` (painted: not clipped away by a scrolling or
-  hidden-overflow ancestor or the window, not faded to 0, mounted) and
-  `.record` (the `/tree` record).
+  JSX names), `.visible` (painted where a user could see it: not clipped
+  away by a scrolling or hidden-overflow ancestor or the window, not faded
+  to 0, displayed, mounted; a span with some of its glyphs laid out) and
+  `.record` (the `/tree` record). A label painted outside the frame it is
+  hit in is visible, but a tap on it throws.
 - Input is the real pipeline: `app.tap(locator)`, `app.drag(from, to, {
   durationMs })`, `app.key("Enter")`, `app.type("text")` (to the focused
   node), `app.back()` (the user's back, into the `onBack` stack),
-  `app.input([...])` for raw events in the `send_input` shape. A tap
-  on a node that something covers at its center throws and names the
-  cover; a point (`{ x, y }`) lands on whatever is there. Each verb returns
-  after the frame its last event landed in, so the tree is current.
+  `app.input([...])` for raw events in the `send_input` shape. A gesture
+  on a locator lands at the center of the part of the node that is
+  visible (clipped by scrollers and the window; a span in its glyphs),
+  throws saying why when no part is, and never scrolls. It lands on the
+  node or throws, never elsewhere: the node or something in it must take
+  the pointer there, or a container that captures it
+  (`pointerEvents="all"`), or the one a `pointerEvents="none"` node lets
+  it through to. A tap on a node that something covers at that point
+  throws and names the cover; one whose own shape misses its center (a
+  path, a ring) throws and names the container that took the pointer. A
+  point (`{ x, y }`) lands on whatever is there. Each verb returns after
+  the frame its last event landed in, so the tree is current.
 - There is no wall clock: time passes only by `app.frame(n)` and
   `app.advance(ms)`, timers fire with the frame their time falls in,
   `performance.now()` is 0 and the date starts at 2000-01-01 UTC and moves

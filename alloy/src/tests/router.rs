@@ -52,7 +52,8 @@ fn mouse_move(x: f32, y: f32) -> InputEvent {
   }
 }
 
-fn assert_xy(got: Point, x: f32, y: f32) {
+fn assert_xy(got: Option<Point>, x: f32, y: f32) {
+  let got = got.expect("a point in this frame");
   let eps = 1e-3;
   assert!((got.x - x).abs() < eps && (got.y - y).abs() < eps, "expected ({x}, {y}), got ({}, {})", got.x, got.y);
 }

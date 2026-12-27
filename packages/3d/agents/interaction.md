@@ -179,8 +179,9 @@ keeps the zoom out). Every event carries `native`, the leaf's element
 event, for core's recognizers, and the element fields (pointerId,
 pointerType, button, modifiers, `timeStamp`, and `predicted`: a move to
 draw with, not to measure with - core's AGENTS.md has both) plus `x`/`y`
-in scene pixels
-(screenRay's input - a drag plane is one intersection away). Root
+in scene pixels, screenRay's input: a drag plane is one intersection away.
+They are null when no point of the leaf is under the pointer (mid-press or
+on a leave, never on a tap or a wheel); a drag skips such a move. Root
 listeners all run, in registration order (the root is the last stop,
 nothing is left to claim). Wiring: the built-in `<Scene>` leaf carries
 `scene.handlers` automatically (opt out: `events={false}`, which throws

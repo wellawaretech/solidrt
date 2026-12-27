@@ -75,21 +75,92 @@ pub struct HitContext {
   pub content: Rect,
 }
 
+// -- The gates --
+//
+// What decides whether a node can take a pointer at all, written once for
+// the hit test (`hit_recursive`) and for `RenderTree::visibility`, so the
+// node a pointer reaches and the node an aim is found for follow one rule.
+// A node `display: none` is skipped by both through `Element::is_hidden`.
+
+/// The pointerEvents the root inherits.
+pub(crate) const ROOT_POINTER_EVENTS: PointerEvents = PointerEvents::Auto;
+
+/// An exiting node (playing its removal animation, see tree.rs
+/// detach_node) takes no pointer: its component is already disposed, so it
+/// must not swallow input on the way out.
+pub(crate) fn exiting(element: &Element) -> bool {
+  element.lifecycle.exiting
+}
+
+/// The axes on which the element's box clips what is hit and seen in it,
+/// itself included: an overflow other than visible.
+pub(crate) fn clip_axes(element: &Element) -> (bool, bool) {
+  element
+    .layout
+    .as_ref()
+    .map_or((false, false), |l| (l.style.overflow.x != Overflow::Visible, l.style.overflow.y != Overflow::Visible))
+}
+
+/// Where the element clips (on the axes `clip_axes` names), in its own
+/// frame: the frame its hit test resolves a point in and its children are
+/// placed in, where `RenderTree::visibility` cuts by it too. The clip means
+/// the BOX, `[0, size)` in box space; on a design-size view that frame is
+/// the design space, which the fit maps onto the box, so the clip there is
+/// the fit's preimage of the box - mirroring record_node, which emits the
+/// clip under the user chain before the fit
+/// (okf/backlog/overflow-viewbox-clip.md). Half-open, as every hit box.
+pub(crate) fn clip_box(element: &Element, size: Size) -> euclid::default::Box2D<f64> {
+  let whole = euclid::default::Box2D::new(
+    euclid::default::Point2D::new(0.0, 0.0),
+    euclid::default::Point2D::new(size.width as f64, size.height as f64),
+  );
+  let ElementKind::View(view) = &element.kind else { return whole };
+  // The fit is a uniform scale and a translate: its preimage of the box is
+  // the box with the scale and the offset taken back out.
+  let Some(fit) = view.fit_matrix(size) else { return whole };
+  let (scale, dx, dy) = (fit.m11 as f64, fit.m41 as f64, fit.m42 as f64);
+  if scale == 0.0 {
+    return euclid::default::Box2D::zero();
+  }
+  euclid::default::Box2D::new(
+    euclid::default::Point2D::new(-dx / scale, -dy / scale),
+    euclid::default::Point2D::new((whole.max.x - dx) / scale, (whole.max.y - dy) / scale),
+  )
+}
+
+/// The pointerEvents in force on the element: an explicit local value wins,
+/// otherwise the value resolved on its parent cascades down (see the
+/// comment on HitConfig::pointer_events); the root's parent value is
+/// `ROOT_POINTER_EVENTS`.
+pub(crate) fn pointer_events_in_force(element: &Element, inherited: PointerEvents) -> PointerEvents {
+  element.interaction.as_ref().and_then(|i| i.pointer_events).unwrap_or(inherited)
+}
+
+/// Whether `point` is inside a hit frame of `size` at the origin: half-open,
+/// `[0, width) x [0, height)`. The test of every kind whose hit area is its
+/// frame, and the frame a text's runs are cut to in its pointer region.
+pub(crate) fn in_frame(point: Point, size: Size) -> bool {
+  point.x >= 0.0 && point.x < size.width && point.y >= 0.0 && point.y < size.height
+}
+
 pub trait Hittable {
-  fn transform_to_local(&self, point: Point, _ctx: &HitContext) -> Point {
-    point
+  /// The point of the element's own frame a point of its parent's frame is
+  /// at; None when no point of it is (behind the eye, or the transform
+  /// collapses it): nothing of the element or its subtree is there.
+  fn transform_to_local(&self, point: Point, _ctx: &HitContext) -> Option<Point> {
+    Some(point)
   }
 
   fn is_in_bounds(&self, point: Point, ctx: &HitContext) -> bool {
-    point.x >= 0.0 && point.x < ctx.size.width && point.y >= 0.0 && point.y < ctx.size.height
+    in_frame(point, ctx.size)
   }
 }
 
 impl Hittable for ElementKind {
-  fn transform_to_local(&self, point: Point, ctx: &HitContext) -> Point {
+  fn transform_to_local(&self, point: Point, ctx: &HitContext) -> Option<Point> {
     match self {
       ElementKind::View(n) => n.transform_to_local(point, ctx),
-      _ => point,
+      _ => Some(point),
     }
   }
 
@@ -100,12 +171,148 @@ impl Hittable for ElementKind {
       ElementKind::Path(n) => n.is_in_bounds(point, ctx),
       ElementKind::Texture(n) => n.is_in_bounds(point, ctx),
       ElementKind::Shader(n) => n.is_in_bounds(point, ctx),
+      // Near its stroke only (or inside a filled polyline).
+      ElementKind::Line(n) => n.is_in_bounds(point, ctx),
       ElementKind::Span(_) => false,
       // The border-box test: right for anything whose hit area is its frame.
-      ElementKind::Window(_) | ElementKind::View(_) | ElementKind::Line(_) | ElementKind::Text(_) => {
-        point.x >= 0.0 && point.x < ctx.size.width && point.y >= 0.0 && point.y < ctx.size.height
+      ElementKind::Window(_) | ElementKind::View(_) | ElementKind::Text(_) => in_frame(point, ctx.size),
+    }
+  }
+}
+
+/// Where a node takes a pointer, as the hit tester decides it
+/// (`RenderTree::pointer_region`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PointerRegion {
+  /// Its painted box (`painted_quad`): a view or window without a design
+  /// size is hit anywhere in its frame, a shape over its own geometry,
+  /// where the shape's point test (a path, an oval, a stroke's hole, a
+  /// fill-only line) decides in the end.
+  Box,
+  /// A view with a design size: hit inside the design rect only, which
+  /// the fit letterboxes in its box; the rect as the fit places it, in the
+  /// view's own frame (its box at the origin).
+  Design { rect: [Point; 4] },
+  /// A stroked line: the bands around its stroke segments it is hit in
+  /// (`Line::stroke_bands`), in its own frame.
+  Stroke { bands: Vec<[Point; 4]> },
+  /// Rects in the local frame of node `frame_of` (the frame the hit tester
+  /// tests the node in), already cut to its hit frame: for a text, the runs
+  /// of its glyphs (with none laid out, its frame, where it is hit too);
+  /// for a span, the runs of its own glyphs and its nested spans', in its
+  /// text's frame. `placed` are the runs before the frame cut them, where
+  /// they are painted: a text paints past its frame, where no pointer
+  /// reaches it. Empty with no glyph laid out, a text's `rects` too then
+  /// being its frame.
+  Rects { frame_of: u64, rects: Vec<Rect>, placed: Vec<Rect> },
+}
+
+impl RenderTree {
+  /// Where node `id` takes a pointer, in the terms the hit test uses for
+  /// it: what `hit_recursive` tests the node against, so a point inside
+  /// the region (and inside every clip on the way) reaches the node. A text
+  /// is aimed at in its glyphs, not anywhere in its frame where it would
+  /// also be hit, so a tap on a text lands on the words a user sees. None
+  /// when `id` is no current node, or its text has no frame yet.
+  pub fn pointer_region(&self, id: u64) -> Option<PointerRegion> {
+    let node = self.try_node(id)?;
+    match &node.kind {
+      ElementKind::View(view) if view.design_space().is_some() => {
+        let size = node.painted_size().or_else(|| self.content_fallback(id))?;
+        let design = view.design_space()?;
+        let Some(fit) = view.fit_matrix(size) else { return Some(PointerRegion::Box) };
+        let (scale, dx, dy) = (fit.m11, fit.m41, fit.m42);
+        let corner = |x: f32, y: f32| Point::new(dx + x * scale, dy + y * scale);
+        let (w, h) = (design.width, design.height);
+        Some(PointerRegion::Design { rect: [corner(0.0, 0.0), corner(w, 0.0), corner(w, h), corner(0.0, h)] })
+      }
+      ElementKind::Line(line) => {
+        let bands = line.stroke_bands(self.content_fallback(id)?);
+        Some(if bands.is_empty() { PointerRegion::Box } else { PointerRegion::Stroke { bands } })
+      }
+      ElementKind::Text(_) => self.run_region(id, id),
+      ElementKind::Span(_) => {
+        // The text the span is in: the nearest text ancestor.
+        let mut text_id = node.parent?;
+        loop {
+          let ancestor = self.try_node(text_id)?;
+          match &ancestor.kind {
+            ElementKind::Text(_) => break,
+            ElementKind::Span(_) => text_id = ancestor.parent?,
+            _ => return None,
+          }
+        }
+        self.run_region(text_id, id)
+      }
+      _ => Some(PointerRegion::Box),
+    }
+  }
+
+  // The runs of text `text_id` that come from `owner` (the text itself:
+  // every run; a span: its own and its nested spans', `Text::span_runs`),
+  // cut to the text's hit frame. Within a read (`RenderTree::reading`) the
+  // text's placed runs are worked out once and a span picks its own out of
+  // them by a binary search, so the regions of a text's every span are
+  // linear in its runs.
+  fn run_region(&self, text_id: u64, owner: u64) -> Option<PointerRegion> {
+    let element = self.try_node(text_id)?;
+    let ElementKind::Text(text) = &element.kind else { return None };
+    let owned = if owner == text_id { 0..text.runs.len() } else { text.span_runs.get(&owner).cloned().unwrap_or(0..0) };
+    let mut cache = self.read_cache.borrow_mut();
+    let Some(cache) = cache.as_mut() else {
+      return Some(PlacedText::of(self, text_id, text)?.region(text_id, owner, owned));
+    };
+    let placed = match cache.entry(text_id) {
+      std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+      std::collections::hash_map::Entry::Vacant(entry) => entry.insert(PlacedText::of(self, text_id, text)?),
+    };
+    Some(placed.region(text_id, owner, owned))
+  }
+}
+
+/// A text's placed runs (`Text::placed_runs`) with the text run each is
+/// of, in reading order, and the frame the text is hit in: the frame and
+/// the content box `hit_recursive` gives the text, its laid-out box or the
+/// frame a detached text inherits. What a read keeps per text
+/// (`RenderTree::reading`).
+pub(crate) struct PlacedText {
+  frame: Rect,
+  runs: Vec<(Rect, usize)>,
+}
+
+impl PlacedText {
+  // The region of `owner` (the text `text_id` itself, or a span in it,
+  // whose runs are the text runs `owned`).
+  fn region(&self, text_id: u64, owner: u64, owned: std::ops::Range<usize>) -> PointerRegion {
+    // The placed runs follow the text runs in order (pieces split runs in
+    // text order, the breaker places them left to right, floats apart), so
+    // the owner's are one stretch of them.
+    let first = self.runs.partition_point(|&(_, style)| style < owned.start);
+    let mine = self.runs[first..].iter().take_while(|&&(_, style)| style < owned.end);
+    let (mut rects, mut placed) = (Vec::new(), Vec::new());
+    for &(run, _) in mine {
+      placed.push(run);
+      if let Some(part) = run.intersection(&self.frame).filter(|part| !part.is_empty()) {
+        rects.push(part);
       }
     }
+    // A text with no run laid out (empty, or changed since its last paint)
+    // is still hit in its frame; a span is hit by its runs alone.
+    if placed.is_empty() && owner == text_id {
+      return PointerRegion::Rects { frame_of: text_id, rects: vec![self.frame], placed };
+    }
+    PointerRegion::Rects { frame_of: text_id, rects, placed }
+  }
+
+  fn of(tree: &RenderTree, text_id: u64, text: &super::Text) -> Option<PlacedText> {
+    let frame = Rect::new(Point::zero(), tree.content_fallback(text_id)?);
+    let content = tree.try_node(text_id)?.content_box().unwrap_or(frame);
+    let mut runs = Vec::new();
+    text.placed_runs(content, &mut |run, style, _| {
+      runs.push((run, style));
+      false
+    });
+    Some(PlacedText { frame, runs })
   }
 }
 
@@ -132,8 +339,11 @@ pub fn path_diff(old_ids: &[u64], new_ids: &[u64]) -> (Vec<u64>, Vec<u64>) {
 /// bounds checks: the chain does not need to be under the pointer, so a stored
 /// path (frozen-drag routing, hover diffs) still yields exact locals. A node
 /// missing from the tree truncates the result - the frames below a dead node
-/// are meaningless.
-pub fn locals_along_path(tree: &RenderTree, chain: &[u64], point: Point) -> Vec<Point> {
+/// are meaningless. A node with no point under the pointer (the pointer
+/// behind the eye of its perspective, or its transform collapsed) keeps its
+/// place: it and every node below answer None, so the result stays parallel
+/// to the chain and no handler is handed a made-up coordinate.
+pub fn locals_along_path(tree: &RenderTree, chain: &[u64], point: Point) -> Vec<Option<Point>> {
   let mut locals = Vec::with_capacity(chain.len());
   let mut point = point;
   let mut parent_size = Size::default();
@@ -146,8 +356,12 @@ pub fn locals_along_path(tree: &RenderTree, chain: &[u64], point: Point) -> Vec<
       let pos = element.placement();
       point = point - pos.to_vector() + parent_scroll;
     }
-    let local = element.kind.transform_to_local(point, &HitContext { size, content });
-    locals.push(local);
+    let Some(local) = element.kind.transform_to_local(point, &HitContext { size, content }) else {
+      let reached = chain[i..].iter().take_while(|&&id| tree.try_node(id).is_some()).count();
+      locals.extend(std::iter::repeat_n(None, reached));
+      break;
+    };
+    locals.push(Some(local));
     point = local;
     // A design-size view hands its children the design-space size, matching
     // hit_recursive and the paint-time walk.
@@ -178,7 +392,7 @@ impl HitTester for DefaultHitTester {
     };
     let size = tree.node(root_id).painted_size().unwrap_or_default();
     let mut path = Vec::new();
-    hit_recursive(tree, root_id, point, size, size, PointerEvents::Auto, &mut path);
+    hit_recursive(tree, root_id, point, size, size, ROOT_POINTER_EVENTS, &mut path);
     path
   }
 }
@@ -194,16 +408,10 @@ fn hit_recursive(
 ) -> bool {
   let element = tree.node(node_id);
 
-  // An exiting node (playing its removal animation, see tree.rs
-  // detach_node) is hit-test invisible: its component is already disposed,
-  // so it must not swallow input on the way out.
-  if element.lifecycle.exiting {
+  if exiting(element) {
     return false;
   }
-
-  // An explicit local value wins; otherwise the resolved value cascades down
-  // from the parent (see the comment on HitConfig::pointer_events).
-  let pointer_events = element.interaction.as_ref().and_then(|i| i.pointer_events).unwrap_or(inherited_events);
+  let pointer_events = pointer_events_in_force(element, inherited_events);
 
   // The content box paint derives from the same layout, so text geometry
   // resolves identically on both paths
@@ -211,7 +419,9 @@ fn hit_recursive(
   let content = element.content_box().unwrap_or(Rect::new(Point::zero(), size));
 
   let ctx = HitContext { size, content };
-  let local = element.kind.transform_to_local(point, &ctx);
+  // No point of the element's plane is under the pointer (behind the eye):
+  // nothing of it or its subtree is hit.
+  let Some(local) = element.kind.transform_to_local(point, &ctx) else { return false };
 
   // `local` lives in the frame the element's transform maps INTO, which for a
   // design-size view is the design space, not the layout box (the inverse includes
@@ -225,27 +435,13 @@ fn hit_recursive(
   let local_ctx = HitContext { size: local_size, content };
 
   // Overflow gate: when an axis has non-visible overflow, the layout box clips
-  // both self and any descendants on that axis. The clip means the BOX, so the
-  // gate measures in box space: on a design-size view `local` is design-space and
-  // is mapped forward through the fit first - mirroring record_node, which
-  // emits the clip under the user chain before the fit
-  // (okf/backlog/overflow-viewbox-clip.md).
-  let (overflow_x, overflow_y) = element
-    .layout
-    .as_ref()
-    .map(|l| (l.style.overflow.x, l.style.overflow.y))
-    .unwrap_or((Overflow::Visible, Overflow::Visible));
-  let box_local = match &element.kind {
-    ElementKind::View(v) => match v.fit_matrix(size) {
-      // The fit is affine (uniform scale + translate), so transform_point2d
-      // cannot fail on it.
-      Some(fit) => fit.transform_point2d(local).unwrap_or(local),
-      None => local,
-    },
-    _ => local,
-  };
-  let clipped_out = (overflow_x != Overflow::Visible && (box_local.x < 0.0 || box_local.x >= size.width))
-    || (overflow_y != Overflow::Visible && (box_local.y < 0.0 || box_local.y >= size.height));
+  // both self and any descendants on that axis (`clip_box`, in the frame
+  // `local` is in).
+  let (clip_x, clip_y) = clip_axes(element);
+  let clip = clip_box(element, size);
+  let (lx, ly) = (local.x as f64, local.y as f64);
+  let clipped_out =
+    (clip_x && !(lx >= clip.min.x && lx < clip.max.x)) || (clip_y && !(ly >= clip.min.y && ly < clip.max.y));
   if clipped_out {
     return false;
   }
@@ -260,15 +456,16 @@ fn hit_recursive(
   // visible, so a child drawn outside its parent's box (a dropdown hanging
   // below its trigger, a badge over a corner) shows there and must be
   // hittable there. The descent is gated on the subtree's paint envelope
-  // from the last paint walk, stated in the slot frame `point` is in: a
-  // node's hit extent never exceeds its paint envelope (every laid-out box
-  // is in it), so a point outside it misses the whole subtree for one rect
-  // test, and the walk stays a box test per sibling in the common case. An
-  // unknown envelope (not painted yet, a 3D transform in the chain)
-  // descends. The node joins the path only for a descendant's hit, so the
-  // path stays a root-to-leaf chain (bubbling, locals_along_path) and the
-  // node's own hover region stays its box. An All node captures nothing
-  // outside its box.
+  // from the last paint walk, stated in the slot frame `point` is in: the
+  // envelope holds every node's hit extent as well as its paint (every
+  // laid-out box, a line's slop past its stroke: cull::own_extent), so a
+  // point outside it misses the whole subtree for one rect test, and the
+  // walk stays a box test per sibling in the common case. An unknown
+  // envelope (not painted yet, a 3D transform in the chain) descends. The
+  // node joins the path only for a descendant's hit, so the path stays a
+  // root-to-leaf chain (bubbling, locals_along_path) and the node's own
+  // hover region stays its box. An All node captures nothing outside its
+  // box.
   if pointer_events != PointerEvents::None && !inside {
     if pointer_events == PointerEvents::All || !subtree_may_contain(element, inherited, point) {
       return false;

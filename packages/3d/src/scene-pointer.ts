@@ -51,6 +51,9 @@ const TAP_INTERVAL_MS = 300
 // neighbouring meshes.
 const TAP_REPEAT_SLOP = 20
 
+// A point in scene pixels.
+type ScenePoint = [x: number, y: number]
+
 type HandlerName = "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onWheel" | "onTap"
 
 // What a press captures, a hover tracks and a tap compares: the struck
@@ -66,8 +69,8 @@ type InternalEvent = {
   currentTarget: SceneNode | Scene | ViewHandle
   point: Vec3 | null
   distance: number | null
-  x: number
-  y: number
+  x: number | null
+  y: number | null
   timeStamp: number
   predicted: boolean
   pointerId: number
@@ -133,10 +136,13 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
   let sameTarget = (a: Target | null, b: Target | null): boolean => (a === null ? b === null : b !== null && a.mesh === b.mesh && a.instance === b.instance)
   // The node the walk starts at, and the one enter/leave fire on.
   let nodeOf = (target: Target): Mesh | InstanceNode => target.instance ?? target.mesh
+  // What the ray through a pixel strikes; nothing where the event has no
+  // point on the scene.
+  let pick = (at: ScenePoint | null): Hit[] => (at === null ? [] : deps.pick(at[0], at[1]))
   // The captured target's own hit, if the ray still strikes it.
-  let hitOn = (target: Target | null, x: number, y: number): Hit | null => {
+  let hitOn = (target: Target | null, at: ScenePoint | null): Hit | null => {
     if (target === null) return null
-    for (let h of deps.pick(x, y)) if (sameHit(h, target)) return h
+    for (let h of pick(at)) if (sameHit(h, target)) return h
     return null
   }
 
@@ -184,21 +190,24 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
   // laid out at a DIFFERENT size (the supersampling pattern) needs the
   // ratio, and only the app knows that layout: handlersFor takes it.
   let makeHandlers = (layout: (() => { width: number; height: number }) | null): SceneHandlers => {
-    let toScene = (e: ElementPointerEvent): [number, number] => {
+    // Null when no point of the leaf is under the pointer
+    // (PointerEvent.localX).
+    let toScene = (e: ElementPointerEvent): ScenePoint | null => {
+      if (e.localX === null || e.localY === null) return null
       if (layout === null) return [e.localX, e.localY]
       let l = layout()
       let size = deps.targetSize()
       return [e.localX * (l.width > 0 ? size.width / l.width : 1), e.localY * (l.height > 0 ? size.height / l.height : 1)]
     }
-    let makeEvent = (e: ElementPointerEvent, target: Target | null, x: number, y: number, hit: Hit | null): InternalEvent => {
+    let makeEvent = (e: ElementPointerEvent, target: Target | null, at: ScenePoint | null, hit: Hit | null): InternalEvent => {
       let event: InternalEvent = {
         mesh: target === null ? null : target.mesh,
         instance: target === null ? null : target.instance,
         currentTarget: target === null ? deps.root : nodeOf(target),
         point: hit === null ? null : hit.point,
         distance: hit === null ? null : hit.distance,
-        x,
-        y,
+        x: at === null ? null : at[0],
+        y: at === null ? null : at[1],
         timeStamp: e.timeStamp,
         predicted: e.predicted,
         pointerId: e.pointerId,
@@ -216,16 +225,16 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
       }
       return event
     }
-    let nearest = (x: number, y: number): Hit | null => deps.pick(x, y)[0] ?? null
+    let nearest = (at: ScenePoint | null): Hit | null => pick(at)[0] ?? null
     // Enter/leave go to one node directly, outside the walk: the event
     // in its node view.
-    let hoverEvent = (e: ElementPointerEvent, target: Target, x: number, y: number, hit: Hit | null): NodePointerEvent =>
-      makeEvent(e, target, x, y, hit) as unknown as NodePointerEvent
+    let hoverEvent = (e: ElementPointerEvent, target: Target, at: ScenePoint | null, hit: Hit | null): NodePointerEvent =>
+      makeEvent(e, target, at, hit) as unknown as NodePointerEvent
 
     return {
       onPointerDown(e) {
-        let [x, y] = toScene(e)
-        let hit = nearest(x, y)
+        let at = toScene(e)
+        let hit = nearest(at)
         // A down on a pointer still pressed (its up never came) drops
         // the stale press and its claim.
         let stale = presses.get(e.pointerId)
@@ -237,7 +246,7 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
         for (let p of presses.values()) p.alone = false
         let press: Press = { target: hit === null ? null : targetOf(hit), claimed: false, clientX: e.clientX, clientY: e.clientY, moved: false, alone: presses.size === 0, arena: null }
         presses.set(e.pointerId, press)
-        press.claimed = !walk("onPointerDown", makeEvent(e, press.target, x, y, hit), true)
+        press.claimed = !walk("onPointerDown", makeEvent(e, press.target, at, hit), true)
         // Claim the pointer for a tap someone would hear; a refused claim
         // (another recognizer holds it) is no tap.
         if ((e.button == null || e.button === 0) && tapHeard(press.target, !press.claimed)) {
@@ -246,59 +255,60 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
         }
       },
       onPointerMove(e) {
-        let [x, y] = toScene(e)
+        let at = toScene(e)
         let press = presses.get(e.pointerId)
         if (press) {
           if (!press.moved && pastSlop(e, press)) press.moved = true
-          walk("onPointerMove", makeEvent(e, press.target, x, y, hitOn(press.target, x, y)), !press.claimed)
+          walk("onPointerMove", makeEvent(e, press.target, at, hitOn(press.target, at)), !press.claimed)
           return
         }
-        let hit = nearest(x, y)
+        let hit = nearest(at)
         let prev = hover.get(e.pointerId) ?? null
         let changed = prev === null ? hit !== null : hit === null || !sameHit(hit, prev)
         if (changed) {
           if (prev !== null) {
             hover.delete(e.pointerId)
             let node = nodeOf(prev)
-            if (node._scene !== null) node.onPointerLeave?.(hoverEvent(e, prev, x, y, null))
+            if (node._scene !== null) node.onPointerLeave?.(hoverEvent(e, prev, at, null))
           }
           if (hit !== null) {
             let target = targetOf(hit)
             hover.set(e.pointerId, target)
-            nodeOf(target).onPointerEnter?.(hoverEvent(e, target, x, y, hit))
+            nodeOf(target).onPointerEnter?.(hoverEvent(e, target, at, hit))
           }
         }
-        walk("onPointerMove", makeEvent(e, hit === null ? null : targetOf(hit), x, y, hit), true)
+        walk("onPointerMove", makeEvent(e, hit === null ? null : targetOf(hit), at, hit), true)
       },
       onPointerUp(e) {
-        let [x, y] = toScene(e)
+        let at = toScene(e)
         let press = presses.get(e.pointerId)
         if (!press) {
           // A press this root never saw go down: deliver to what is under
           // it, as the element model does.
-          let hit = nearest(x, y)
-          walk("onPointerUp", makeEvent(e, hit === null ? null : targetOf(hit), x, y, hit), true)
+          let hit = nearest(at)
+          walk("onPointerUp", makeEvent(e, hit === null ? null : targetOf(hit), at, hit), true)
           return
         }
         presses.delete(e.pointerId)
         // Still holding the pointer at the lift: nothing took it.
         let held = press.arena !== null
         release(e.pointerId, press)
-        let under = hitOn(press.target, x, y)
-        walk("onPointerUp", makeEvent(e, press.target, x, y, under), !press.claimed)
+        let under = hitOn(press.target, at)
+        walk("onPointerUp", makeEvent(e, press.target, at, under), !press.claimed)
         // The tap rule: the primary button (DOM click; core's tap and
         // long-press gate the same way), the pointer kept in the arena,
         // no travel past the slop, alone for the whole press, released
-        // over the target it pressed (empty space for the root itself).
+        // over the target it pressed (empty space for the root itself; no
+        // point of the scene at all is over neither).
         if (e.button != null && e.button !== 0) return
-        if (!held || press.moved || !press.alone || pastSlop(e, press)) return
-        let lifted = nearest(x, y)
+        if (!held || press.moved || !press.alone || pastSlop(e, press) || at === null) return
+        let lifted = nearest(at)
         if (press.target === null ? lifted !== null : lifted === null || !sameHit(lifted, press.target)) return
         let time = e.timeStamp
         let repeat = lastTap !== null && time - lastTap.time <= TAP_INTERVAL_MS && sameTarget(lastTap.target, press.target) && Math.hypot(e.clientX - lastTap.cx, e.clientY - lastTap.cy) <= TAP_REPEAT_SLOP
         let count = repeat ? lastTap!.count + 1 : 1
         lastTap = { time, cx: e.clientX, cy: e.clientY, target: press.target, count }
-        let tap = makeEvent(e, press.target, x, y, lifted)
+        let tap = makeEvent(e, press.target, at, lifted)
         tap.tapCount = count
         let fire = () => {
           if (!disposed) walk("onTap", tap, !press.claimed)
@@ -306,22 +316,22 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
         if (!arena.defer(e.pointerId, fire)) fire()
       },
       onPointerCancel(e) {
-        let [x, y] = toScene(e)
+        let at = toScene(e)
         let press = presses.get(e.pointerId)
         if (!press) {
-          let hit = nearest(x, y)
-          walk("onPointerCancel", makeEvent(e, hit === null ? null : targetOf(hit), x, y, hit), true)
+          let hit = nearest(at)
+          walk("onPointerCancel", makeEvent(e, hit === null ? null : targetOf(hit), at, hit), true)
           return
         }
         // The press ends where it was: the walk it captured, never a tap.
         presses.delete(e.pointerId)
         release(e.pointerId, press)
-        walk("onPointerCancel", makeEvent(e, press.target, x, y, hitOn(press.target, x, y)), !press.claimed)
+        walk("onPointerCancel", makeEvent(e, press.target, at, hitOn(press.target, at)), !press.claimed)
       },
       onWheel(e) {
-        let [x, y] = toScene(e)
-        let hit = nearest(x, y)
-        let event = makeEvent(e, hit === null ? null : targetOf(hit), x, y, hit)
+        let at = toScene(e)
+        let hit = nearest(at)
+        let event = makeEvent(e, hit === null ? null : targetOf(hit), at, hit)
         event.deltaX = e.deltaX
         event.deltaY = e.deltaY
         walk("onWheel", event, true)
@@ -332,8 +342,8 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
         hover.delete(e.pointerId)
         let node = nodeOf(prev)
         if (node._scene === null) return
-        let [x, y] = toScene(e)
-        node.onPointerLeave?.(hoverEvent(e, prev, x, y, null))
+        let at = toScene(e)
+        node.onPointerLeave?.(hoverEvent(e, prev, at, null))
       },
     }
   }

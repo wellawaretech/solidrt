@@ -52,7 +52,9 @@ export function Card(props: CardProps) {
   let [pointer, setPointer] = createSignal<[number, number] | null>(null)
   let lifts = () => props.lift === true && policy.interaction !== "touch"
   let track = (e: PointerEvent) => {
-    if (!lifts() || !node) return
+    // Without a point on the card (behind the eye of a perspective, under a
+    // scale of 0) the glare stays where it is.
+    if (!lifts() || !node || e.localX === null || e.localY === null) return
     let box = getLayoutBox(node)
     if (!box || box.width === 0 || box.height === 0) return
     setPointer([e.localX / box.width, e.localY / box.height])

@@ -887,10 +887,10 @@ export function attachWindow(nodeId: number) {
     // enter/leave arrive pre-ordered and walk forward.
     interface RawPointer {
       targets: number[]
-      localX: number[]
-      localY: number[]
-      parentX: number[]
-      parentY: number[]
+      localX: (number | null)[]
+      localY: (number | null)[]
+      parentX: (number | null)[]
+      parentY: (number | null)[]
       [k: string]: any
     }
     let dispatchPath = (raw: RawPointer, handler: string, reverse: boolean) => {

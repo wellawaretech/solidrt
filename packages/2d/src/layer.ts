@@ -465,9 +465,12 @@ export type AddSpriteOptions = SpriteOptions & {
 
 /** What every layer pointer event carries, whichever handler sees it. */
 export type LayerEventBase = {
-  /** Pointer position in LAYER pixels (the camera mapping undone). */
-  x: number
-  y: number
+  /** Pointer position in LAYER pixels (the camera mapping undone). Null,
+   * both together, when no point of the view is under the pointer: the
+   * element event's `localX`/`localY` are null then. A wheel and a tap
+   * always have one. */
+  x: number | null
+  y: number | null
   /** When the event happened, ms: the element event's `timeStamp`. */
   timeStamp: number
   /** The element event's `predicted`: a move the pointer was never
@@ -521,12 +524,16 @@ export type LayerPointerEvent = LayerEventBase & {
 }
 
 type WheelFields = {
+  x: number
+  y: number
   /** The wheel delta as the element event reports it. */
   deltaX: number
   deltaY: number
   native: ElementWheelEvent
 }
 type TapFields = {
+  x: number
+  y: number
   /** 1 for a tap, 2 for the second of a double tap (the same target,
    * within the repeat interval and distance), and so on - DOM's `detail`,
    * Unity's `clickCount`. */

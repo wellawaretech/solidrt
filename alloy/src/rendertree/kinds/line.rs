@@ -1,7 +1,7 @@
 use super::dash::{dashed_path as dashed, walked_length, Dash, Piece};
 use super::PaintState;
 use crate::renderer::prelude::*;
-use crate::renderer::{DisplayListBuilder, DrawStyle, FillType, Path, PathBuilder, Point, Rect, Size};
+use crate::renderer::{DisplayListBuilder, DrawStyle, FillType, Path, PathBuilder, Point, Rect, Size, Vector};
 use crate::rendertree::hit::{HitContext, Hittable};
 use crate::rendertree::Damage;
 use crate::rendertree::{
@@ -421,11 +421,54 @@ impl Line {
   }
 }
 
+impl Line {
+  /// How far from the stroke's middle a point takes the pointer: half the
+  /// stroke width, at least `HIT_SLOP`. What `is_in_bounds` measures by.
+  pub(crate) fn hit_reach(&self) -> f32 {
+    (self.paint.stroke_width / 2.0).max(HIT_SLOP)
+  }
+
+  /// The bands the line's stroke is hit in, in its own frame (`frame`: the
+  /// box it inherits), in order: each segment inflated by `hit_reach` to
+  /// either side (the round ends the point test also takes are left out), a
+  /// zero-length segment the square inscribed in its hit circle. Dashes and caps do
+  /// not change them: the hit test takes the whole stroked segment, gaps
+  /// included. Empty when nothing of the line takes a pointer by its stroke
+  /// (no stroke paints, or a polyline of one point).
+  pub(crate) fn stroke_bands(&self, frame: Size) -> Vec<[Point; 4]> {
+    if !self.paint.strokes() {
+      return Vec::new();
+    }
+    let reach = self.hit_reach();
+    let offset = Vector::new(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0));
+    let band = |(a, b): (Point, Point)| {
+      let (a, b) = (a + offset, b + offset);
+      let along = b - a;
+      let length = along.length();
+      // Past the ends: nothing for a segment; for a point, the square
+      // inscribed in the circle of `reach` it is hit in (half side
+      // reach / sqrt 2), so every point of the band is in that circle.
+      let (past, normal) = if length > 0.0 {
+        let unit = along / length;
+        (Vector::zero(), Vector::new(-unit.y, unit.x) * reach)
+      } else {
+        let half = reach * std::f32::consts::FRAC_1_SQRT_2;
+        (Vector::new(half, 0.0), Vector::new(0.0, half))
+      };
+      [a - past - normal, b + past - normal, b + past + normal, a - past + normal]
+    };
+    match &self.points {
+      Some(points) => segments(points, self.closed).map(band).collect(),
+      None => vec![band(self.endpoints(frame.width, frame.height))],
+    }
+  }
+}
+
 impl Hittable for Line {
   fn is_in_bounds(&self, pt: Point, ctx: &HitContext) -> bool {
     // The geometry is offset-independent; undo the draw-time translate.
     let pt = Point::new(pt.x - self.x.unwrap_or(0.0), pt.y - self.y.unwrap_or(0.0));
-    let half_sw = (self.paint.stroke_width / 2.0).max(HIT_SLOP);
+    let half_sw = self.hit_reach();
     let max_sq = half_sw * half_sw;
     // The hit region follows what paints: a stroke without width is not
     // there to hit, and a segment is nothing but its stroke.

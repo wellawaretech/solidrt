@@ -636,7 +636,9 @@ pressed flag from down to up (`native.button` is set on down/up only).
 Root listeners all run, in registration order (the root is the last
 stop, nothing is left to claim); a record layer has no groups, so the
 chain is the sprite then the root. Event x/y are layer pixels with the
-camera undone. tests/dispatch.test.ts pins the walk, claiming, capture,
+camera undone, null when no point of the leaf is under the pointer (a
+press or a leave behind the eye of a `perspective`, or under a scale of 0;
+never on a tap or a wheel), so a sprite drag skips such a move. tests/dispatch.test.ts pins the walk, claiming, capture,
 hover, wheel and tap rules headless.
 
 ## Traps

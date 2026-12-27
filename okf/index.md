@@ -3889,6 +3889,13 @@ Finished, kept for the reasoning.
   pads (connect, buttons, axes, disconnect) that enter where SDL's do, so a
   pad session is scriptable and headless-verifiable like a drag or a
   keystroke.
+- **[A tap on a locator aims at the visible part of the node, and the placeholder reports its own box](done/tap-aims-at-visible-box.md)** [2026-12-22]
+  An app test cannot tap an empty TextInput found by its placeholder, because
+  the placeholder is shaped 1e9 wide and tap aims at the centre of the
+  unclipped box; the placeholder becomes anchored text at its natural width,
+  and tap and drag aim at the centre of the box as its clipping ancestors and
+  the window cut it, from one rendertree visibility answer that also says why
+  a node is hidden.
 - **[One view write per target per camera move](done/target-view-single-write.md)** [2026-09-22]
   The 3d scene wrote each target's frustum and LOD view as two crossings
   derived in JS from one camera; now one setView(target, view, proj) per

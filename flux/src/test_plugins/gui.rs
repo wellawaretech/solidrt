@@ -9,11 +9,13 @@
 // Compiled where flux has both the `test` and the `gui` feature, which is
 // the dev client; the `flux` binary has no tree to read.
 
-use alloy::rendertree::{Match, NodeQuery, Point};
+use alloy::rendertree::{Match, NodeQuery, Point, PointerEvents};
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Exception, Function, Object, Value};
 
-use crate::alloy_plugins::inspect::{gpu_force_full_renders, gpu_record, node_record, outline as outline_text};
+use crate::alloy_plugins::inspect::{
+  gpu_force_full_renders, gpu_record, node_record, outline as outline_text, visibility_record,
+};
 use crate::alloy_plugins::tree::with_tree;
 use crate::plugins::marshal::{or_null, JsArray};
 
@@ -65,16 +67,18 @@ fn find<'js>(ctx: Ctx<'js>, root: Option<u64>, query: Object<'js>, limit: usize)
   let label = Field::read(&ctx, &query, "label")?;
   let query = NodeQuery { kind: kind.as_deref(), text: text.as_match(), label: label.as_match() };
   with_tree(&ctx, |tree| {
-    tree.find(root, &query, limit).map(|matches| {
-      let records: Vec<_> = matches
-        .iter()
-        .map(|found| {
-          let mut record = node_record(&found.node, Some(tree));
-          record["path"] = found.path.clone().into();
-          record
-        })
-        .collect();
-      serde_json::Value::from(records).to_string()
+    tree.reading(|tree| {
+      tree.find(root, &query, limit).map(|matches| {
+        let records: Vec<_> = matches
+          .iter()
+          .map(|found| {
+            let mut record = node_record(&found.node, tree, true);
+            record["path"] = found.path.clone().into();
+            record
+          })
+          .collect();
+        serde_json::Value::from(records).to_string()
+      })
     })
   })
   .ok_or_else(|| no_tree(&ctx, "find"))
@@ -85,7 +89,7 @@ fn find<'js>(ctx: Ctx<'js>, root: Option<u64>, query: Object<'js>, limit: usize)
 /// children (0: the node alone), as JSON; null when `id` is no node.
 fn node(ctx: Ctx<'_>, id: u64, depth: usize) -> rquickjs::Result<Value<'_>> {
   with_tree(&ctx, |tree| {
-    tree.snapshot_from(Some(id), Some(depth)).map(|node| node_record(&node, Some(tree)).to_string())
+    tree.snapshot_from(Some(id), Some(depth)).map(|node| node_record(&node, tree, true).to_string())
   })
   .ok_or_else(|| no_tree(&ctx, "node"))
   .and_then(|found| or_null(&ctx, found))
@@ -99,10 +103,25 @@ fn outline(ctx: Ctx<'_>, id: u64, props: bool) -> rquickjs::Result<Value<'_>> {
     .and_then(|found| or_null(&ctx, found))
 }
 
-/// `visible(id)`: whether the node is painted where a user could see it
-/// (see `RenderTree::is_visible`).
-fn visible(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<bool> {
-  with_tree(&ctx, |tree| tree.is_visible(id)).ok_or_else(|| no_tree(&ctx, "visible"))
+/// `visibility(id)`: the part of the node a user sees, or why nothing of
+/// it is seen (see `RenderTree::visibility`), as the JSON record of
+/// `inspect::visibility_record`.
+fn visibility(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<String> {
+  with_tree(&ctx, |tree| visibility_record(tree.visibility(id)).to_string()).ok_or_else(|| no_tree(&ctx, "visibility"))
+}
+
+/// `pointerEvents(id)`: the `pointerEvents` in force on the node (see
+/// `RenderTree::pointer_events`), `"auto"`, `"none"` or `"all"`; null when
+/// `id` is no node.
+fn pointer_events(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Option<&'static str>> {
+  with_tree(&ctx, |tree| {
+    tree.pointer_events(id).map(|events| match events {
+      PointerEvents::Auto => "auto",
+      PointerEvents::None => "none",
+      PointerEvents::All => "all",
+    })
+  })
+  .ok_or_else(|| no_tree(&ctx, "pointerEvents"))
 }
 
 /// `path(id)`: the ids from the root of the node's tree down to it; null
@@ -169,7 +188,8 @@ impl ModuleDef for GuiTestModule {
     decl.declare("find")?;
     decl.declare("node")?;
     decl.declare("outline")?;
-    decl.declare("visible")?;
+    decl.declare("visibility")?;
+    decl.declare("pointerEvents")?;
     decl.declare("path")?;
     decl.declare("hit")?;
     decl.declare("gpu")?;
@@ -182,7 +202,8 @@ impl ModuleDef for GuiTestModule {
     exports.export("find", Function::new(ctx.clone(), find)?)?;
     exports.export("node", Function::new(ctx.clone(), node)?)?;
     exports.export("outline", Function::new(ctx.clone(), outline)?)?;
-    exports.export("visible", Function::new(ctx.clone(), visible)?)?;
+    exports.export("visibility", Function::new(ctx.clone(), visibility)?)?;
+    exports.export("pointerEvents", Function::new(ctx.clone(), pointer_events)?)?;
     exports.export("path", Function::new(ctx.clone(), path)?)?;
     exports.export("hit", Function::new(ctx.clone(), hit)?)?;
     exports.export("gpu", Function::new(ctx.clone(), gpu)?)?;

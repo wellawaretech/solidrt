@@ -166,6 +166,11 @@ function world() {
   }
 }
 
+// An event whose leaf has no point under the pointer.
+function nowhere(pointerId = 1): ElementPointerEvent {
+  return { ...ev(100, 100, pointerId), localX: null, localY: null, parentX: null, parentY: null }
+}
+
 function ev(localX: number, localY: number, pointerId = 1, extra: Partial<ElementWheelEvent> = {}): ElementWheelEvent {
   return {
     timeStamp: 0,
@@ -215,6 +220,21 @@ test("a hit bubbles mesh -> group -> root; an instance hit starts at the instanc
   leaf.onPointerDown(ev(300, 20))
   leaf.onPointerUp(ev(300, 20))
   expect("instance walk", logged(), ["I1:down(IM/I1)", "IM:down(IM/I1)", "root:down(IM/I1)", "I1:up(IM/I1)", "IM:up(IM/I1)", "root:up(IM/I1)", "I1:tap(IM/I1#1)@300,20", "IM:tap(IM/I1#1)@300,20", "root:tap(IM/I1#1)@300,20"])
+})
+
+test("a press with no point on the scene keeps its walk, x, y and the hit null, and never taps", () => {
+  let { leaf, listeners, logged } = world()
+  let seen: unknown[] = []
+  listeners.add({ onPointerMove: e => seen.push(e.x, e.y, e.point) })
+  leaf.onPointerDown(ev(100, 100))
+  leaf.onPointerMove(nowhere())
+  leaf.onPointerUp(nowhere())
+  expect("press without a point", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:move(S)", "G:move(S)", "root:move(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+  if (seen.length !== 3 || seen.some(v => v !== null)) fail(`x, y and the hit point are null, got ${seen}`)
+  // Empty space pressed and nothing under the lift is no tap of the scene.
+  leaf.onPointerDown(ev(10, 10))
+  leaf.onPointerUp(nowhere())
+  expect("lift on no point", logged(), ["root:down(-)", "root:up(-)"])
 })
 
 test("a stopped down claims the press", () => {
@@ -366,7 +386,7 @@ test("a second pointer down during a press ends alone for both", () => {
 test("layout scaling: a 200x100 leaf over a 400x200 target doubles", () => {
   let { dispatch, listeners } = world()
   let scaled = dispatch.handlersFor(() => ({ width: 200, height: 100 }))
-  let seen: [number, number] | null = null
+  let seen: [number | null, number | null] | null = null
   listeners.add({ onPointerDown: e => (seen = [e.x, e.y]) })
   scaled.onPointerDown(ev(50, 50))
   scaled.onPointerUp(ev(50, 50))

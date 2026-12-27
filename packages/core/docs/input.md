@@ -89,8 +89,8 @@ position in three frames of reference. This makes the code for a drag short:
 | Field | Description |
 | --- | --- |
 | `clientX`, `clientY` | The position in the window. |
-| `localX`, `localY` | The position in the element that has the handler. |
-| `parentX`, `parentY` | The position in the parent of that element: the coordinates of its own `x` and `y`. |
+| `localX`, `localY` | The position in the element that has the handler. The two are `null` if no point of the element is below the pointer, for example with a `scale` of 0. This can occur only during a press and when the pointer leaves. |
+| `parentX`, `parentY` | The position in the parent of that element: the coordinates of its own `x` and `y`. The two are `null` if no point of the parent is below the pointer. |
 | `movementX`, `movementY` | The movement after the previous move event. |
 | `pointerId` | The number of the finger or the mouse. |
 | `pointerType` | The type of the pointer. |

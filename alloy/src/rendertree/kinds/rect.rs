@@ -301,7 +301,8 @@ impl Hittable for Rectangle {
 /// Radii are [top-left, top-right, bottom-right, bottom-left].
 /// When all radii are 0 this reduces to a plain AABB check.
 fn in_rounded_rect(point: Point, rx: f32, ry: f32, rw: f32, rh: f32, radii: [f32; 4]) -> bool {
-  if point.x < rx || point.x >= rx + rw || point.y < ry || point.y >= ry + rh {
+  // A NaN point compares false either way: it is out.
+  if point.x.is_nan() || point.y.is_nan() || point.x < rx || point.x >= rx + rw || point.y < ry || point.y >= ry + rh {
     return false;
   }
   let max_r = (rw / 2.0).min(rh / 2.0);

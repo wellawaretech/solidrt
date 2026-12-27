@@ -35,10 +35,12 @@ pub enum RoutedKind {
 /// One event delivery for a consumer to dispatch along `targets`. The arrays
 /// are index-parallel: the pointer position in each target's own coordinate
 /// frame (`locals`) and in its path-parent's frame (`parents`, the window
-/// frame for the root). Targets are ordered root->leaf, except Leave, which
-/// is deepest-first (leave dispatches innermost-out). `target` is the deepest
-/// node of the full path the event was computed from (also for enter/leave
-/// subsets).
+/// frame for the root), None where no point of that frame is under the
+/// pointer (`locals_along_path`): only for a delivery routed along a stored
+/// path, since a live hit test has a point in every frame. Targets are
+/// ordered root->leaf, except Leave, which is deepest-first (leave
+/// dispatches innermost-out). `target` is the deepest node of the full path
+/// the event was computed from (also for enter/leave subsets).
 pub struct RoutedPointer {
   pub kind: RoutedKind,
   pub pointer_id: u64,
@@ -47,8 +49,8 @@ pub struct RoutedPointer {
   pub position: Point,
   pub modifiers: Modifiers,
   pub targets: Vec<u64>,
-  pub locals: Vec<Point>,
-  pub parents: Vec<Point>,
+  pub locals: Vec<Option<Point>>,
+  pub parents: Vec<Option<Point>>,
   pub target: u64,
 }
 
@@ -58,8 +60,8 @@ fn delivery(
   point: Point,
   modifiers: Modifiers,
   targets: Vec<u64>,
-  locals: Vec<Point>,
-  parents: Vec<Point>,
+  locals: Vec<Option<Point>>,
+  parents: Vec<Option<Point>>,
   target: u64,
 ) -> RoutedPointer {
   debug_assert_eq!(targets.len(), locals.len(), "targets and locals must stay parallel");
@@ -68,20 +70,20 @@ fn delivery(
   RoutedPointer { kind, pointer_id, pointer_type, position: point, modifiers, targets, locals, parents, target }
 }
 
-fn split_path(path: Vec<HitEntry>) -> (Vec<u64>, Vec<Point>) {
-  path.into_iter().map(|(id, _, local)| (id, local)).unzip()
+fn split_path(path: Vec<HitEntry>) -> (Vec<u64>, Vec<Option<Point>>) {
+  path.into_iter().map(|(id, _, local)| (id, Some(local))).unzip()
 }
 
 // Parent-frame points for a full root->leaf chain: the window point for the
 // root, each node's local for its child.
-fn parent_locals(point: Point, locals: &[Point]) -> Vec<Point> {
-  std::iter::once(point).chain(locals.iter().copied()).take(locals.len()).collect()
+fn parent_locals(point: Point, locals: &[Option<Point>]) -> Vec<Option<Point>> {
+  std::iter::once(Some(point)).chain(locals.iter().copied()).take(locals.len()).collect()
 }
 
 // Targets + exact locals for an event routed along a stored chain: project the
 // point along it; ids past a truncated projection (their nodes were removed
 // mid-gesture) are dropped so the arrays stay parallel.
-fn routed(tree: &RenderTree, chain: Vec<u64>, point: Point) -> (Vec<u64>, Vec<Point>) {
+fn routed(tree: &RenderTree, chain: Vec<u64>, point: Point) -> (Vec<u64>, Vec<Option<Point>>) {
   let locals = locals_along_path(tree, &chain, point);
   let mut ids = chain;
   ids.truncate(locals.len());
@@ -112,19 +114,23 @@ fn resolve_cursor(tree: &RenderTree, ids: &[u64]) -> Cursor {
 // Locals and parent-frame points for `subset` of `chain` (a path_diff result
 // or a reversed leave list), by projecting along the full chain and picking
 // entries out. An id the projection could not reach (its node was removed)
-// keeps the window point; nothing can observe it - a removed node has no
-// handlers.
-fn pick_locals(tree: &RenderTree, chain: &[u64], subset: &[u64], point: Point) -> (Vec<Point>, Vec<Point>) {
+// has no point; nothing can observe it - a removed node has no handlers.
+fn pick_locals(
+  tree: &RenderTree,
+  chain: &[u64],
+  subset: &[u64],
+  point: Point,
+) -> (Vec<Option<Point>>, Vec<Option<Point>>) {
   let chain_locals = locals_along_path(tree, chain, point);
   subset
     .iter()
     .map(|id| match chain.iter().position(|c| c == id) {
       Some(i) => {
-        let local = chain_locals.get(i).copied().unwrap_or(point);
-        let parent = if i == 0 { point } else { chain_locals.get(i - 1).copied().unwrap_or(point) };
+        let local = chain_locals.get(i).copied().flatten();
+        let parent = if i == 0 { Some(point) } else { chain_locals.get(i - 1).copied().flatten() };
         (local, parent)
       }
-      None => (point, point),
+      None => (None, None),
     })
     .unzip()
 }

@@ -4,6 +4,7 @@ import type { PointerEvent } from "./types"
 import { arena, type ArenaOwner } from "./arena"
 import { createVelocityTracker, flingVelocity } from "./velocity"
 import type { Velocity } from "./velocity"
+import { pointAt } from "./gesture"
 import { thresholdFor } from "./touch"
 
 // The slop: focal travel or span change before the transform activates,
@@ -136,10 +137,25 @@ export interface TransformOptions {
 // focal point (x/y) is reported in the node's local frame (localX/localY),
 // the anchor a zoom-about-the-fingers needs. Scale and rotation are ratios
 // and angles, the same in every uniformly scaled frame. The event carries
-// all three frames exactly, on and off the node.
+// all three frames exactly, on and off the node. Where a move has no point
+// in one of them (behind the eye of a perspective, under a scale of 0), the
+// pointer stays at its last point in that frame, so no delta is made up.
 export function createTransform(options: TransformOptions) {
   type Tracked = { cx: number; cy: number; px: number; py: number; lx: number; ly: number }
-  let at = (e: PointerEvent): Tracked => ({ cx: e.clientX, cy: e.clientY, px: e.parentX, py: e.parentY, lx: e.localX, ly: e.localY })
+  // Where a finger lands; null on no point of the node, and it stays out.
+  let landing = (e: PointerEvent): Tracked | null => {
+    let p = pointAt(e)
+    return p && { cx: p.clientX, cy: p.clientY, px: p.parentX, py: p.parentY, lx: p.localX, ly: p.localY }
+  }
+  // Where a tracked finger is now, in each frame that has a point for it.
+  let moved = (e: PointerEvent, last: Tracked): Tracked => ({
+    cx: e.clientX,
+    cy: e.clientY,
+    px: e.parentX ?? last.px,
+    py: e.parentY ?? last.py,
+    lx: e.localX ?? last.lx,
+    ly: e.localY ?? last.ly,
+  })
   // All tracked pointers, in down order (the first two define the rotation pair).
   let pointers = new Map<number, Tracked>()
   // The pointer type of the gesture's first down, which picks the slop
@@ -295,21 +311,24 @@ export function createTransform(options: TransformOptions) {
     onPointerDown: (e: PointerEvent) => {
       if (options.buttons !== "any" && e.button != null && e.button !== 0) return
       if (pointers.has(e.pointerId)) return
+      let landed = landing(e)
+      if (landed === null) return
       if (active) {
         // A finger joining an established gesture belongs to it outright; if
         // the arena refuses (resolved elsewhere) the finger stays out.
         if (!arena.steal(e.pointerId, owner)) return
-        pointers.set(e.pointerId, at(e))
+        pointers.set(e.pointerId, landed)
         rebase = true
         return
       }
       if (pointers.size === 0) pointerType = e.pointerType
-      pointers.set(e.pointerId, at(e))
+      pointers.set(e.pointerId, landed)
       ref = measure()
     },
     onPointerMove: (e: PointerEvent) => {
-      if (!pointers.has(e.pointerId) || !ref) return
-      pointers.set(e.pointerId, at(e))
+      let last = pointers.get(e.pointerId)
+      if (!last || !ref) return
+      pointers.set(e.pointerId, moved(e, last))
       if (e.predicted) predicted = true
       if (!active) {
         // Arming runs per event: the slop test tolerates a mixed-age

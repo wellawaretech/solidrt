@@ -432,7 +432,12 @@ moves core's peerDependencies and the scaffold's pins
   onKeyDown/Up, onTextInput, onFocus/onBlur. `pointerEvents` gates hit
   testing and cascades like CSS: "none" on a container also disables its
   subtree until a descendant sets "auto" (or "all", which makes the element
-  one target and skips its children). Text entry: focus a node with an
+  one target and skips its children). An event's `localX`/`localY` are the
+  pointer in the running node's frame; they are null when no point of
+  the node is there: mid-press or on a leave, with the pointer behind the
+  eye of a `perspective` on its chain or a transform on it collapsed (a
+  scale of 0). Skip such an event in a drag of your own; the recognizers
+  below do. Text entry: focus a node with an
   `onTextInput` handler. Focus alone never raises the on-screen keyboard: a
   tap on the focused node (or explicit startTextInput()) does, and never
   while a physical keyboard is attached; on keyboard-equipped platforms the

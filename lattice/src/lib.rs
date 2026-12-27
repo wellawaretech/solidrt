@@ -1291,11 +1291,20 @@ fn ui_thread(
       // the anchored app changes across reloads.
       let fetch_cache_dir = storage::get()
         .map(|store| store.cache_dir(current_app_id.as_deref().unwrap_or("default")));
+      // The pointer histories buffered so far were collected for the engine
+      // just dropped: its listeners and node ids are gone, and the new one
+      // never saw the downs behind them. Restarted here, before the new
+      // engine exists, so a move fed for the new engine (a test's first
+      // gesture, the user's mouse) is never thrown away with them.
+      resampler.clear();
       // A test engine starts at frame 0 and time 0: before anything below
       // reads the timeline (the virtual timers are seeded from it).
       #[cfg(feature = "test")]
       if test_run.is_some() {
         stepper.reset(stepped::DEFAULT_FPS);
+        // The pointers are the test's own, synthetic: a mouse the last test
+        // left over its tree would hover this one's from its first frame.
+        input_state.clear();
         if let (Some(store), Some(app_id)) = (storage::get(), &current_app_id) {
           test_host::empty_sandbox(store, app_id);
         }

@@ -17,7 +17,128 @@ use taffy::{FlexDirection, Style};
 struct TransformCache {
   size: Size,
   matrix: Matrix,
-  inverse: Option<Matrix>,
+  // The inverse of the content plane's projection (`PlaneInverse`): what a
+  // window point is mapped back into the view's frame by. None when the
+  // projection collapses the plane (scaleX = 0 mid-flip; under a
+  // perspective or a 3D turn, a plane seen edge on, within
+  // PLANE_SINGULAR_EPSILON).
+  inverse: Option<PlaneInverse>,
+}
+
+// How small the determinant of a plane's projection may get before the
+// projection counts as collapsed (the plane seen edge on, a scale of 0):
+// past it the inverse is numerically meaningless and the view is a miss.
+// The determinant is an area scale (a plane scaled by s on both axes has
+// s * s), so this is a plane shrunk to a millionth on both axes; the
+// translation does not enter it.
+const PLANE_SINGULAR_EPSILON: f64 = 1e-12;
+
+/// The eye's near plane: how far in front of the eye (its homogeneous w) a
+/// point of a plane must be for the hit test to take it and for the
+/// geometry walk (`chain_polygon`) to carry it on, one rule for both. The
+/// walk cuts a polygon here before it projects, so a box reaching toward
+/// the eye goes on with coordinates at most 1 / NEAR_W times the plane's
+/// (bounded, where w toward 0 sends them toward infinity). Paint does not
+/// cut here: the GPU clips at w = 0, so it draws the strip of a plane
+/// between w = 0 and NEAR_W, out at a thousand times the plane's size and
+/// almost always past the window; like a point behind the eye at two
+/// levels, it is drawn where the hit test and the walk take nothing.
+pub(crate) const NEAR_W: f64 = 1e-3;
+
+/// `m` with its depth dropped: the z its plane's points come out at made 0,
+/// so whatever the parent does with z, a child gains no depth from this
+/// view (CSS `transform-style: flat`, the documented contract: a parent's
+/// perspective or 3D turn gives its children none). The view's own picture
+/// does not change: paint draws through the x, y and w of the chain, which
+/// a z of 0 leaves alone under every 2D parent, and a plane's points enter
+/// at z = 0, so the z input (m33) stays and the matrix stays invertible.
+/// A 2D matrix has nothing to drop.
+fn flatten(mut m: Matrix) -> Matrix {
+  m.m13 = 0.0;
+  m.m23 = 0.0;
+  m.m43 = 0.0;
+  m
+}
+
+/// The paint matrix restricted to the view's content plane (z = 0): the
+/// homography `(x, y, 1) -> (X, Y, W)` a point of the plane is painted at
+/// (`transform_point2d`), and its exact inverse, which maps a window point
+/// back onto the plane. Each view's matrix is flat (`flatten`), so paint,
+/// the hit test and `painted_quad` all carry a plane into its parent's as
+/// this homography, nested 3D views included: under rotateX, rotateY and
+/// perspective this is the projection paint draws; the 4x4 inverse applied
+/// at z = 0 is not. They agree wherever no point is behind the eye at more
+/// than one level: the hit test and the geometry walk drop a point behind
+/// the eye at each level, while the GPU clips on the composed w only, so a
+/// point behind the eye at two levels (the signs cancelling) can still be
+/// drawn.
+#[derive(Clone, Copy, Debug)]
+enum PlaneInverse {
+  // No perspective on the plane (w is 1 everywhere): the 2D affine inverse,
+  // in f32 like the forward map, the common case kept cheap.
+  Affine(euclid::default::Transform2D<f32>),
+  Projective {
+    // The forward homography's w row (W = x * w.0 + y * w.1 + w.2), to tell
+    // a point in front of the eye from one behind it.
+    w: (f64, f64, f64),
+    // The inverse, row-vector form like euclid's: [X Y 1] * inv = [x y w].
+    inv: [[f64; 3]; 3],
+  },
+}
+
+impl PlaneInverse {
+  fn of(m: &Matrix) -> Option<PlaneInverse> {
+    if m.m14 == 0.0 && m.m24 == 0.0 && m.m44 == 1.0 {
+      return m.to_2d().inverse().map(PlaneInverse::Affine);
+    }
+    // Row-vector form: [x y 1] * h = [X Y W].
+    let h = [
+      [m.m11 as f64, m.m12 as f64, m.m14 as f64],
+      [m.m21 as f64, m.m22 as f64, m.m24 as f64],
+      [m.m41 as f64, m.m42 as f64, m.m44 as f64],
+    ];
+    let cofactor = |r: usize, c: usize| {
+      let (r0, r1) = ((r + 1) % 3, (r + 2) % 3);
+      let (c0, c1) = ((c + 1) % 3, (c + 2) % 3);
+      h[r0][c0] * h[r1][c1] - h[r0][c1] * h[r1][c0]
+    };
+    let det = h[0][0] * cofactor(0, 0) + h[0][1] * cofactor(0, 1) + h[0][2] * cofactor(0, 2);
+    if !det.is_finite() || det.abs() <= PLANE_SINGULAR_EPSILON {
+      return None;
+    }
+    let mut inv = [[0.0; 3]; 3];
+    for (r, row) in inv.iter_mut().enumerate() {
+      for (c, cell) in row.iter_mut().enumerate() {
+        // The adjugate is the transposed cofactor matrix.
+        *cell = cofactor(c, r) / det;
+      }
+    }
+    Some(PlaneInverse::Projective { w: (h[0][2], h[1][2], h[2][2]), inv })
+  }
+
+  // The point of the plane painted at window point `p`, or None when no
+  // point in front of the eye is, or the result is not a finite point.
+  fn map(&self, p: Point) -> Option<Point> {
+    let (w_row, inv) = match self {
+      PlaneInverse::Affine(inverse) => {
+        let local = inverse.transform_point(p);
+        return (local.x.is_finite() && local.y.is_finite()).then_some(local);
+      }
+      PlaneInverse::Projective { w, inv } => (w, inv),
+    };
+    let (px, py) = (p.x as f64, p.y as f64);
+    let column = |c: usize| px * inv[0][c] + py * inv[1][c] + inv[2][c];
+    let (x, y, w) = (column(0), column(1), column(2));
+    let (x, y) = (x / w, y / w);
+    // The forward w of that plane point: behind the eye paints nothing. Not
+    // above it (NaN included: a point at infinity) is a miss too.
+    let forward = x * w_row.0 + y * w_row.1 + w_row.2;
+    let local = Point::new(x as f32, y as f32);
+    if forward.is_nan() || forward <= NEAR_W || !local.x.is_finite() || !local.y.is_finite() {
+      return None;
+    }
+    Some(local)
+  }
 }
 
 // One axis of the transform origin. `Px` is an absolute offset; `Fraction` is a
@@ -173,7 +294,7 @@ impl View {
       }
     }
     let matrix = self.compose(size);
-    let entry = TransformCache { size, matrix, inverse: matrix.inverse() };
+    let entry = TransformCache { size, matrix, inverse: PlaneInverse::of(&matrix) };
     self.cache.set(Some(entry));
     entry
   }
@@ -241,6 +362,20 @@ impl View {
   // to the previous translate/scale/rotate op sequence.
   fn compose_user(&self, size: Size) -> Matrix {
     let p = self.resolve_translate();
+    // No prop moves the box about its center: the translate alone, exactly
+    // (the chain below would add the center and take it back, an ulp off),
+    // the same formula the hit test inverts (`transform_to_local`).
+    if self.rotate.is_none()
+      && self.scale.is_none()
+      && self.scale_x.is_none()
+      && self.scale_y.is_none()
+      && self.rotate_x.is_none()
+      && self.rotate_y.is_none()
+      && self.perspective.is_none()
+      && self.transform.is_none()
+    {
+      return Matrix::translation(p.x, p.y, 0.0);
+    }
     let c = self.resolve_center(size);
 
     // Move the rotation center to the origin.
@@ -297,10 +432,11 @@ impl View {
     // The frame last: everything above works inside it, and it is not
     // conjugated by the center (an authored matrix means what it says in
     // box coordinates).
-    match self.frame_matrix() {
+    let m = match self.frame_matrix() {
       Some(frame) => m.then(&frame),
       None => m,
-    }
+    };
+    flatten(m)
   }
 
   // Clears the memoized transform; called by the setters on a prop change.
@@ -356,21 +492,16 @@ impl Bounded for View {
 }
 
 impl Hittable for View {
-  fn transform_to_local(&self, point: Point, ctx: &HitContext) -> Point {
-    // A point guaranteed to fail the bounds/clip checks, used when the transform
-    // collapses (e.g. scaleX = 0 mid-flip): the element is then a clean miss.
-    let miss = Point::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
-
-    let Some(inv) = self.cached(ctx.size).inverse else {
-      return miss;
-    };
-
-    // Apply the inverse on the local z = 0 plane (the content plane) with the
-    // homogeneous divide. Exact for affine transforms; an approximation under
-    // perspective, which is acceptable here since a flipped face carries no tap
-    // target of its own. euclid returns None for w <= 0 (behind the eye), which
-    // is a clean miss too.
-    inv.transform_point2d(point).unwrap_or(miss)
+  fn transform_to_local(&self, point: Point, ctx: &HitContext) -> Option<Point> {
+    // No matrix prop: the view only moves its content by its translate.
+    if !self.needs_matrix() {
+      return Some(point - self.resolve_translate());
+    }
+    // A collapsed transform (scaleX = 0 mid-flip) has no point under any:
+    // a clean miss. Otherwise the exact inverse of the plane's projection:
+    // the point of the content plane painted at `point`, under any
+    // transform; None behind the eye.
+    self.cached(ctx.size).inverse?.map(point)
   }
 }
 

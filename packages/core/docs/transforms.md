@@ -32,7 +32,7 @@ animate.
 | `scale` | `1` | Scales the view on both axes. |
 | `scaleX`, `scaleY` | `1` | Scales the view on one axis. `scaleX={-1}` is a mirror. |
 | `rotateX`, `rotateY` | `0` | Turns the view in 3D, in radians. Set `perspective` too, or the view only looks smaller on one axis. |
-| `perspective` | none | The distance of the viewer, in pixels. A small number gives a strong effect. |
+| `perspective` | none | The distance of the viewer, in pixels. A small number gives a strong effect. It gives no depth to the children: they stay on the plane of the view. |
 | `originX` | the center | The point to turn and scale about, on x. Refer to [Origin](#origin). |
 | `originY` | the center | The same, on y. |
 | `transform` | none | A matrix. Refer to [The transform frame](#the-transform-frame). |
