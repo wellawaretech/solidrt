@@ -174,7 +174,7 @@ libc = "=0.2.192"
 # `flag` API. Its registry is the one tokio's unix signals already use, so
 # the build compiles no extra crate; the version already in the graph
 # (crossterm's, for the terminal).
-signal-hook = { version = "=0.3.18", default-features = false }
+signal-hook = { version = "=0.4.6", default-features = false }
 # The foreground-job check behind the terminal's is_terminal (src/tty.rs:
 # tcgetpgrp / getpgrp, safe wrappers), and CLOCK_MONOTONIC for the video
 # codecs' release clock (src/time.rs, `monotonic_ns`). Already in the tree.
