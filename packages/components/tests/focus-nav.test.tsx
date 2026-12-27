@@ -4,8 +4,10 @@
 // are GPU-side tree state, so this is an app test.
 
 import { test, expect } from "@solidrt/test"
-import { For } from "@solidrt/core"
-import { Button, NavShell, ScrollView, Text, createFocusNav, createPress, theme } from "../src/index.ts"
+import type { TestApp } from "@solidrt/test"
+import { For, focusedNode, onCleanup, setFocus } from "@solidrt/core"
+import type { Scroll, Virtualizer } from "@solidrt/core"
+import { Button, NavShell, ScrollView, Text, TextInput, VirtualList, createFocusNav, createPress, theme } from "../src/index.ts"
 
 // A viewport three rows tall over ten rows.
 const ROW = 40
@@ -118,4 +120,145 @@ test("a Tab and Enter select a NavShell item", async app => {
   await app.key("Enter")
   await app.settle()
   expect(picked).toEqual(["settings"])
+})
+
+// ---- In a VirtualList, where the next row may not be mounted ----
+
+const LIST_ROWS = 2000
+const LIST_VIEW = 400
+let mixed = (i: number) => 30 + ((i * 37) % 60)
+
+type ListProbe = { list: Virtualizer; scroll: Scroll; mounted: Set<number> }
+
+/** A list of rows and what is mounted of it, under a focus navigation. */
+async function mountFocusList(app: TestApp, row: (item: number) => any): Promise<ListProbe> {
+  let probe = { mounted: new Set() } as unknown as ListProbe
+  await app.mount(() => {
+    let nav = createFocusNav()
+    return (
+      <window {...nav.handlers}>
+        <VirtualList
+          each={Array.from({ length: LIST_ROWS }, (_, i) => i)}
+          virtualizerRef={v => (probe.list = v)}
+          scrollRef={s => (probe.scroll = s)}
+          layout={{ width: 300, height: LIST_VIEW }}
+        >
+          {(item: number) => {
+            probe.mounted.add(item)
+            onCleanup(() => probe.mounted.delete(item))
+            return row(item)
+          }}
+        </VirtualList>
+      </window>
+    )
+  })
+  await app.settle()
+  return probe
+}
+
+// The controls of the rows by node, so that the focus has a name.
+let controls = new Map<number, string>()
+let control = (name: string, height: number) => (
+  <view ref={(n: { id: number }) => void controls.set(n.id, name)} label={name} focusable height={height} width={100} />
+)
+let focusedName = () => controls.get(focusedNode() ?? -1)
+
+test("a held down walks 300 rows of a VirtualList, each one in view", async app => {
+  let probe = await mountFocusList(app, item => control(`row ${item}`, mixed(item)))
+  await app.key("Tab")
+  await app.settle()
+  expect(focusedName()).toBe("row 0")
+  let last = 0
+  await app.input([{ type: "key", key: "ArrowDown", action: "down" }])
+  for (let frames = 0; last < 300 && frames < 3000; frames++) {
+    await app.frame()
+    let now = Number(focusedName()?.slice(4))
+    expect(now === last || now === last + 1).toBe(true)
+    last = now
+    expect(probe.mounted.size < 40).toBe(true)
+  }
+  await app.input([{ type: "key", key: "ArrowDown", action: "up" }])
+  await app.settle()
+  expect(last).toBe(300)
+  let { y, height } = app.find({ label: focusedName()! }).box
+  expect(y >= -0.5 && y + height <= LIST_VIEW + 0.5).toBe(true)
+})
+
+test("Tab goes from the last control of a row to the next row", async app => {
+  let probe = await mountFocusList(app, item => (
+    <view height={mixed(item)} flexDirection="row">
+      {control(`row ${item} a`, 20)}
+      {control(`row ${item} b`, 20)}
+    </view>
+  ))
+  let names: string[] = []
+  for (let i = 0; i < 60; i++) {
+    await app.key("Tab")
+    await app.settle()
+    names.push(focusedName()!)
+  }
+  expect(names).toEqual(Array.from({ length: 60 }, (_, i) => `row ${i >> 1} ${i % 2 ? "b" : "a"}`))
+  expect(probe.list.visible().start > 15).toBe(true)
+  await app.key("Tab", { shift: true })
+  await app.settle()
+  expect(focusedName()).toBe("row 29 a")
+})
+
+test("the focused row and the rows beside it stay mounted when they scroll away", async app => {
+  let probe = await mountFocusList(app, item => control(`row ${item}`, mixed(item)))
+  probe.list.scrollToIndex(100, { align: "start", behavior: "instant" })
+  await app.settle()
+  await app.key("Tab")
+  await app.settle()
+  let row = Number(focusedName()!.slice(4))
+  let node = focusedNode()
+  for (let deltaY of [9000, -20_000]) {
+    await app.input([{ type: "wheel", x: 10, y: 10, deltaX: 0, deltaY }])
+    await app.settle()
+    expect(focusedNode()).toBe(node)
+    expect([row - 1, row, row + 1].every(item => probe.mounted.has(item))).toBe(true)
+    expect(probe.mounted.has(row + 2) || probe.mounted.has(row - 2)).toBe(false)
+    let { start, end } = probe.list.mounted()
+    expect(end <= row - 1 || start > row + 1).toBe(true)
+  }
+  // The rows are where the scroller would show them.
+  let { start } = probe.list.rowBox(row)
+  expect(Math.abs(app.find({ label: `row ${row}` }).box.y - (start - probe.scroll.offset().y)) < 0.5).toBe(true)
+  await app.key("ArrowDown")
+  await app.settle()
+  expect(focusedName()).toBe(`row ${row + 1}`)
+  let { y, height } = app.find({ label: `row ${row + 1}` }).box
+  expect(y >= -0.5 && y + height <= LIST_VIEW + 0.5).toBe(true)
+  // Let go of the focus, and of the rows with it.
+  probe.scroll.scrollTo({ y: 50_000, behavior: "instant" })
+  await app.settle()
+  setFocus(null)
+  await app.settle()
+  let { start: first, end: last } = probe.list.mounted()
+  expect([...probe.mounted].every(item => item >= first && item < last)).toBe(true)
+})
+
+test("a TextInput in a row keeps its text and the focus while it is scrolled away", async app => {
+  let probe = await mountFocusList(app, item => (
+    <view height={50} label={`row ${item}`}>
+      <TextInput />
+    </view>
+  ))
+  await app.tap(app.find({ label: "row 3" }))
+  await app.type("hello")
+  await app.settle()
+  let node = focusedNode()
+  expect(node !== null).toBe(true)
+  let text = () => app.find({ label: "row 3" }).findAll({ text: /hello/ }).map(found => found.text)
+  expect(text()).toEqual(["hello"])
+  await app.input([{ type: "wheel", x: 10, y: 10, deltaX: 0, deltaY: 20_000 }])
+  await app.settle()
+  expect(focusedNode()).toBe(node)
+  await app.type(" there")
+  await app.settle()
+  await app.input([{ type: "wheel", x: 10, y: 10, deltaX: 0, deltaY: -20_000 }])
+  await app.settle()
+  expect(focusedNode()).toBe(node)
+  expect(text()).toEqual(["hello there"])
+  expect(probe.scroll.offset().y).toBe(0)
 })

@@ -3,8 +3,11 @@ import {
   createMemo,
   createSignal,
   createVirtualizer,
+  focusedNode,
   For,
+  getNodePath,
   omit,
+  onCleanup,
   Show,
   untrack,
 } from "@solidrt/core"
@@ -142,6 +145,15 @@ function Rows<T>(props: {
   })
   let itemAt = (index: number) => untrack(() => data().items[index]!)
 
+  // The row that holds the focus stays, wherever the list is scrolled, with the
+  // rows beside it: the focus navigation finds the next control from it.
+  let wrappers = new Map<number, unknown>()
+  let pinned = createMemo(() => {
+    let node = focusedNode()
+    let inRow = node === null ? undefined : getNodePath(node).find((id) => wrappers.has(id))
+    return inRow === undefined ? undefined : wrappers.get(inRow)
+  })
+
   let virtualizer = createVirtualizer(
     untrack(() => props.scroll),
     {
@@ -162,6 +174,7 @@ function Rows<T>(props: {
         let px = list.overscan
         return px === undefined ? undefined : () => px
       },
+      pinned,
       leading,
       trailing,
       initialState: untrack(() => list.initialState),
@@ -202,8 +215,14 @@ function Rows<T>(props: {
         ...(size === undefined ? undefined : extent(size)),
       }
     }
+    let node: number
+    onCleanup(() => wrappers.delete(node))
     return (
       <view
+        ref={(wrapper: { id: number }) => {
+          node = wrapper.id
+          wrappers.set(node, row.key)
+        }}
         flexShrink={0}
         flexDirection={direction}
         {...box()}

@@ -552,6 +552,7 @@ function Messages() {
 **What a row must know.**
 
 - A row unmounts when it is more than the overscan outside the viewport, and its local state goes with it. Keep state that must stay in the data.
+- The row that holds the focus stays mounted, with the row before it and the row after it, wherever the list scrolls. Thus a `TextInput` keeps its text, and focus navigation goes on from the focused row.
 - A row pads itself. There is no gap prop and no separator prop.
 - An enter animation of a row plays when the row mounts. Usually this is outside the viewport.
 - A row that scrolls away has no exit that shows: an exit plays at the place that the row had in the content.
