@@ -339,8 +339,12 @@ pub enum TrackState {
     /// How far into the tween the track is.
     elapsed_ms: f64,
   },
-  /// Position and velocity (per second), integrated each frame.
-  Spring { pos: Lanes, vel: Lanes },
+  /// The distance left to the destination and the velocity (per second),
+  /// integrated each frame. A distance and not a position: a position is held
+  /// in the 32-bit steps of its own size, which at a scroll offset of 16,384
+  /// px are wider than the settle threshold, so the last step to the
+  /// destination would round away in every frame and never settle.
+  Spring { away: Lanes, vel: Lanes },
 }
 
 /// One running animation: a (node, prop) pair moving toward `to`.
@@ -410,7 +414,8 @@ impl Track {
     let moved = self.to[0] + delta;
     let to = moved.max(floor);
     match (&mut self.state, self.spec) {
-      (TrackState::Spring { pos, .. }, _) => pos[0] += delta,
+      // Nothing but what the floor cuts from the destination.
+      (TrackState::Spring { away, .. }, _) => away[0] += moved - to,
       (TrackState::Tween { from, elapsed_ms }, TransitionSpec::Tween { duration_ms, curve }) => {
         if to == moved {
           from[0] += delta;
@@ -450,13 +455,15 @@ impl Track {
         }
         (out, false)
       }
-      (TrackState::Spring { pos, vel }, TransitionSpec::Spring { omega, zeta }) => {
+      (TrackState::Spring { away, vel }, TransitionSpec::Spring { omega, zeta }) => {
         let dt = (dt_ms / 1000.0) as f32;
         let mut settled = true;
-        for i in 0..pos.len() {
-          let (x, v) = spring_step(pos[i] - self.to[i], vel[i], omega, zeta, dt);
-          pos[i] = self.to[i] + x;
+        let mut out = self.to;
+        for i in 0..away.len() {
+          let (x, v) = spring_step(away[i], vel[i], omega, zeta, dt);
+          away[i] = x;
           vel[i] = v;
+          out[i] += x;
           if x.abs() >= self.eps || v.abs() >= self.eps * omega {
             settled = false;
           }
@@ -464,7 +471,7 @@ impl Track {
         if settled {
           return (self.to, true);
         }
-        (*pos, false)
+        (out, false)
       }
       // Spec kind and state kind are paired at creation and on retarget;
       // a mismatch cannot arise, but settle instantly rather than panic.
@@ -638,10 +645,14 @@ impl Transitions {
   ) -> bool {
     let (cur, kind) = to_lanes(current);
     let (to, _) = to_lanes(to);
+    let mut away = cur;
+    for i in 0..away.len() {
+      away[i] -= to[i];
+    }
     let fresh = |t: &mut Track| {
       t.state = match spec {
         TransitionSpec::Tween { .. } => TrackState::Tween { from: cur, elapsed_ms: 0.0 },
-        TransitionSpec::Spring { .. } => TrackState::Spring { pos: cur, vel: Lanes::default() },
+        TransitionSpec::Spring { .. } => TrackState::Spring { away, vel: Lanes::default() },
       };
       t.since_ms = start.since_ms;
       // The lead is motion time already owed: the next advance steps it
@@ -649,6 +660,11 @@ impl Transitions {
       t.owed_ms = start.lead_ms.max(0.0);
     };
     if let Some(t) = self.tracks.iter_mut().find(|t| t.node == node && t.prop == prop) {
+      if let TrackState::Spring { away, .. } = &mut t.state {
+        for i in 0..away.len() {
+          away[i] += t.to[i] - to[i];
+        }
+      }
       t.to = to;
       t.eps = eps_for(cur, to);
       let keep_spring_state = matches!((&t.state, spec), (TrackState::Spring { .. }, TransitionSpec::Spring { .. }));
@@ -665,7 +681,7 @@ impl Transitions {
       node,
       prop,
       spec,
-      state: TrackState::Spring { pos: cur, vel: Lanes::default() },
+      state: TrackState::Spring { away, vel: Lanes::default() },
       since_ms: start.since_ms,
       owed_ms: 0.0,
       to,

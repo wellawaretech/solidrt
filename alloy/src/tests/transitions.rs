@@ -114,6 +114,34 @@ fn spring_moves_toward_target_and_settles() {
   assert_eq!(rect_x(&tree, 2), 100.0);
 }
 
+// Far out a 32-bit value has steps wider than the settle threshold: the last
+// of the way there must not round away in every frame.
+#[test]
+fn a_spring_settles_far_from_zero() {
+  for to in [16_384.0f32, 59_600.0, 1_000_000.0] {
+    let step = f32::from_bits(to.to_bits() + 1) - to;
+    for (duration, dt) in [(250.0, 16.0), (2000.0, 4.0)] {
+      for from in [to - step, to + 2.0 * step, to - 300.0] {
+        let spec = TransitionSpec::spring(duration, 0.0);
+        let mut tree = tree_with_animated_rect(spec);
+        tree.set_transition_now(0.0);
+        tree.edit(2, |el| el.set_anim_value(AnimProp::X, scalar(from)));
+        tree.transition_write(2, AnimProp::X, Some(scalar(to)));
+        let mut frames = 0;
+        loop {
+          frames += 1;
+          tree.set_transition_now(frames as f64 * dt);
+          if !tree.advance_transitions() {
+            break;
+          }
+          assert!((frames as f64) * dt < 4.0 * duration as f64, "from {from} to {to} over {duration} ms settles");
+        }
+        assert_eq!(rect_x(&tree, 2), to);
+      }
+    }
+  }
+}
+
 #[test]
 fn bouncy_spring_overshoots() {
   let mut tree = tree_with_animated_rect(TransitionSpec::spring(300.0, 0.5));
