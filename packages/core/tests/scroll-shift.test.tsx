@@ -872,6 +872,22 @@ for (let axis of ["x", "y"] as const) {
     expect(await left(shiftPastStart, {})).toBe(30)
   })
 
+  test(`a shift in the round of a cut leaves the view in the range, along ${axis}`, async (app) => {
+    let { scroll, after } = await resizing(app)
+    let end = SHORT - VIEWPORT
+    let laidOut: number[] = []
+    let shift = () => scroll.shiftBy(along(-20))
+    let look = () => void laidOut.push(scroll.position()[axis])
+    let from = { x: 700, y: 700 }
+    // Past the range of the round there is nothing to show, and the next round
+    // may be the last one that the frame has.
+    let longer = { ...short(SHORT + 1), fn: look }
+    expect((await after(from, { ...short(), fn: shift }, longer))[axis]).toBe(end + 1)
+    expect(laidOut).toEqual([end])
+    // What the clamp takes is not lost for a round with longer content.
+    expect((await after(from, { ...short(), fn: shift }, {}))[axis]).toBe(680)
+  })
+
   test(`a scroll across leaves a shift for content still to come, along ${axis}`, async (app) => {
     let { scroll, frameOf } = await resizing(app)
     await frameOf(short(1000))

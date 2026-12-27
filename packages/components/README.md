@@ -453,7 +453,7 @@ A `<For>` in a `ScrollView` that mounts only the rows in and near the viewport, 
 ```tsx
 import { Text, View, VirtualList } from "@solidrt/components"
 
-<VirtualList
+;<VirtualList
   each={messages()}
   keyed={(message) => message.id}
   header={<Text>{`${messages().length} messages`}</Text>}
@@ -472,59 +472,69 @@ The list needs a size along its axis, as a `ScrollView` does: a height, or `flex
 
 **When to use it.** A `<For>` in a `ScrollView` mounts every row, and each row costs time and memory once. This is the time to mount a `<For>` with a small row:
 
-| Rows | Desktop | Mid-range 2020 tablet |
-|---|---|---|
-| 100 | 0.05 s | 0.28 s |
-| 1,000 | 0.6 s | 2.3 s |
-| 10,000 | 7 s (1.1 GB of memory) | - |
+| Rows   | Desktop                | Mid-range 2020 tablet |
+| ------ | ---------------------- | --------------------- |
+| 100    | 0.05 s                 | 0.28 s                |
+| 1,000  | 0.6 s                  | 2.3 s                 |
+| 10,000 | 7 s (1.1 GB of memory) | -                     |
 
 Use a `<For>` for a list that stays below a hundred rows. A `VirtualList` mounts the same few rows for any length of the data.
 
 **The data and the rows.**
 
-| Prop | Signature | Semantics |
-|---|---|---|
-| `each` | `readonly T[] \| undefined \| null \| false` | The data. A store array works too: an insert, a removal or a replaced item in place updates the list. |
-| `keyed` | `true` (default) | A row is its item. `children` is `(item: T, index: () => number) => JSX`. |
-| | `(item: T) => unknown` | A row is the key of its item. `children` is `(item: () => T, index: () => number) => JSX`. |
-| | `false` | A row is its index. `children` is `(item: () => T, index: number) => JSX`. |
-| `fallback` | JSX | Shows between the header and the footer while there are no rows. |
-| `header`, `footer` | JSX | Scroll with the rows, ahead of the first row and behind the last row. |
+| Prop               | Signature                                    | Semantics                                                                                             |
+| ------------------ | -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `each`             | `readonly T[] \| undefined \| null \| false` | The data. A store array works too: an insert, a removal or a replaced item in place updates the list. |
+| `keyed`            | `true` (default)                             | A row is its item. `children` is `(item: T, index: () => number) => JSX`.                             |
+|                    | `(item: T) => unknown`                       | A row is the key of its item. `children` is `(item: () => T, index: () => number) => JSX`.            |
+|                    | `false`                                      | A row is its index. `children` is `(item: () => T, index: number) => JSX`.                            |
+| `fallback`         | JSX                                          | Shows between the header and the footer while there are no rows.                                      |
+| `header`, `footer` | JSX                                          | Scroll with the rows, ahead of the first row and behind the last row.                                 |
 
 A row that is the same in the next data keeps its nodes, its state and its size. Give each item a key of its own. The list keeps two items with the same key apart by their order. With `keyed={false}` an insert moves the items through the rows, and nothing shifts.
 
+The list reads `keyed` and `children` one time for each row, when it mounts the row. Another `children` function applies to the rows that the list mounts after the change. Another `keyed` gives the rows other keys. A row whose key is the same stays. The list mounts all other rows again and measures them again, and the offset stays. A change to or from `keyed={false}` mounts all rows again.
+
 **Sizes.** All sizes are in px along the axis of the list.
 
-| Prop | Signature | Semantics |
-|---|---|---|
-| `horizontal` | `boolean` | The rows are in a line and scroll sideways. The list reads it one time, at creation. |
-| `itemSize` | `number \| ((index: number) => number)` | Known sizes. The rows get this size, and the list does not measure them. |
+| Prop                | Signature                               | Semantics                                                                                     |
+| ------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `horizontal`        | `boolean`                               | The rows are in a line and scroll sideways. The list reads it one time, at creation.          |
+| `itemSize`          | `number \| ((index: number) => number)` | Known sizes. The rows get this size, and the list does not measure them.                      |
 | `estimatedItemSize` | `number \| ((index: number) => number)` | The size of a row before its first measurement. The default is the mean of the measured rows. |
-| `overscan` | `number` | The list mounts the rows up to this distance outside the viewport. The default is 250. |
+| `overscan`          | `number`                                | The list mounts the rows up to this distance outside the viewport. The default is 250.        |
 
-Leave `estimatedItemSize` out, or give a function that is near the real sizes. A constant that is far from the real sizes can leave a blank band for a frame after a jump. A size must be a finite number above zero. The list calls a size function for each row when the data changes. It does not track what the function reads.
+Leave `estimatedItemSize` out, or give a function that is near the real sizes. The list learns the mean from the first rows that it measures. The mean stays the same while the list moves. When the list is at rest and the mean of the measured rows is more than 10 % away, the list takes the new mean. The size of the scroll range changes then, and the rows on the screen stay in place.
+
+When you take `itemSize` away, the list measures the rows from then on. The first row in the viewport stays in place.
+
+A moving list mounts one row in a frame at each end, while half of the overscan is there. When less is there, it mounts all rows that are necessary. The list mounts the other rows 200 ms after the movement stops.
+
+After a jump, the list mounts rows for the estimate and measures them. When they are smaller than the estimate, it mounts more rows in the same frame. The number of layout steps in a frame has a limit. A blank band can show for one frame when the rows of each step are much smaller than the rows of the step before. With the default overscan this is unusual. With `overscan={0}` it can occur, because there are no rows in reserve. A size must be a finite number above zero. The list calls a size function for each row when the data changes. It does not track what the function reads.
 
 **Handles and state.**
 
-| Prop | Signature | Semantics |
-|---|---|---|
-| `scrollRef` | `(scroll: Scroll) => void` | The scroll handle, as on `ScrollView`. |
-| `virtualizerRef` | `(virtualizer: Virtualizer) => void` | The virtualizer: see the table below. |
-| `onScroll` | `(offset: { x: number; y: number }) => void` | The painted offset, as on `ScrollView`. |
-| `initialState` | `VirtualizerState` | Where the list starts: the `state()` of the last one. |
+| Prop             | Signature                                    | Semantics                                             |
+| ---------------- | -------------------------------------------- | ----------------------------------------------------- |
+| `scrollRef`      | `(scroll: Scroll) => void`                   | The scroll handle, as on `ScrollView`.                |
+| `virtualizerRef` | `(virtualizer: Virtualizer) => void`         | The virtualizer: see the table below.                 |
+| `onScroll`       | `(offset: { x: number; y: number }) => void` | The painted offset, as on `ScrollView`.               |
+| `initialState`   | `VirtualizerState`                           | Where the list starts: the `state()` of the last one. |
 
 The props `ref`, `layout`, `style`, `transition`, `onTransitionEnd`, `pixelSnap` and the pointer handlers are those of `ScrollView`.
 
-| Member of `Virtualizer` | Signature | Semantics |
-|---|---|---|
-| `visible` | `() => { start: number; end: number }` | The rows that are in the viewport. `end` is not in the range. Reactive. |
-| `mounted` | `() => { start: number; end: number }` | The rows that are mounted. Reactive. |
-| `size` | `() => number` | The size of all rows, measured or estimated. Reactive. |
-| `rowBox` | `(index: number) => { start: number; size: number; measured: boolean }` | The place of a row in the units of the scroll offset. Reactive. |
-| `scrollToIndex` | `(index: number, options?: { align?: "start" \| "center" \| "end" \| "nearest"; behavior?: "auto" \| "smooth" \| "instant" }) => void` | Scrolls to a row, mounted or not. `align` is `block` of the web's `scrollIntoView`; the default is `"nearest"`. |
-| `state` | `() => { offset: number; sizes: Map<unknown, number> }` | A copy of the offset and the measured sizes, for `initialState`. |
+| Member of `Virtualizer` | Signature                                                                                                                              | Semantics                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `visible`               | `() => { start: number; end: number }`                                                                                                 | The rows that are in the viewport. `end` is not in the range. Reactive.                                               |
+| `mounted`               | `() => { start: number; end: number }`                                                                                                 | The range of rows that are mounted for the offset. A row that stays only for the focus is not in the range. Reactive. |
+| `size`                  | `() => number`                                                                                                                         | The size of all rows, measured or estimated. Reactive.                                                                |
+| `rowBox`                | `(index: number) => { start: number; size: number; measured: boolean }`                                                                | The place of a row in the units of the scroll offset. Reactive.                                                       |
+| `scrollToIndex`         | `(index: number, options?: { align?: "start" \| "center" \| "end" \| "nearest"; behavior?: "auto" \| "smooth" \| "instant" }) => void` | Scrolls to a row, mounted or not. `align` is `block` of the web's `scrollIntoView`; the default is `"nearest"`.       |
+| `state`                 | `() => { offset: number; sizes: Map<unknown, number> }`                                                                                | A copy of the measured sizes and of the painted offset among them, for `initialState`.                                |
 
-`scrollToIndex` keeps its row as the target until the scroll arrives. Thus the row lands in its place, whatever the rows on the way measure. A gesture or another scroll takes over.
+The `offset` of `state()` is for a list whose other rows have the mean of these sizes. Thus it can be different from `scroll.offset()`. The next list shows the same rows at the same place.
+
+`scrollToIndex` throws a `TypeError` for an `align` that is not in the table. It throws a `RangeError` for an index that is not a whole number, zero or more. It keeps its row as the target until the scroll arrives. Thus the row lands in its place, whatever the rows on the way measure. A gesture or another scroll takes over.
 
 To load more data near the end, or to follow new rows at the end, write the policy in an effect:
 
@@ -547,18 +557,23 @@ let saved: VirtualizerState | undefined
 function Messages() {
   let list!: Virtualizer
   onCleanup(() => (saved = list.state()))
-  return <VirtualList each={messages()} initialState={saved} virtualizerRef={(v) => (list = v)}>...</VirtualList>
+  return (
+    <VirtualList each={messages()} initialState={saved} virtualizerRef={(v) => (list = v)}>
+      ...
+    </VirtualList>
+  )
 }
 ```
 
 **What a row must know.**
 
 - A row unmounts when it is more than the overscan outside the viewport, and its local state goes with it. Keep state that must stay in the data.
+- While a change of the data waits for asynchronous data of a new row, the list shows the rows from before the change and scrolls as usual. Put a `<Loading>` in the row to show the row before its data is there.
 - The row that holds the focus stays mounted, with the row before it and the row after it, wherever the list scrolls. Thus a `TextInput` keeps its text, and focus navigation goes on from the focused row.
 - A row pads itself. There is no gap prop and no separator prop.
 - An enter animation of a row plays when the row mounts. Usually this is outside the viewport.
 - A row that scrolls away has no exit that shows: an exit plays at the place that the row had in the content.
-- A template string costs less than mixed text in a row: `` {`Row ${n}`} `` makes one text node, and `Row {n}` makes more.
+- A template string costs less than mixed text in a row: ``{`Row ${n}`}`` makes one text node, and `Row {n}` makes more.
 
 **Limits.**
 

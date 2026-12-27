@@ -126,3 +126,18 @@ test("a pinned row is mounted with its neighbours wherever it is, and goes with 
   await app.settle()
   expect(keysOf(list)).toEqual([...inWindow, COUNT - 2, COUNT - 1])
 })
+
+test("a pinned row that comes into the window from afar does not hold the rows in view", async (app) => {
+  let { setPinned, scroll, list, topOf } = await mounted(app)
+  setPinned(FAR)
+  await app.settle()
+  // To a row a little ahead of it. The rows between have an estimate until this
+  // frame measures them, and the first one stays where the jump put it.
+  let { start, measured } = list.rowBox(FAR - 5)
+  expect(measured).toBe(false)
+  scroll.scrollTo({ y: start, behavior: "instant" })
+  for (let i = 0; i < 3; i++) {
+    await app.frame()
+    expect(Math.abs(topOf(FAR - 5)!) < 0.1).toBe(true)
+  }
+})

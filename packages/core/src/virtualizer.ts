@@ -24,6 +24,7 @@ import {
   createSignal,
   flush,
   getObserver,
+  isPending,
   onCleanup,
   untrack,
 } from "@solidjs/signals"
@@ -182,6 +183,8 @@ type Basis = {
   moves: RowMoves
   /** Where the rows of the last basis in use went, over all changes since. */
   movesInUse: RowMoves
+  /** The frame of the first change that is not in use. */
+  since: number
 }
 
 const UNMOVED: RowMoves = { to: (index) => index, some: true }
@@ -317,6 +320,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   // Whether a frame has painted the list: until then there is nothing to keep
   // in place.
   let painted = false
+  let frames = 0
   // How many rounds of this frame measured rows.
   let batches = 0
   let round = 0
@@ -368,7 +372,14 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
         rebuildSizeTable(undefined, { count, keys, size, estimatedSize }),
       )
       recall(table, keys)
-      let still = { shift: 0, pastEnd: false, from, moves: UNMOVED, movesInUse: UNMOVED }
+      let still = {
+        shift: 0,
+        pastEnd: false,
+        from,
+        moves: UNMOVED,
+        movesInUse: UNMOVED,
+        since: frames,
+      }
       return { data: now, size, estimatedSize, table, lead, ...still }
     }
     let { table, moves } = from
@@ -380,7 +391,9 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     } else moves = UNMOVED
     let shift = 0
     let movesInUse = moves
+    let since = frames
     if (from !== inUse) {
+      since = from.since
       let { movesInUse: before } = from
       shift = from.shift
       movesInUse = {
@@ -393,7 +406,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     }
     let next = { data: now, size, estimatedSize, table, lead, shift, pastEnd: false }
     if (painted) keepInPlace(from, next, moves)
-    return { ...next, from, moves, movesInUse }
+    return { ...next, from, moves, movesInUse, since }
   })
 
   /** Adds to the shift of a basis what keeps the rows in place. */
@@ -639,13 +652,14 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       if (size !== undefined && measureRow(table, indexOf(i), size)) late = true
     }
     if (late && table.learns && !table.learned) learn(table)
-    let planned = next.shift
-    if (inUse && painted) {
-      next.shift = 0
-      next.pastEnd = false
-      keepInPlace(inUse, next, next.movesInUse)
-    }
-    return late || next.shift !== planned
+    // Else the shift is right: it goes by the offset ahead of a scroll that
+    // the step of the change made too.
+    let waited = next.since !== frames
+    if (!inUse || !painted || !(late || waited)) return late
+    next.shift = 0
+    next.pastEnd = false
+    keepInPlace(inUse, next, next.movesInUse)
+    return true
   }
 
   let listed: Row[] | undefined
@@ -719,10 +733,13 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
    * stay there: the target in its place, the anchor without one. Answers
    * whether the offset had to move for it.
    *
-   * The offset goes in a flush of its own: while a change of the data waits for
-   * a new row, what is written together with something that the rows depend on
-   * waits too, and the list would not scroll. */
+   * While a change of the data waits for a new row, what is written together
+   * with something that the rows depend on waits too, and the list would not
+   * scroll: the offset goes in a flush of its own then. */
   let stayWhile = (goal: Target | undefined, change: () => void): boolean => {
+    let waits = untrack(() => isPending(rows))
+    // What this round wrote is of the sizes as they were.
+    if (waits) flush()
     let { table, lead } = inUse!
     let offset = along(untrack(scroll.position))
     let anchor = goal ? -1 : anchorRow(table, lead, offset, inTree.values(), inWindow)
@@ -733,11 +750,13 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     if (shift === 0) return false
     if (goal) goal.asked.push(place())
     scroll.shiftBy(offsetOf(shift))
-    shifting = true
-    try {
-      flush()
-    } finally {
-      shifting = false
+    if (waits) {
+      shifting = true
+      try {
+        flush()
+      } finally {
+        shifting = false
+      }
     }
     moveTo(along(untrack(scroll.position)))
     return true
@@ -895,7 +914,8 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       }
       // The rows are there by the first layout of the frame then, with a round
       // more for their sizes than the scroll event leaves them.
-      moveTo(offset)
+      // Of a shift the measurement tells the window, with the sizes it is for.
+      if (!shifting) moveTo(offset)
       // The end is another offset once the rows there are measured. A clamp to
       // a shorter range comes from behind it, and a finger stays on its row.
       if (
@@ -932,6 +952,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     waiting = false
     if (disposed) return
     painted = true
+    frames++
     round = 0
     measuredNow.clear()
     let { start, end } = inWindow

@@ -312,6 +312,7 @@ export function createScroll(
       aim()
       let heading = aimed === latest || untrack(offset) === latest
       let vp = viewport()
+      let painted = vp && getScrollOffset(vp)
       let to = vp && shiftScroll(vp, dx, dy)
       if (heading && to) {
         write(canX ? to.x : 0, canY ? to.y : 0)
@@ -319,6 +320,16 @@ export function createScroll(
       } else {
         // The sum as the view makes it, so that it is not aimed again for a last bit.
         write(Math.max(0, latest.x + Math.fround(dx)), Math.max(0, latest.y + Math.fround(dy)))
+      }
+      // Behind a cut the sum is held to the range of this layout: past it there
+      // is nothing to show, and `uncut` knows the rest for the next round's. A
+      // glide has not come that far, and would start again.
+      if (measured && painted) {
+        let { x, y } = untrack(offset)
+        write(
+          cutX && painted.x === x ? clampX(latest.x) : latest.x,
+          cutY && painted.y === y ? clampY(latest.y) : latest.y,
+        )
       }
       if (dx !== 0) cutX?.moves.push({ shift: dx })
       if (dy !== 0) cutY?.moves.push({ shift: dy })
