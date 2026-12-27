@@ -498,12 +498,14 @@ offset with rows of this frame past it (the first row laid out before, not
 the first row; break: drop that condition), with only a row outside the
 window past it, and with no other row past it; a rebuild after an insert, a
 removal and a replace; zero sizes and the bound; invalid sizes throw.
-The table compares in the precision of the offset (32-bit floats), or
-`scrollToIndex` gives the anchor by index. Evidence: a jump to `top(1000)` at
-an estimate of 41.37 painted row 1000 at -8.4, because the 64-bit sum and the
-32-bit offset disagreed about which row ends past the offset. Test: a jump to
-the start of a row, for estimates whose sums do not fit 32 bits, leaves that
-row at 0 when the rows get their sizes (break: compare in 64 bits).
+A row ends past the offset when `Math.fround` of its end is greater than the
+offset. `scrollToIndex` keeps its target by index as well: an app that calls
+`scrollTo({ y: rowBox(i).start })` itself has no index, so only the compare
+covers it. Evidence: a jump to `top(1000)` at an estimate of 41.37 painted row
+1000 at -8.4, because the 64-bit sum and the 32-bit offset disagreed about
+which row ends past the offset. Test: a jump to the start of a row at a
+fractional estimate leaves that row at 0 when the rows get their sizes (break:
+compare in 64 bits).
 
 **B2. The virtualizer and the list.** `createVirtualizer`, `VirtualList`.
 App tests, one per row of "How the cases are handled", and:
