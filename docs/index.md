@@ -308,7 +308,7 @@ order: guides core tools runtime extensions architecture
 <div class="hero">
 <div class="hero-text">
 <p class="eyebrow">The Solid Runtime</p>
-<p class="hero-title" role="heading" aria-level="1"><span>One codebase.</span><span>Every screen.</span><span class="hero-accent">Every pixel, yours.</span></p>
+<p class="hero-title" role="heading" aria-level="1"><span>One codebase.</span><span class="hero-accent">Every screen.</span></p>
 <p class="hero-lead">SolidRT lets you build cross-platform native apps with familiar web technologies. Built from the ground up for developers and AI agents to work together.</p>
 <ul class="hero-chips">
 <li style="--dot: var(--hero-amber)">Rust engine, GPU rendering</li>

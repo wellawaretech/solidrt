@@ -1,9 +1,9 @@
-# text
+# `<text>`
 
-Also available as `d-text`, the [detached](/core/detached/) form.
+Also available as `<d-text>`, the [detached](/core/detached/) form.
 
-A `text` is one paragraph. It wraps, aligns and cuts its lines. For a different
-style in a part of the text, put a `span` in it:
+A `<text>` is one paragraph. It wraps, aligns and cuts its lines. For a
+different style in a part of the text, put a `<span>` in it:
 
 ```tsx picture=text size=380x120
 <text color="#e5e7eb" fontSize={18} lineHeight={1.4}>
@@ -16,7 +16,7 @@ style in a part of the text, put a `span` in it:
 
 ![A paragraph with a yellow word and an italic word](/images/core/text@2x.png)
 
-Use `d-text` for a label that you draw at a position, for example in a chart.
+Use `<d-text>` for a label that you draw at a position, for example in a chart.
 `anchorX` sets which part of the text is at `x`:
 
 ```tsx picture=d-text size=380x120
@@ -65,7 +65,7 @@ These props are for the full paragraph:
 | `textWrap` | `"wrap"` | How the runtime selects the line breaks. Refer to [Line breaks](#line-breaks). |
 | `balanceMaxLines` | `6` | The largest number of lines that `textWrap="balance"` balances. |
 
-These style props are for a `text` and for a `span`:
+These style props are for a `<text>` and for a `<span>`:
 
 {{ fields packages/core/src/types.d.ts TextRunProps }}
 
@@ -88,14 +88,15 @@ The two forms also take these props:
 - [Transitions](/core/transitions/): `transition` animates a change of a prop,
   for example `color`.
 
-A `text` does not get a style from the elements around it. There is no font
-size that comes from a parent `view`. Make a component for each text style of
+A `<text>` does not get a style from the elements around it. There is no font
+size that comes from a parent `<view>`. Make a component for each text style of
 your app.
 
-## span
+## `<span>`
 
-A `span` gives a part of a `text` its own style. It has no box: it wraps with
-the text around it. You can put a `span` in a `span`. It has no detached form.
+A `<span>` gives a part of a `<text>` its own style. It has no box: it wraps
+with the text around it. You can put a `<span>` in a `<span>`. It has no
+detached form.
 
 {{ element span }}
 
@@ -104,11 +105,10 @@ the text around it. You can put a `span` in a `span`. It has no detached form.
 | `children` | none | Text and other spans. |
 | `color` | from its parent | The color or the gradient of this part. |
 
-A `span` also takes the style props in the table above, and the
-[input](/core/input/) props. A style that you do not set, or that you clear, comes from
-the `text` or the `span` that it is in.
-A handler on a `span` gets the events of its own words. Thus, a link in a text
-is a `span`:
+A `<span>` also takes the style props in the table above, and the
+[input](/core/input/) props. A style that you do not set, or that you clear,
+comes from the `<text>` or the `<span>` that it is in. A handler on a `<span>`
+gets the events of its own words. Thus, a link in a text is a `<span>`:
 
 ```tsx picture=span size=380x80
 <text color="#e5e7eb" fontSize={18}>
@@ -177,12 +177,12 @@ extra layer for the text.
 The modes that `TextBlendMode` excludes clear the full box of a text, and not
 only the shape of its letters. They throw an error. To cut a text out of the
 pixels below it, use `"destination-out"`. Put the text and these pixels in one
-[view](/core/view/#repaintboundary) with `repaintBoundary="snapshot"`. If not,
-the text also cuts a hole in all that is behind them.
+[`<view>`](/core/view/#repaintboundary) with `repaintBoundary="snapshot"`. If
+not, the text also cuts a hole in all that is behind them.
 
 ## Elements in a line
 
-An element in a `text` stands in the line, as a word does. Use it for an icon.
+An element in a `<text>` stands in the line, as a word does. Use it for an icon.
 Add margins for the space around it:
 
 ```tsx picture=text-inline size=380x80
@@ -203,7 +203,7 @@ lines wrap around it. Refer to [Layout](/core/layout/#text).
 
 ## Line breaks
 
-A `text` breaks its lines at the width of its box. `textWrap` selects how:
+A `<text>` breaks its lines at the width of its box. `textWrap` selects how:
 
 | Value | What it does |
 | --- | --- |
@@ -220,10 +220,10 @@ For text in a different shape than a box, refer to
 
 ## Position and size
 
-A `text` gets its box from the [layout](/core/layout/). Its height follows from
-its lines.
+A `<text>` gets its box from the [layout](/core/layout/). Its height follows
+from its lines.
 
-A `d-text` takes these props, in the coordinates of its parent:
+A `<d-text>` takes these props, in the coordinates of its parent:
 
 {{ element d-text }}
 
@@ -239,7 +239,7 @@ Without `anchorX`, `textAlign="right"` aligns to the right side of the width
 
 ## Text that grows
 
-You can put a chat answer or a log in one `text`, and add to it. When the text
+You can put a chat answer or a log in one `<text>`, and add to it. When the text
 changes, the runtime works from the paragraph that changed to the end. A
 paragraph ends at a `\n`. Thus, an addition costs the last paragraph, not the
 full text.
@@ -249,6 +249,6 @@ These changes cost the full text:
 - A new width, or a different font.
 - A change in a text that has no `\n`.
 
-You can also use one `text` for each paragraph, in a `<For>`. Then keep the
+You can also use one `<text>` for each paragraph, in a `<For>`. Then keep the
 number of paragraphs in one view below some hundreds. The example
 `packages/core/examples/text-stream.tsx` shows both.

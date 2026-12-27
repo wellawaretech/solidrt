@@ -62,9 +62,10 @@ const TEMPLATE = "template.json";
 const SITE_NAME = "SolidRT";
 
 // The page's own title: the first h1 of the markdown, or of a raw HTML block
-// in it (the landing page is written as HTML).
+// in it (the landing page is written as HTML). The title of an element's page
+// is inline code ("`<view>`"); the title is plain text, without the backticks.
 function h1Of(source: string): string | undefined {
-  return (source.match(/^#\s+(.+)$/m) ?? source.match(/<h1[^>]*>(.*?)<\/h1>/))?.[1]?.trim();
+  return (source.match(/^#\s+(.+)$/m) ?? source.match(/<h1[^>]*>(.*?)<\/h1>/))?.[1]?.replaceAll("`", "").trim();
 }
 
 function pageTitle(own: string | undefined): string {

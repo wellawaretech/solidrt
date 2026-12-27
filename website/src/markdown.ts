@@ -56,16 +56,16 @@ function sizeOf(href: string): string {
   return ` width="${view.getUint32(PNG_WIDTH_AT) / scale}" height="${view.getUint32(PNG_HEIGHT_AT) / scale}"`;
 }
 
-/** The id of a heading, from its markdown. */
+/** The id of a heading, from its markdown: the words alone, so "`<span>`" is span. */
 export function slugOf(heading: string): string {
-  return heading.trim().toLowerCase().replace(/\s+/g, "-");
+  return heading.replace(/[`<>]/g, "").trim().toLowerCase().replace(/\s+/g, "-");
 }
 
-// An identifier in inline code is kept whole: `d-texture` never splits at the
-// hyphen, `getBoundingBoxViewport` never mid-word. Other tokens (paths, `::`
+// An identifier in inline code is kept whole, and so is a tag: `<d-texture>`
+// never splits at the hyphen, `getBoundingBoxViewport` never mid-word. Other tokens (paths, `::`
 // chains) keep their break points, so a long one cannot widen a phone page. A
 // string that is one word (`"round"`) stays whole too.
-const IDENTIFIER = /^(?:&quot;)?[\w$-]+(?:&quot;)?$/;
+const IDENTIFIER = /^(?:&quot;?[\w$-]+&quot;?|&lt;[\w*-]+&gt;)$/;
 
 function unbrokenTokens(html: string): string {
   return html

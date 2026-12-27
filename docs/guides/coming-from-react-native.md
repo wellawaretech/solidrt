@@ -30,8 +30,8 @@ There are two layers:
   takes two objects: `layout` for the layout values, and `style` for the
   paint values, for example `backgroundColor`, `borderColor`, `borderWidth`
   and `borderRadius`.
-- Core has the elements of the components: `view`, `text`, `rect`,
-  `texture` and the others. A `view` does not paint. Some elements have a
+- Core has the elements of the components: `<view>`, `<text>`, `<rect>`,
+  `<texture>` and the others. A `<view>` does not paint. Some elements have a
   layout box, and some are detached.
   [Coming from HTML](/guides/coming-from-html/) gives an overview, and the
   usual errors.
@@ -55,7 +55,7 @@ React Native. SolidRT also has a subset of CSS grid.
 
 | React Native | SolidRT |
 | --- | --- |
-| `Animated`, Reanimated | The `transition` prop: springs and tweens that the runtime runs, also for enter and exit. For motion in each frame, `onFrame` moves the [detached elements](/core/detached/) (`d-rect`, `d-view`, ...) without a layout pass |
+| `Animated`, Reanimated | The `transition` prop: springs and tweens that the runtime runs, also for enter and exit. For motion in each frame, `onFrame` moves the [detached elements](/core/detached/) (`<d-rect>`, `<d-view>`, ...) without a layout pass |
 | react-native-gesture-handler | `createPan`, `createSwipe`, `createLongPress`, `createDoubleTap` and `createTransform` in Core |
 | `useWindowDimensions` | `windowSize()` |
 | `PixelRatio` | `displayScale()` |

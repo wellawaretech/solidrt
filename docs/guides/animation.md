@@ -172,7 +172,7 @@ onFrame((time) => setAngle(time / 1000))
 </d-view>
 ```
 
-Use detached elements (`d-*`) for this motion. A detached element has no
+Use detached elements (`<d-*>`) for this motion. A detached element has no
 layout box, so a new value does not start a layout pass.
 
 The runtime draws a frame only when something changes. While an `onFrame`
@@ -186,7 +186,7 @@ only when the function writes a value.
 
 Some props are fast to animate, and some are slow:
 
-- **Fast:** the transform props of a `view` (`x`, `y`, `scale`, `rotate`)
+- **Fast:** the transform props of a `<view>` (`x`, `y`, `scale`, `rotate`)
   and `opacity`. The runtime applies them after the layout. The geometry of
   a detached element is also fast.
 - **Slow:** the layout props, for example `width`, `height`, `left` and
@@ -194,7 +194,7 @@ Some props are fast to animate, and some are slow:
   neighbors. Do not write them in each frame. For a change of size, use the
   `layout` slide, or `scale`.
 
-`opacity` on a `view` fades the view and all its children as one group.
+`opacity` on a `<view>` fades the view and all its children as one group.
 This needs an extra layer. To fade one shape, put the alpha in its `color`,
 for example `#2a3a5580`. This costs nothing.
 

@@ -1,8 +1,8 @@
-# shader
+# `<shader>`
 
-Also available as `d-shader`, the [detached](/core/detached/) form.
+Also available as `<d-shader>`, the [detached](/core/detached/) form.
 
-A `shader` fills its box with the output of a GPU program: a moving gradient,
+A `<shader>` fills its box with the output of a GPU program: a moving gradient,
 noise, a glow. The program is a paint shader. It draws directly into the
 frame, and it uses no texture.
 
@@ -35,7 +35,7 @@ onFrame((ms) => setTime(ms / 1000))
 <shader src={waves} params={{ uTime: time() }} height={110} />
 ```
 
-Without a size, a `d-shader` fills the view that it is in. Use it as a
+Without a size, a `<d-shader>` fills the view that it is in. Use it as a
 background:
 
 ```tsx nocheck
@@ -62,7 +62,7 @@ The two forms also take these props:
 - [Transitions](/core/transitions/): `transition` can animate `radius`. It
   cannot animate `params`.
 
-The program writes the pixels. Thus, a `shader` does not take `color` or the
+The program writes the pixels. Thus, a `<shader>` does not take `color` or the
 other paint props.
 
 A value in `params` agrees with the type of the uniform:
@@ -84,10 +84,10 @@ checks each name against the current program.
 
 ## Position and size
 
-A `shader` gets its box from the [layout](/core/layout/). It has no content.
+A `<shader>` gets its box from the [layout](/core/layout/). It has no content.
 Thus, give it a size, or let the parent stretch it.
 
-A `d-shader` takes its position and its size as props, in the coordinates of
+A `<d-shader>` takes its position and its size as props, in the coordinates of
 its parent:
 
 {{ element d-shader }}

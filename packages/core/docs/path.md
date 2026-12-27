@@ -1,6 +1,6 @@
-# path
+# `<path>`
 
-Also available as `d-path`, the [detached](/core/detached/) form.
+Also available as `<d-path>`, the [detached](/core/detached/) form.
 
 A path draws a free shape with curves. You give the shape as an SVG path
 string.
@@ -23,7 +23,7 @@ string.
 
 ![A filled heart and a curved line](/images/core/path@2x.png)
 
-Use `d-path` to put a shape at a position, for example an icon in a drawing:
+Use `<d-path>` to put a shape at a position, for example an icon in a drawing:
 
 ```tsx picture=d-path size=380x110
 <view padding={24} alignItems="center">
@@ -60,14 +60,15 @@ The two forms also take these props:
 
 ## Position and size
 
-The string `d` sets the size of a `path`. The [layout](/core/layout/) uses this
-size for its box. The runtime does not scale the shape to a different box. To
-scale a shape, put it in a [view](/core/view/#designsize) with a `designSize`.
+The string `d` sets the size of a `<path>`. The [layout](/core/layout/) uses
+this size for its box. The runtime does not scale the shape to a different box.
+To scale a shape, put it in a [`<view>`](/core/view/#designsize) with a
+`designSize`.
 
 The coordinates start at the top left of the box. Thus, begin the shape at 0. A
 shape that begins at a larger number goes out of its box.
 
-A `d-path` takes only a position:
+A `<d-path>` takes only a position:
 
 {{ element d-path }}
 
@@ -82,7 +83,7 @@ capture use these bounds, not the box of the parent.
 
 To animate the shape, you must build the string `d` again, and the runtime
 parses it again. For a shape that changes in each frame, use a
-[line](/core/line/) with `points`.
+[`<line>`](/core/line/) with `points`.
 
 A change of the paint is fast, because the runtime keeps the parsed shape. For
 example, animate a dash to draw the path from its start to its end. Refer to

@@ -1,6 +1,6 @@
-# window
+# `<window>`
 
-The `window` is the root of the app. An app has one window. All other elements
+The `<window>` is the root of the app. An app has one window. All other elements
 are in it.
 
 ```tsx
@@ -19,9 +19,9 @@ render(() => (
 ))
 ```
 
-A `window` does not paint, as a [view](/core/view/). Put a `d-rect` in it for
-the background. The `window` is a flex container, and its children are in a
-column.
+A `<window>` does not paint, as a [`<view>`](/core/view/). Put a `<d-rect>` in
+it for the background. The `<window>` is a flex container, and its children are
+in a column.
 
 There is no detached form.
 
@@ -37,7 +37,7 @@ There is no detached form.
 | `fullscreen` | `false` | Fills the screen, without a title bar. |
 | `shader` | none | A GPU program over the finished frame. Refer to [Shaders](/core/shaders/#window). |
 
-The `window` also takes these props:
+The `<window>` also takes these props:
 
 - [Layout](/core/layout/): `padding`, `alignItems`, `flexDirection` and the
   others. The box has the size of the window. Do not set `width`,
@@ -64,7 +64,7 @@ The `window` also takes these props:
 
 ## Keys for the full app
 
-Each key event ends at the `window`. Thus, handle the shortcuts of the app
+Each key event ends at the `<window>`. Thus, handle the shortcuts of the app
 here:
 
 ```tsx nocheck

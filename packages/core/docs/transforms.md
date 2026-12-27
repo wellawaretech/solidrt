@@ -1,7 +1,7 @@
 # Transforms
 
-The transform props move, turn and scale a [view](/core/view/) with all that is
-in it. `view` and `d-view` have them.
+The transform props move, turn and scale a [`<view>`](/core/view/) with all that
+is in it. `<view>` and `<d-view>` have them.
 
 ```tsx picture=transforms size=380x130
 <view flexDirection="row" gap={50} padding={15}>
@@ -114,10 +114,10 @@ about. A number is pixels, from the top left of the box. `pct(50)` and the words
 `"left"`, `"center"`, `"right"`, `"top"` and `"bottom"` follow the size of the
 box.
 
-A `d-view` has no box. Thus, its default origin is its own `0, 0`, which is also
-the origin of its children. To turn a `d-view` about a different point, set the
-origin in pixels. Do not use `pct()` or a word on a `d-view`. They apply to the
-[inherited box](/core/detached/#inherited-box).
+A `<d-view>` has no box. Thus, its default origin is its own `0, 0`, which is
+also the origin of its children. To turn a `<d-view>` about a different point,
+set the origin in pixels. Do not use `pct()` or a word on a `<d-view>`. They
+apply to the [inherited box](/core/detached/#inherited-box).
 
 ## Opacity
 

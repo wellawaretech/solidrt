@@ -1,9 +1,9 @@
-# view
+# `<view>`
 
-Also available as `d-view`, the [detached](/core/detached/) form.
+Also available as `<d-view>`, the [detached](/core/detached/) form.
 
-A `view` is a box for other elements. It arranges them, moves them, clips them
-and gets their input. It is the `div` of SolidRT.
+A `<view>` is a box for other elements. It arranges them, moves them, clips them
+and gets their input. It is the `<div>` of SolidRT.
 
 ```tsx picture=view size=380x120
 <view flexDirection="row" gap={16} padding={16} alignItems="center">
@@ -18,10 +18,10 @@ and gets their input. It is the `div` of SolidRT.
 
 ![A card with a circle, a name and a profession](/images/core/view@2x.png)
 
-A `view` does not paint. It has no `backgroundColor` and no `border`. Put a
-[d-rect](/core/rect/) in it, before the other children.
+A `<view>` does not paint. It has no `backgroundColor` and no `border`. Put a
+[`<d-rect>`](/core/rect/) in it, before the other children.
 
-Use `d-view` to move or turn a group of detached elements:
+Use `<d-view>` to move or turn a group of detached elements:
 
 ```tsx picture=d-view size=380x130
 <view height={90}>
@@ -46,7 +46,7 @@ Use `d-view` to move or turn a group of detached elements:
 
 | Prop | Default | Description |
 | --- | --- | --- |
-| `children` | none | The elements in the view. A `d-view` can contain only detached elements. |
+| `children` | none | The elements in the view. A `<d-view>` can contain only detached elements. |
 | `clipRadius` | `0` | The corner radius of the clip. It needs an `overflow` that clips both axes. |
 | `designSize` | none | Gives the content a fixed size, and scales it to the box. Refer to [designSize](#designsize). |
 | `backdropFilter` | none | Filters what is below the view, for example a blur. Refer to [backdropFilter](#backdropfilter). |
@@ -62,11 +62,11 @@ The two forms also take these props:
 - [Input](/core/input/): pointer, wheel and key handlers, `cursor`, `label`.
 - [Transitions](/core/transitions/): `transition` animates a change of a prop.
 
-A `view` also takes the [layout](/core/layout/) props. It is a flex container,
+A `<view>` also takes the [layout](/core/layout/) props. It is a flex container,
 and its children are in a column.
 
-A `d-view` has no box, and it takes no layout props. Its `x` and `y` are
-transforms: they move the full group. The `0, 0` of a `d-view` is the point
+A `<d-view>` has no box, and it takes no layout props. Its `x` and `y` are
+transforms: they move the full group. The `0, 0` of a `<d-view>` is the point
 that its children are relative to, and also the point that it turns about.
 
 ## designSize
@@ -119,11 +119,11 @@ corners of that cut round:
 
 ![A circle that is cut by a box with round corners](/images/core/view-clip@2x.png)
 
-`overflow` is a layout prop. Thus, only a `view` has it, and `clipRadius` has
-no effect on a `d-view`.
+`overflow` is a layout prop. Thus, only a `<view>` has it, and `clipRadius` has
+no effect on a `<d-view>`.
 
 To show an image with round corners, set `radius` on the
-[texture](/core/texture/). This is faster than a clip.
+[`<texture>`](/core/texture/). This is faster than a clip.
 
 ## backdropFilter
 
@@ -177,9 +177,9 @@ content that does not change, beside content that changes in each frame:
 | `true` | The list of what to draw. | Almost none. |
 | `"snapshot"` | The pixels, as a texture. | The memory of the texture. A change of the content or of the size draws all of it again. |
 
-A snapshot cuts what is outside the box of the view. On a `d-view`, this is the
-[inherited box](/core/detached/#inherited-box). When a parent scales the view,
-the picture is not sharp until the scale stops.
+A snapshot cuts what is outside the box of the view. On a `<d-view>`, this is
+the [inherited box](/core/detached/#inherited-box). When a parent scales the
+view, the picture is not sharp until the scale stops.
 
 When a view is larger than the largest texture of the GPU
 (`limits.maxTextureSize`), the runtime draws it without a snapshot.

@@ -1,7 +1,7 @@
 # Custom line breaks
 
-A [text](/core/text/) wraps in a box. For other shapes, the app breaks the lines itself,
-over words that the engine shaped one time. For example:
+A [`<text>`](/core/text/) wraps in a box. For other shapes, the app breaks the
+lines itself, over words that the engine shaped one time. For example:
 
 - Text that fills a shape.
 - Text that goes around an obstacle that is not in the flow.

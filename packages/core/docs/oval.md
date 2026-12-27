@@ -1,8 +1,8 @@
-# oval
+# `<oval>`
 
-Also available as `d-oval`, the [detached](/core/detached/) form.
+Also available as `<d-oval>`, the [detached](/core/detached/) form.
 
-An `oval` draws an ellipse that fills its box. In a square box, it is a
+An `<oval>` draws an ellipse that fills its box. In a square box, it is a
 circle.
 
 ```tsx picture=oval size=380x130
@@ -18,7 +18,7 @@ circle.
 
 ![A circle, an ellipse and a ring](/images/core/oval@2x.png)
 
-Use `d-oval` for a point that you draw at a position, for example in a chart.
+Use `<d-oval>` for a point that you draw at a position, for example in a chart.
 With an anchor of `0.5`, the center of the circle is at `x`, `y`:
 
 ```tsx picture=d-oval size=380x130
@@ -70,10 +70,10 @@ The two forms also take these props:
 
 ## Position and size
 
-An `oval` gets its box from the [layout](/core/layout/). It has no content.
+An `<oval>` gets its box from the [layout](/core/layout/). It has no content.
 Thus, give it a size with `width` and `height`, or let the parent stretch it.
 
-A `d-oval` takes its position and its size as props, in the coordinates of its
+A `<d-oval>` takes its position and its size as props, in the coordinates of its
 parent:
 
 {{ element d-oval }}
@@ -87,7 +87,7 @@ parent:
 
 ## Dashes
 
-The dash pattern of an `oval` starts at 3 o'clock and runs clockwise. A part
+The dash pattern of an `<oval>` starts at 3 o'clock and runs clockwise. A part
 of a ring is a dash with a gap that is longer than the ring. Use it for a
 progress ring:
 

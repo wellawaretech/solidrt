@@ -1,12 +1,12 @@
-# line
+# `<line>`
 
-Also available as `d-line`, the [detached](/core/detached/) form.
+Also available as `<d-line>`, the [detached](/core/detached/) form.
 
 A line draws a segment, or a polyline through many points. Its geometry is
 numbers. Thus, it is the fastest shape for a drawing that moves. For curves,
-use a [path](/core/path/).
+use a [`<path>`](/core/path/).
 
-Use `d-line` for a segment between two points:
+Use `<d-line>` for a segment between two points:
 
 ```tsx picture=d-line size=380x130
 <view height={90}>
@@ -61,17 +61,17 @@ The two forms also take these props:
 
 ## Position and size
 
-A `line` with `points` gets the size of its box from the points. The runtime
+A `<line>` with `points` gets the size of its box from the points. The runtime
 does not scale them to a different box.
 
 The coordinates start at the top left of the box. Thus, begin the shape at 0. A
 shape that begins at a larger number goes out of its box.
 
-A `line` without `points` goes from the top left to the bottom right of its
-[layout](/core/layout/) box. For a separator, use a [rect](/core/rect/) with a
-height of 1. For a segment at an angle, use `d-line`.
+A `<line>` without `points` goes from the top left to the bottom right of its
+[layout](/core/layout/) box. For a separator, use a [`<rect>`](/core/rect/) with
+a height of 1. For a segment at an angle, use `<d-line>`.
 
-A `d-line` takes these props, in the coordinates of its parent:
+A `<d-line>` takes these props, in the coordinates of its parent:
 
 {{ element d-line }}
 

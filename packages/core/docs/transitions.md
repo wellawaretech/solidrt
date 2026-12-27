@@ -13,7 +13,7 @@ runtime moves the element to it. No JavaScript runs in the frames between.
 This page lists the props. For examples and advice, refer to the
 [Animation](/guides/animation/) guide.
 
-All elements but `span` take these props:
+All elements but `<span>` take these props:
 
 {{ fields packages/core/src/types.d.ts TransitionProps }}
 

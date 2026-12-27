@@ -1,8 +1,8 @@
-# rect
+# `<rect>`
 
-Also available as `d-rect`, the [detached](/core/detached/) form.
+Also available as `<d-rect>`, the [detached](/core/detached/) form.
 
-A `rect` draws a rectangle: a card, a button, a border, a bar of a chart. The
+A `<rect>` draws a rectangle: a card, a button, a border, a bar of a chart. The
 corners can be round, and the shape can have a shadow.
 
 ```tsx picture=rect size=380x130
@@ -18,8 +18,8 @@ corners can be round, and the shape can have a shadow.
 
 ![Three rectangles: a plain one, one with round corners, and an outline](/images/core/rect@2x.png)
 
-Use `d-rect` as the background of a view. Without a size, a `d-rect` fills the
-view that it is in, and the layout ignores it:
+Use `<d-rect>` as the background of a view. Without a size, a `<d-rect>` fills
+the view that it is in, and the layout ignores it:
 
 ```tsx picture=d-rect size=380x110
 <view padding={24} alignItems="center">
@@ -53,11 +53,11 @@ The two forms also take these props:
 
 ## Position and size
 
-A `rect` gets its box from the [layout](/core/layout/). It has no content.
+A `<rect>` gets its box from the [layout](/core/layout/). It has no content.
 Thus, give it a size with `width` and `height`, or let the parent stretch it.
 Without a size, its box is empty, and it draws nothing.
 
-A `d-rect` takes its position and its size as props, in the coordinates of its
+A `<d-rect>` takes its position and its size as props, in the coordinates of its
 parent:
 
 {{ element d-rect }}
@@ -71,12 +71,12 @@ parent:
 
 ## Stroke width
 
-The stroke of a `rect` that gets its size from a box is a whole number of
+The stroke of a `<rect>` that gets its size from a box is a whole number of
 device pixels. The runtime rounds the width down, but not below one pixel. On
 a display with a scale of 1.5, a stroke of 1 is one device pixel.
 
 ## Dashes
 
-A dashed `rect` is a selection rectangle or a drop zone. The pattern starts on
+A dashed `<rect>` is a selection rectangle or a drop zone. The pattern starts on
 the top edge, after the top left corner, and runs clockwise. Refer to
 [Dashes](/core/paint/#dashes).

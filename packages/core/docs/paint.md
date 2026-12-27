@@ -1,16 +1,16 @@
 # Paint
 
-The elements that draw share the props on this page: [text](/core/text/),
-[rect](/core/rect/), [oval](/core/oval/), [line](/core/line/),
-[path](/core/path/) and [texture](/core/texture/), with their detached forms.
-Each element takes only the props that have an effect on it:
+The elements that draw share the props on this page: [`<text>`](/core/text/),
+[`<rect>`](/core/rect/), [`<oval>`](/core/oval/), [`<line>`](/core/line/),
+[`<path>`](/core/path/) and [`<texture>`](/core/texture/), with their detached
+forms. Each element takes only the props that have an effect on it:
 
 | Element | `color` | `blendMode` | Stroke | Corners of the stroke |
 | --- | --- | --- | --- | --- |
-| `rect`, `oval` | yes | yes | yes | no |
-| `line`, `path` | yes | yes | yes | yes |
-| `text` | yes | [most modes](/core/text/#outline-and-blend-mode) | no, it has an [outline](/core/text/#outline-and-blend-mode) | no |
-| `texture` | no, it has an [opacity](/core/texture/#props) | yes | no | no |
+| `<rect>`, `<oval>` | yes | yes | yes | no |
+| `<line>`, `<path>` | yes | yes | yes | yes |
+| `<text>` | yes | [most modes](/core/text/#outline-and-blend-mode) | no, it has an [outline](/core/text/#outline-and-blend-mode) | no |
+| `<texture>` | no, it has an [opacity](/core/texture/#props) | yes | no | no |
 
 {{ fields packages/core/src/types.d.ts PaintProps }}
 
@@ -25,11 +25,11 @@ These props are for the stroke:
 
 | Prop | Default | Description |
 | --- | --- | --- |
-| `drawStyle` | `"fill"` | Selects the fill, the stroke, or both. The default of a `line` is `"stroke"`. |
+| `drawStyle` | `"fill"` | Selects the fill, the stroke, or both. The default of a `<line>` is `"stroke"`. |
 | `strokeWidth` | `1` | The width of the stroke, in pixels. `0` draws no stroke. |
 | `strokeCap` | `"butt"` | The shape of the ends of a line, and of each dash. |
 
-These props are for the corners of the stroke of a `line` and a `path`:
+These props are for the corners of the stroke of a `<line>` and a `<path>`:
 
 {{ fields packages/core/src/types.d.ts StrokeJoinProps }}
 
@@ -64,7 +64,8 @@ A color is a CSS color string:
 | `brightness(color)` | How bright the color is. Use it to select black or white text. |
 
 To make one element transparent, use the alpha of its `color`. This costs
-nothing. `opacity` on a [view](/core/transforms/#opacity) needs an extra layer.
+nothing. `opacity` on a [`<view>`](/core/transforms/#opacity) needs an extra
+layer.
 
 ## Gradients
 
@@ -106,11 +107,12 @@ stop is also from 0 to 1.
 
 The position of the stroke is different for each shape:
 
-- On a `rect` and an `oval`, the stroke is inside the box, as a CSS border is.
-- On a `line` and a `path`, the center of the stroke is on the geometry.
+- On a `<rect>` and an `<oval>`, the stroke is inside the box, as a CSS border
+  is.
+- On a `<line>` and a `<path>`, the center of the stroke is on the geometry.
 
-`strokeCap` and `strokeJoin` apply to a `line` and a `path`. `strokeCap` also
-applies to the [dashes](#dashes) of a `rect` and an `oval`.
+`strokeCap` and `strokeJoin` apply to a `<line>` and a `<path>`. `strokeCap`
+also applies to the [dashes](#dashes) of a `<rect>` and an `<oval>`.
 
 ```tsx picture=paint-stroke size=380x150
 import { For } from "@solidrt/core"
@@ -147,7 +149,7 @@ const STYLES = [
 
 ## Dashes
 
-`rect`, `oval`, `line` and `path` can have a dashed stroke:
+`<rect>`, `<oval>`, `<line>` and `<path>` can have a dashed stroke:
 
 ```tsx picture=paint-dashes size=380x130
 <view height={90}>
@@ -202,8 +204,8 @@ A path with more than one part starts the pattern again at each part.
 
 ## Shadow
 
-`rect`, `oval` and `path` can have one shadow. The fields are the fields of
-`box-shadow` in CSS:
+`<rect>`, `<oval>` and `<path>` can have one shadow. The fields are the fields
+of `box-shadow` in CSS:
 
 ```tsx picture=paint-shadow size=380x140
 <view flexDirection="row" gap={40} padding={10}>
@@ -227,7 +229,7 @@ A path with more than one part starts the pattern again at each part.
 | `color` | required | The color of the shadow. |
 | `x`, `y` | `0` | Moves the shadow. |
 | `blur` | `0` | How soft the edge is, in pixels. |
-| `spread` | `0` | Makes the shadow larger than the shape. A `path` cannot have it. |
+| `spread` | `0` | Makes the shadow larger than the shape. A `<path>` cannot have it. |
 
 A transition can animate a `shadow` as one value, also from and to no shadow.
 

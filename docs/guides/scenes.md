@@ -101,8 +101,8 @@ row. Click it again, and it goes back.
 
 A scene has these parts:
 
-- **`Scene`** is an element of the UI. Without a size, it fills the `view`
-  around it. That `view` must have a size, here from `flex={1}`.
+- **`Scene`** is an element of the UI. Without a size, it fills the `<view>`
+  around it. That `<view>` must have a size, here from `flex={1}`.
 - **The camera** is at `position` and looks at the point `lookAt`. The three
   numbers are x (right), y (up) and z (to you).
 - **Lights.** A `phong` material is black without a light. Use `unlit` for a

@@ -27,7 +27,7 @@ props are fast to animate.
 
 A change to a layout prop starts a layout pass. The layout engine
 calculates the boxes of the element and its neighbors again. The detached
-elements (`d-*`) prevent this. A detached element has no layout box, so a
+elements (`<d-*>`) prevent this. A detached element has no layout box, so a
 change to its `x`, `y`, `w` or `h` changes only that element.
 
 Use detached elements for content that moves often, and for shapes that you
@@ -36,7 +36,7 @@ structure of the screen.
 
 ## Keep content that does not change
 
-`repaintBoundary` on a `view` keeps the drawing commands of its subtree. The
+`repaintBoundary` on a `<view>` keeps the drawing commands of its subtree. The
 runtime uses them again until something in the subtree changes. With
 `repaintBoundary="snapshot"`, the runtime also keeps the pixels. Use it for
 heavy content that does not change, next to content that changes in each
@@ -56,7 +56,7 @@ example, the time), however complex the effect is.
 
 - `createShaderTexture` from `@solidrt/core/gpu` makes a texture from a
   shader. A `<texture>` shows it, and its `params` prop sets the uniforms.
-- The `shader` prop of a `view` or of the `window` runs a shader over the
+- The `shader` prop of a `<view>` or of the `<window>` runs a shader over the
   pixels of the view or of the frame.
 
 [Shaders](/core/shaders/) and [GPU](/core/gpu/) describe them.

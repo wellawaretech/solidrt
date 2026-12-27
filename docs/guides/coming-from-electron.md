@@ -90,7 +90,7 @@ JavaScript runs in an interpreter, not in a JIT compiler as in V8. Thus,
 move heavy calculations to WebAssembly or to Rust.
 [Performance](/guides/performance/) shows where each type of work belongs.
 
-To set the style, you use props on elements, not stylesheets. A `view` does
+To set the style, you use props on elements, not stylesheets. A `<view>` does
 not paint. Thus, for a background, put a `<d-rect>` in the view. Do not use
 `background-color`. The page [Elements](/core/elements/) shows all
 elements.

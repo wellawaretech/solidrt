@@ -5,16 +5,16 @@ node in the native render tree. There are ten:
 
 | Element | What it is for | Detached form |
 | --- | --- | --- |
-| [window](/core/window/) | The window of the app. It is the root of the tree. | none |
-| [view](/core/view/) | A box that arranges, moves and clips other elements. | `d-view` |
-| [text](/core/text/) | A paragraph. | `d-text` |
-| [span](/core/text/#span) | A part of a text with its own style. | none |
-| [rect](/core/rect/) | A rectangle: a background, a border, a bar. | `d-rect` |
-| [oval](/core/oval/) | A circle or an ellipse. | `d-oval` |
-| [line](/core/line/) | A segment, or a polyline through many points. | `d-line` |
-| [path](/core/path/) | A free shape, from an SVG path string. | `d-path` |
-| [texture](/core/texture/) | An image, a camera, a video, or the output of a shader. | `d-texture` |
-| [shader](/core/shader/) | A box that a GPU program fills. | `d-shader` |
+| [`<window>`](/core/window/) | The window of the app. It is the root of the tree. | none |
+| [`<view>`](/core/view/) | A box that arranges, moves and clips other elements. | `<d-view>` |
+| [`<text>`](/core/text/) | A paragraph. | `<d-text>` |
+| [`<span>`](/core/text/#span) | A part of a text with its own style. | none |
+| [`<rect>`](/core/rect/) | A rectangle: a background, a border, a bar. | `<d-rect>` |
+| [`<oval>`](/core/oval/) | A circle or an ellipse. | `<d-oval>` |
+| [`<line>`](/core/line/) | A segment, or a polyline through many points. | `<d-line>` |
+| [`<path>`](/core/path/) | A free shape, from an SVG path string. | `<d-path>` |
+| [`<texture>`](/core/texture/) | An image, a camera, a video, or the output of a shader. | `<d-texture>` |
+| [`<shader>`](/core/shader/) | A box that a GPU program fills. | `<d-shader>` |
 
 The layout places the elements in the first column. A
 [detached](/core/detached/) element has its own position.
@@ -28,13 +28,13 @@ Many elements take the same props. Each group has its own page:
 
 | Group | On these elements |
 | --- | --- |
-| [Layout](/core/layout/) | All elements, but not the detached forms and `span`. |
-| [Paint](/core/paint/) | `text`, `rect`, `oval`, `line`, `path`, `texture`, and their detached forms. |
-| [Transforms](/core/transforms/) | `view` and `d-view`. |
-| [Transitions](/core/transitions/) | All elements, but not `span`. |
+| [Layout](/core/layout/) | All elements, but not the detached forms and `<span>`. |
+| [Paint](/core/paint/) | `<text>`, `<rect>`, `<oval>`, `<line>`, `<path>`, `<texture>`, and their detached forms. |
+| [Transforms](/core/transforms/) | `<view>` and `<d-view>`. |
+| [Transitions](/core/transitions/) | All elements, but not `<span>`. |
 | [Input](/core/input/) | All elements. |
 
-To turn or to scale a shape, put it in a `d-view`. The shapes have no
+To turn or to scale a shape, put it in a `<d-view>`. The shapes have no
 transforms of their own.
 
 ## ref
@@ -72,11 +72,11 @@ prop can come from a value that is not always there:
 
 These props are the exceptions. They must have a value:
 
-- The `d` of a `path`.
-- The `title` and the `fullscreen` of a `window`.
+- The `d` of a `<path>`.
+- The `title` and the `fullscreen` of a `<window>`.
 
-The `params` of a `texture` and a `shader` have no default. A cleared `params`
-keeps its last values.
+The `params` of a `<texture>` and a `<shader>` have no default. A cleared
+`params` keeps its last values.
 
 A value of the wrong type throws an error.
 

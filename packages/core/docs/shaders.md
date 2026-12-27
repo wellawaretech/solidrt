@@ -2,10 +2,10 @@
 
 Three places take a shader:
 
-- The `shader` prop on `window` runs a program over the finished frame.
-- The `shader` prop on `view` runs a program over the rasterized subtree of
+- The `shader` prop on `<window>` runs a program over the finished frame.
+- The `shader` prop on `<view>` runs a program over the rasterized subtree of
   the view.
-- The [shader](/core/shader/) element draws a paint shader into the frame.
+- The [`<shader>`](/core/shader/) element draws a paint shader into the frame.
 
 All three are declarative. The shader draws while it is declared. When you
 remove it, its resources go away.
@@ -13,7 +13,7 @@ remove it, its resources go away.
 The window and view programs come from the raw shading layer in
 `@solidrt/core/gpu`. Use `compileFragmentProgram` for a fragment body. Use
 `compileShader` and `linkProgram` for a vertex stage of your own. The
-`shader` element takes a paint shader from `createPaintShader`.
+`<shader>` element takes a paint shader from `createPaintShader`.
 
 ## The fragment contract
 
@@ -122,18 +122,18 @@ shadow.
 
 ## Paint
 
-A paint shader is a fragment program that a `shader` element draws directly
+A paint shader is a fragment program that a `<shader>` element draws directly
 into the frame. It uses no offscreen texture. The page of the
-[shader](/core/shader/) element shows an example and lists the props.
+[`<shader>`](/core/shader/) element shows an example and lists the props.
 
 Use the correct route for each program:
 
-- A program that only generates the pixels of one box is a `shader` element.
+- A program that only generates the pixels of one box is a `<shader>` element.
 - A program whose output something else samples is a shader texture.
 - A program that samples its own output (`uSource`, `uPrevious`, a feedback
   pass) is a shader texture.
 
-A shader texture draws into a texture first, and a `texture` element then
+A shader texture draws into a texture first, and a `<texture>` element then
 draws that texture. A paint shader removes these costs: one render pass and
 one texture for each panel, and the resampling of that texture. It draws at
 the resolution of the box.

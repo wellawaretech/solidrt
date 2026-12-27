@@ -1,8 +1,8 @@
-# texture
+# `<texture>`
 
-Also available as `d-texture`, the [detached](/core/detached/) form.
+Also available as `<d-texture>`, the [detached](/core/detached/) form.
 
-A `texture` shows pixels that are on the GPU: an image, a camera, a video, or
+A `<texture>` shows pixels that are on the GPU: an image, a camera, a video, or
 the output of a shader. `src` is a texture id, never a URL. `createImage` loads
 an image and gives its id:
 
@@ -31,7 +31,7 @@ function Logos() {
 
 ![An image three times: normal, the center of it in a circle, and transparent](/images/core/texture@2x.png)
 
-Use `d-texture` to draw an image at a position. This example shows one part of
+Use `<d-texture>` to draw an image at a position. This example shows one part of
 the image, at twice its size:
 
 ```tsx picture=d-texture size=380x130
@@ -134,14 +134,14 @@ The full box gets the pointer events, also the empty part.
 
 ## Position and size
 
-A `texture` has the size of its pixels, as an `img` has in HTML. Give one of
+A `<texture>` has the size of its pixels, as an `<img>` has in HTML. Give one of
 `width` and `height`, and the other one follows. All [layout](/core/layout/)
 props apply.
 
 In a flex container, `alignItems` is `"stretch"` by default. It also stretches
 a texture. To prevent this, set `alignSelf="flex-start"`.
 
-A `d-texture` takes its position and its size as props, in the coordinates of
+A `<d-texture>` takes its position and its size as props, in the coordinates of
 its parent:
 
 {{ element d-texture }}
@@ -179,4 +179,4 @@ Do the same on y. The [2D](/extensions/2d/) extension does this for you.
 | `createCamera()` from `@solidrt/core/camera` | The live picture of a camera. |
 | `createVideo()` from `@solidrt/core/video` | The frames of a video. |
 | `createShaderTexture` and the other [GPU](/core/gpu/) functions | Pixels that a shader calculates. |
-| `snapshotTexture(ref)` | The pixels of a [view](/core/view/#repaintboundary) in the app. |
+| `snapshotTexture(ref)` | The pixels of a [`<view>`](/core/view/#repaintboundary) in the app. |

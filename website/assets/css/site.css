@@ -624,6 +624,13 @@ code {
   background: var(--sol-panel);
 }
 
+/* In a heading (the name of an element) the size sets it apart, not a panel. */
+:is(h1, h2, h3, h4, h5, h6) code {
+  font-size: 1em;
+  padding: 0;
+  background: none;
+}
+
 /* A code block is panelled like a quote: the accent bar, then the panel in
    its outline, with the code on the column's left edge and the panel
    reaching out to the left. The bar is a border, not a positioned layer, so

@@ -39,7 +39,7 @@ trim, so a cropped animation draws without jitter; a sprite takes its own
 or Starling XML map into that table at build time, pivots and trims
 included.
 
-The rendertree already handles 2D well: a `d-texture` with atlas sub-rects is
+The rendertree already handles 2D well: a `<d-texture>` with atlas sub-rects is
 a sprite, with native transitions, gesture-arena pointer events, and
 per-element inspectability, and it carries populations into the low
 thousands. This package is for what lies beyond that: dense, animated

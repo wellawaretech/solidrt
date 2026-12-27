@@ -28,12 +28,12 @@ The prop names are the names of CSS, and they have the same meaning.
 
 ![A row with a fixed column and a column that fills the space](/images/core/layout@2x.png)
 
-`window`, `view`, and the layout form of all other elements take these props.
-The [detached](/core/detached/) forms and `span` do not take them.
+`<window>`, `<view>`, and the layout form of all other elements take these
+props. The [detached](/core/detached/) forms and `<span>` do not take them.
 
 These defaults are different from the defaults of a web page:
 
-- A `view` and the `window` are flex containers, and their children are in a
+- A `<view>` and the `<window>` are flex containers, and their children are in a
   column.
 - `width` and `height` include the padding, as with `box-sizing: border-box`.
 - `position` is `"relative"`.
@@ -64,14 +64,14 @@ parent, as in CSS.
 | `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft` | from `padding` | The space on one side. |
 | `margin` | `0` | The space around the box. `"auto"` takes the space that is left. |
 | `marginTop`, `marginRight`, `marginBottom`, `marginLeft` | from `margin` | The space on one side. |
-| `display` | `"flex"` | How a `view` arranges its children. `"none"` removes the element from the screen and from the layout. |
+| `display` | `"flex"` | How a `<view>` arranges its children. `"none"` removes the element from the screen and from the layout. |
 | `position` | `"relative"` | `"absolute"` takes the element out of the row or the column. Refer to [Position](#position). |
 | `top`, `right`, `bottom`, `left` | `"auto"` | The distance to the sides of the box that the element is positioned in. |
 | `overflow` | `"visible"` | What happens to content that is larger than the box. All other values clip it. |
 | `overflowX`, `overflowY` | from `overflow` | The same, for one axis. |
 | `contain` | none | `"size"` makes the box independent of its content. Refer to [contain](#contain). |
-| `float` | none | Only for an element in a `text`: puts it at one side. Refer to [Text](#text). |
-| `clear` | none | Only for an element in a `text`: puts it below the floats of that side. |
+| `float` | none | Only for an element in a `<text>`: puts it at one side. Refer to [Text](#text). |
+| `clear` | none | Only for an element in a `<text>`: puts it below the floats of that side. |
 
 `"scroll"` clips the content, but it does not scroll it. To scroll, change
 [scrollX and scrollY](/core/transforms/), or use the `ScrollView` of
@@ -156,8 +156,9 @@ can be larger. On the web, `minHeight: 0` has this function.
 
 ## Text
 
-`float` and `clear` are only for an element in a `text`. The element goes to one
-side, and the lines wrap around it. `clear` starts a new line below the floats.
+`float` and `clear` are only for an element in a `<text>`. The element goes to
+one side, and the lines wrap around it. `clear` starts a new line below the
+floats.
 
 ```tsx picture=layout-float size=380x150
 <text color="#e5e7eb" fontSize={16} lineHeight={1.35}>

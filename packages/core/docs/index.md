@@ -24,16 +24,16 @@ number of elements is small on purpose:
 
 | Element | What it is for |
 | --- | --- |
-| [window](/core/window/) | The app window. An app has one window. It is the root of the tree. |
-| [view](/core/view/) | Layout and input: boxes, flex containers, hit targets. |
-| [text and span](/core/text/) | A paragraph, and a part of it with its own style. |
-| [rect](/core/rect/), [oval](/core/oval/), [line](/core/line/), [path](/core/path/) | Shapes. |
-| [texture](/core/texture/) | A GPU texture: a decoded image, a camera frame, a shader target. |
-| [shader](/core/shader/) | A box that a GPU program paints. |
+| [`<window>`](/core/window/) | The app window. An app has one window. It is the root of the tree. |
+| [`<view>`](/core/view/) | Layout and input: boxes, flex containers, hit targets. |
+| [`<text>`](/core/text/), [`<span>`](/core/text/#span) | A paragraph, and a part of it with its own style. |
+| [`<rect>`](/core/rect/), [`<oval>`](/core/oval/), [`<line>`](/core/line/), [`<path>`](/core/path/) | Shapes. |
+| [`<texture>`](/core/texture/) | A GPU texture: a decoded image, a camera frame, a shader target. |
+| [`<shader>`](/core/shader/) | A box that a GPU program paints. |
 
 Layout and paint are separate. This is the largest difference from HTML. A
-`view` does not paint, thus it has no `backgroundColor`. To give a view a
-background, put a `d-rect` behind the content. Without a size of its own, it
+`<view>` does not paint, thus it has no `backgroundColor`. To give a view a
+background, put a `<d-rect>` behind the content. Without a size of its own, it
 fills the view that it is in:
 
 ```tsx picture=boxed size=380x100
@@ -45,10 +45,10 @@ fills the view that it is in:
 
 ![A word on a dark card](/images/core/boxed@2x.png)
 
-Each element that paints also has a detached form: `d-rect`, `d-path`,
-`d-text`, and so on. A `view` also has one: `d-view`. The coordinate system
-of the parent gives the position of a detached element. The layout does not.
-Thus, a change to a detached element does not start a layout pass. Use
+Each element that paints also has a detached form: `<d-rect>`, `<d-path>`,
+`<d-text>`, and so on. A `<view>` also has one: `<d-view>`. The coordinate
+system of the parent gives the position of a detached element. The layout does
+not. Thus, a change to a detached element does not start a layout pass. Use
 [detached elements](/core/detached/) for backgrounds, for drawings, and for all
 that moves in each frame.
 
