@@ -118,9 +118,10 @@ libloading = { version = "=0.9.1", optional = true }
 [dependencies]
 log = { workspace = true }
 # The single-instance link listener (src/link/instance.rs): a Unix domain
-# socket or a named pipe, served on the host's runtime; and the OS signal
-# sources (src/signal.rs), tokio's.
-tokio = { workspace = true, features = ["io-util", "signal"] }
+# socket or a named pipe, served on the host's runtime; the OS signal
+# sources (src/signal.rs), tokio's; and `select!` over the signals of the
+# system bus (src/discovery/linux.rs).
+tokio = { workspace = true, features = ["io-util", "signal", "macros"] }
 # The wake schedule file (src/wake/schedule.rs): records and pending
 # fires as JSON in the app's pref dir. lattice's and forge's pins, already
 # in the graph.
