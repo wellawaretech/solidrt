@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use rquickjs::{Ctx, Exception, Object, Value};
 
-use crate::plugins::marshal::{array_length, limit, present_field, whole_number, OptArg};
+#[cfg(feature = "ssh")]
+use crate::plugins::marshal::array_length;
+use crate::plugins::marshal::{limit, present_field, whole_number, OptArg};
 
 /// An options object as one call reads it.
 pub(crate) struct Fields<'js> {
@@ -74,6 +76,7 @@ impl<'js> Fields<'js> {
     self.text(name)?.ok_or_else(|| self.must_be(name, "a string"))
   }
 
+  #[cfg(feature = "ssh")]
   pub(crate) fn texts(&self, name: &str) -> rquickjs::Result<Option<Vec<String>>> {
     match self.value(name)? {
       None => Ok(None),
@@ -124,6 +127,7 @@ pub(crate) fn whole<T: TryFrom<i64>>(value: &Value<'_>) -> Option<T> {
 }
 
 /// `None` when `value` is no array of strings.
+#[cfg(feature = "ssh")]
 pub(crate) fn texts(value: &Value<'_>) -> rquickjs::Result<Option<Vec<String>>> {
   let Some(array) = value.as_array() else { return Ok(None) };
   let mut texts = Vec::new();
@@ -137,6 +141,7 @@ pub(crate) fn texts(value: &Value<'_>) -> rquickjs::Result<Option<Vec<String>>> 
 }
 
 /// One value, or the values of an array.
+#[cfg(feature = "ssh")]
 pub(crate) fn one_or_more<'js>(value: Value<'js>) -> rquickjs::Result<Vec<Value<'js>>> {
   let Some(array) = value.as_array() else { return Ok(vec![value]) };
   let mut values = Vec::new();

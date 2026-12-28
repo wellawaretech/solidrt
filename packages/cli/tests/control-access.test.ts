@@ -80,7 +80,7 @@ async function overTunnel(client: Endpoint, ticket: string, method: string, path
 
 test("a server refuses a peer's shutdown, serves it the app, and answers this machine", async () => {
   let { entry } = await fixture()
-  let server = await startServer("control-access", ["server", entry, "--file", "--lan", "--lan-control", "--tunnel"], BUNDLED)
+  let server = await startServer("control-access", ["server", entry, "--file", "--lan", "--lan-control", "--no-discovery", "--tunnel"], BUNDLED)
   let client = await Endpoint.create()
   try {
     let refused = await overTunnel(client, ticketOf(server), "POST", "/__control__/shutdown")

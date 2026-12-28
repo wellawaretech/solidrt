@@ -69,7 +69,8 @@
 //!   on the handle itself.
 //!
 //! The child gets the parent's host config (`EngineConfig`, so it can spawn
-//! isolates of its own) and `opts.args` as its `flux:process` argv.
+//! isolates of its own), what the app's project declares
+//! (`plugins::inherited`) and `opts.args` as its `flux:process` argv.
 //!
 //! Marshalling only: the link, call protocol, and kill switch are
 //! `forge::isolate`; this layer spawns the thread and engine, routes replies to
@@ -597,6 +598,7 @@ impl IsolateInner {
       self.args.clone(),
       self.memory_limit,
       random_seed,
+      Box::new(crate::plugins::inherited(ctx)),
       child_link,
       kill.clone(),
     )?;
@@ -807,6 +809,7 @@ fn spawn_thread(
   args: Vec<String>,
   memory_limit: Option<usize>,
   random_seed: Option<u64>,
+  inherited: Box<dyn for<'js> FnOnce(Ctx<'js>) + Send>,
   link: Link,
   kill: Arc<Kill>,
 ) -> Result<(), String> {
@@ -840,7 +843,8 @@ fn spawn_thread(
             let _ = error_link.send(Msg::Error(msg.to_string()));
           }
         })
-        .userdata(crate::ProcessArgs(args));
+        .userdata(crate::ProcessArgs(args))
+        .plugin(inherited);
       if let Some(limit) = memory_limit {
         builder = builder.memory_limit(limit);
       }

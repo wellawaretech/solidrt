@@ -31,7 +31,7 @@ pub fn main(argc: i32, argv: *mut *mut i8, program: crate::Program) -> i32 {
     false,
     dev_server,
     crate::manifest::AppFonts::default(),
-    Vec::new(),
+    crate::manifest::Declared::default(),
     storage,
     Vec::new(),
     program,
@@ -81,7 +81,7 @@ pub fn main(argc: i32, argv: *mut *mut i8, program: crate::Program) -> i32 {
     false,
     None,
     payload.fonts,
-    payload.excluded_capabilities,
+    payload.declared,
     storage,
     Vec::new(),
     program,
@@ -148,7 +148,7 @@ pub fn windowless(
     entry,
     wake,
     deadline: std::time::Duration::from_millis(u64::try_from(deadline_ms).unwrap_or(0)),
-    excluded_capabilities: payload.excluded_capabilities,
+    declared: payload.declared,
     args: Vec::new(),
     // A broadcast during this run is refused and redelivered once it ends
     // (SolidRTWindowless): its fires ride the next run, not this engine.

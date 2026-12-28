@@ -120,7 +120,7 @@ are per platform, and each is small.
     idle state) and `AVAILABLE`, which feeds `can_discover`.
     `connection.rs` and `control.rs` call it without a `cfg`.
     Rejected: moving discovery onto `forge::mdns`, which is
-    [mdns-discovery](../backlog/mdns-discovery.md)'s work.
+    [service-discovery](service-discovery.md)'s work.
 11. **Named lines**: the `mod android` line and the quit path in
     `lib.rs` (`if cfg!(target_os = "android")`: the activity finishes by
     `SDL_main` returning, a desktop process exits), and the one line in

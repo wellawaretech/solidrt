@@ -75,6 +75,7 @@ run/server/demo options:
       --lan              Bind every interface and announce the LAN address (QR)
       --lan-control      With --lan: other computers can use the control API too (input, logs, debug
                          commands, shutdown); without it, only this computer can
+      --no-discovery     With --lan: do not announce the server, so no Player lists it under Nearby
       --proxy-http       Route fetch calls through the dev server (HTTP cache enabled)
       --capture <file>   Record connected clients' key events to a script file
       --tunnel           Accept ticket-paired clients through the p2p tunnel

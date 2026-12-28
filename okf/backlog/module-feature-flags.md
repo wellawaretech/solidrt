@@ -1,6 +1,6 @@
 ---
 title: Put every optional flux module behind a cargo feature
-description: A custom runtime can only leave out what is a cargo feature all the way down, and today sqlite, subprocess, mdns and QR scanning are unconditional (wasm, p2p and http are done); make each optional module a lattice feature, chosen in the runtime crate's Cargo.toml with the stock set as default and the player carrying all of them, starting with wasm.
+description: A custom runtime can only leave out what is a cargo feature all the way down, and today sqlite, subprocess and QR scanning are unconditional (wasm, p2p and http are done); make each optional module a lattice feature, chosen in the runtime crate's Cargo.toml with the stock set as default and the player carrying all of them, starting with wasm.
 created: 2026-10-06
 ---
 
@@ -23,7 +23,7 @@ The rest are unconditional. `iroh` is an unconditional dependency in
 `forge/Cargo.toml`, `flux:p2p` is registered unconditionally in
 `flux/src/plugins/mod.rs`, and `"p2p"` is a fixed capability. The same is
 true of `flux:wasm` (only the lane is a feature; wasmi is always compiled),
-`flux:sqlite`, `flux:subprocess`, `flux:mdns`, and QR scanning (rxing in
+`flux:sqlite`, `flux:subprocess`, and QR scanning (rxing in
 `forge/src/barcode.rs`, behind forge's `barcode` feature, which flux's
 `gui` turns on unconditionally). A custom runtime
 that has no use for peer-to-peer gets iroh and its TLS and QUIC stack
@@ -93,7 +93,6 @@ The candidates, by what they pull in:
 | `flux:p2p` | iroh and its network stack |
 | `flux:sqlite` | the sqlite binding |
 | `flux:subprocess` | the process core |
-| `flux:mdns` | the DNS codec (shared with iroh's deps while p2p is on; `forge/src/net.rs` also uses hickory or netdev, check which) |
 | QR scanning (camera) | rxing, in alloy |
 
 `fs`, `http`, `path`, `process`, `isolate`, `image`, `svg` and `tty` stay

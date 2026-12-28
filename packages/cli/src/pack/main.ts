@@ -5,6 +5,7 @@ import { projectRuntime, type ProjectRuntime } from "../lib/runtime"
 import { fail } from "../lib/fail"
 import { ANDROID_APP_ID, ANDROID_APP_ID_HINT, loadAppIdentity, loadProject, type Project } from "../lib/project"
 import { resolveMode, type Mode } from "../lib/mode"
+import { discoveryTypes } from "../lib/discovery"
 import { resolveUses, type Use } from "../lib/uses"
 import { buildAssets } from "../lib/assets"
 import { packApp, packFlux, packSolid } from "./trailer"
@@ -279,6 +280,7 @@ async function packIos() {
             minos,
             platform: IOS_SIM_PLATFORM,
             uses,
+            discovery: discoveryTypes(config),
             extra: iconKeys,
           }),
         ),

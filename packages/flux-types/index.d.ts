@@ -10,7 +10,7 @@
 /// <reference path="./modules/p2p.d.ts" />
 /// <reference path="./modules/net.d.ts" />
 /// <reference path="./modules/ssh.d.ts" />
-/// <reference path="./modules/mdns.d.ts" />
+/// <reference path="./modules/discovery.d.ts" />
 /// <reference path="./modules/wasm.d.ts" />
 /// <reference path="./modules/isolate.d.ts" />
 /// <reference path="./modules/link.d.ts" />
@@ -95,7 +95,8 @@ declare let Flux: {
   /**
    * Whether this device, platform and session provide the named facility
    * now: "link", "dialog", "share", "clipboard-image", "haptics",
-   * "camera", "microphone", "audio", "video-encode", "wake" or "notify".
+   * "camera", "microphone", "audio", "video-encode", "wake", "notify" or
+   * "discovery".
    * Throws a `TypeError` on another name. "unknown" means not settled yet,
    * or only a call can tell. Offer the feature unless it is "unavailable",
    * and handle the call's `NotSupportedError`. The sticky `availability` event on `sol:events`

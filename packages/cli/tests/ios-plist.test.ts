@@ -74,6 +74,7 @@ let app = {
   minos: "17.0",
   platform: "iPhoneSimulator",
   uses: ["camera", "internet", "wake"],
+  discovery: [],
   extra: {},
 }
 
@@ -87,6 +88,12 @@ test("an app's Info.plist carries its identity and the purpose strings its uses 
   expect(info.NSLocalNetworkUsageDescription).toBe("Example & Co uses the local network.")
   expect(info.NSMicrophoneUsageDescription).toBe(undefined)
   expect(appInfo({ ...app, uses: ["camera"] }).NSLocalNetworkUsageDescription).toBe(undefined)
+})
+
+test("the service types an app declares are its NSBonjourServices", () => {
+  let info = appInfo({ ...app, discovery: ["_mygame._tcp", "_other._udp"] })
+  expect(info.NSBonjourServices).toEqual(["_mygame._tcp", "_other._udp"])
+  expect("NSBonjourServices" in appInfo(app)).toBe(false)
 })
 
 test("the asset catalog's keys join the Info.plist", () => {

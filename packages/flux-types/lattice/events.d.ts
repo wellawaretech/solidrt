@@ -36,6 +36,7 @@ declare module "sol:events" {
     "video-encode": Availability
     wake: Availability
     notify: Availability
+    discovery: Availability
   }
   /**
    * The user's standing answer on a device permission, as

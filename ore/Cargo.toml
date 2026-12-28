@@ -59,6 +59,9 @@ objc2-core-graphics = { version = "=0.3.2", default-features = false, features =
 # One class method and two media type constants used.
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat"] }
+# The serial queue the answers of dns_sd come on (src/discovery/apple.rs), of
+# the objc2 family too.
+dispatch2 = { version = "=0.3.1", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
@@ -118,9 +121,10 @@ libloading = { version = "=0.9.1", optional = true }
 [dependencies]
 log = { workspace = true }
 # The single-instance link listener (src/link/instance.rs): a Unix domain
-# socket or a named pipe, served on the host's runtime; and the OS signal
-# sources (src/signal.rs), tokio's.
-tokio = { workspace = true, features = ["io-util", "signal"] }
+# socket or a named pipe, served on the host's runtime; the OS signal
+# sources (src/signal.rs), tokio's; and `select!` over the signals of the
+# system bus (src/discovery/linux.rs).
+tokio = { workspace = true, features = ["io-util", "signal", "macros"] }
 # The wake schedule file (src/wake/schedule.rs): records and pending
 # fires as JSON in the app's pref dir. lattice's and forge's pins, already
 # in the graph.
@@ -160,7 +164,7 @@ windows-registry = "=0.101.0"
 # file (src/file_private.rs, `Win32_Security_Authorization`). The crash line (src/crash.rs):
 # the last-chance exception filter, the faulting module's name, and a raw
 # stderr write.
-windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time"] }
 
 # localtime_r for the local zone's offset (src/timezone.rs), the call
 # QuickJS-ng's Date makes; killpg for a child's process group

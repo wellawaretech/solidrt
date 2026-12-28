@@ -80,7 +80,7 @@ test("an idle server stops at once over the control API", async () => {
 })
 
 test("an idle server on the LAN stops over the control API", async () => {
-  await withFileServer("lan", ["--lan"], async (server) => {
+  await withFileServer("lan", ["--lan", "--no-discovery"], async (server) => {
     await stopsWhole(server, () => acked(server), 0)
   })
 })

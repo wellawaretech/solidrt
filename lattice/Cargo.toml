@@ -92,9 +92,3 @@ url = { version = "=2.5.9", optional = true }
 # Process stats for the debug overlay: RSS via sysinfo, CPU% via cpu_time.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
 cpu-time = "=1.0.0"
-
-# mDNS / DNS-SD dev-server discovery for the go client (see src/go/connection.rs).
-# Android reaches the dev server via the adb-reverse loopback instead, and
-# receiving mDNS there would need a WifiManager.MulticastLock, so it is excluded.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-mdns-sd = "=0.23.1"

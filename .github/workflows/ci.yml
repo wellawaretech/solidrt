@@ -99,6 +99,10 @@ jobs:
       # AppArmor restriction as in test-flux (actions/runner-images#10443).
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # ore/tests/discovery.rs talks to the service of the OS, and fails
+      # without one. Windows and macOS bring theirs.
+      - name: Start Avahi
+        run: .github/scripts/avahi-daemon.sh
       - name: Test
         run: cargo test --workspace --exclude forge --no-fail-fast --features flux/video-encode,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay,flux/intl,flux/ssh
 
@@ -186,6 +190,9 @@ jobs:
       # ore, the OS layer under forge, built here already: its per-platform
       # code (the signal sources and their default action among it) on each
       # platform. Linux x64 runs it in `check` (the workspace test).
+      - name: Start Avahi
+        if: matrix.platform == 'linux-arm'
+        run: .github/scripts/avahi-daemon.sh
       - name: Test ore
         if: matrix.platform != 'linux'
         run: cargo test -p ore

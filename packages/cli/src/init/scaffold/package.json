@@ -18,6 +18,7 @@
       "notify": true,
       "alarm": false
     },
+    "discovery": null,
     "backup": false,
     "background": null,
     "runtime": null,

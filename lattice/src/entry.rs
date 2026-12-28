@@ -230,7 +230,7 @@ impl WindowlessFlags {
 struct WindowlessArgs {
   entry: crate::AppSource,
   flags: WindowlessFlags,
-  excluded_capabilities: Vec<&'static str>,
+  declared: crate::manifest::Declared,
   storage: crate::storage::StorageSpec,
   app_args: Vec<String>,
   program: Program,
@@ -245,7 +245,7 @@ fn run_windowless(args: WindowlessArgs) -> ! {
     entry: args.entry,
     wake,
     deadline: args.flags.deadline,
-    excluded_capabilities: args.excluded_capabilities,
+    declared: args.declared,
     args: args.app_args,
     own_platform: true,
   };
@@ -299,14 +299,7 @@ fn command_line(program: Program) {
       let entry = payload.background.unwrap_or_else(|| usage(NO_BACKGROUND_MESSAGE));
       forge::fs::set_assets_base(Some(payload.base));
       let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: Some(payload.app_id) };
-      run_windowless(WindowlessArgs {
-        entry,
-        flags,
-        excluded_capabilities: payload.excluded_capabilities,
-        storage,
-        app_args,
-        program,
-      });
+      run_windowless(WindowlessArgs { entry, flags, declared: payload.declared, storage, app_args, program });
     }
     // Before crate::start: alloy's window setup runs inside it, and the GL
     // libraries must be loaded by then.
@@ -342,7 +335,7 @@ fn command_line(program: Program) {
       false,
       None,
       payload.fonts,
-      payload.excluded_capabilities,
+      payload.declared,
       storage,
       app_args,
       program,
@@ -501,7 +494,7 @@ fn command_line(program: Program) {
   let mut manifest_size: Option<(u32, u32)> = None;
   // The build capabilities the app's project declared it does not use, from
   // the same manifest as its fonts.
-  let mut excluded_capabilities: Vec<&'static str> = Vec::new();
+  let mut declared = crate::manifest::Declared::default();
   // The app's background entry: a .solapp's `background`, or the
   // `--assets` manifest's below. `packed` says the source was a .solapp,
   // whose background entry (not the app) a windowless run takes.
@@ -517,7 +510,7 @@ fn command_line(program: Program) {
         }
         forge::fs::set_assets_base(Some(payload.base));
         manifest_size = payload.window_size;
-        excluded_capabilities = payload.excluded_capabilities;
+        declared = payload.declared;
         background = payload.background;
         packed = true;
         (Some(payload.app), payload.fonts, Some(payload.app_id))
@@ -559,7 +552,7 @@ fn command_line(program: Program) {
         background = manifest.load_background(&dir);
       }
       fonts = manifest.load_fonts(&dir);
-      excluded_capabilities = manifest.excluded_capabilities();
+      declared = manifest.declared();
       manifest_size = manifest.window_size();
       app_id = app_id.or(Some(manifest.app_id));
       display_name = manifest.display_name;
@@ -573,11 +566,11 @@ fn command_line(program: Program) {
     // pack folder's.
     let entry = if packed { background } else { app.or(background) };
     let entry = entry.unwrap_or_else(|| usage(NO_BACKGROUND_MESSAGE));
-    run_windowless(WindowlessArgs { entry, flags: windowless, excluded_capabilities, storage, app_args, program });
+    run_windowless(WindowlessArgs { entry, flags: windowless, declared, storage, app_args, program });
   }
   if test {
     let size = size.unwrap_or(DEFAULT_WINDOW_SIZE);
-    run_tests(TestArgs { app, filter, seed, failures, size, fonts, excluded_capabilities, storage, app_args, program });
+    run_tests(TestArgs { app, filter, seed, failures, size, fonts, declared, storage, app_args, program });
   }
   let launch = crate::Launch { link, ..Default::default() };
   if render {
@@ -594,7 +587,7 @@ fn command_line(program: Program) {
       size: size.unwrap_or(DEFAULT_WINDOW_SIZE),
       stats,
       fonts,
-      excluded_capabilities,
+      declared,
       storage,
       app_args,
       program,
@@ -612,7 +605,7 @@ fn command_line(program: Program) {
     stats,
     dev_server,
     fonts,
-    excluded_capabilities,
+    declared,
     storage,
     app_args,
     program,
@@ -628,7 +621,7 @@ struct TestArgs {
   failures: Option<String>,
   size: (u32, u32),
   fonts: crate::manifest::AppFonts,
-  excluded_capabilities: Vec<&'static str>,
+  declared: crate::manifest::Declared,
   storage: crate::storage::StorageSpec,
   app_args: Vec<String>,
   program: Program,
@@ -649,7 +642,7 @@ struct RenderArgs {
   size: (u32, u32),
   stats: bool,
   fonts: crate::manifest::AppFonts,
-  excluded_capabilities: Vec<&'static str>,
+  declared: crate::manifest::Declared,
   storage: crate::storage::StorageSpec,
   app_args: Vec<String>,
   program: Program,
@@ -683,7 +676,7 @@ fn run_render(args: RenderArgs) -> ! {
     args.size,
     args.stats,
     args.fonts,
-    args.excluded_capabilities,
+    args.declared,
     args.storage,
     args.app_args,
     args.program,
@@ -717,18 +710,9 @@ fn run_tests(args: TestArgs) -> ! {
   });
   let run = crate::TestRun { options, failures };
   let rt = crate::entry::host_runtime();
-  let passed = crate::start_tests(
-    &rt,
-    app,
-    run,
-    args.size,
-    args.fonts,
-    args.excluded_capabilities,
-    args.storage,
-    args.app_args,
-    args.program,
-  )
-  .is_ok();
+  let passed =
+    crate::start_tests(&rt, app, run, args.size, args.fonts, args.declared, args.storage, args.app_args, args.program)
+      .is_ok();
   std::process::exit(if passed { 0 } else { 1 })
 }
 

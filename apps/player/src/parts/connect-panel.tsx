@@ -1,5 +1,5 @@
-// The connect panel: every way to reach a dev server in one place - type an
-// address, discover one on the network, scan its QR (the icon in the heading
+// The connect panel: every way to reach a dev server in one place - press one
+// found on the network, type an address, scan its QR (the icon in the heading
 // row, mirroring the home header's) - plus the recents. The /connect route,
 // reached from the dev card's Connect button; takes the home SplitView's list
 // pane. Its column gets the list's treatment (same max width, centered) so
@@ -12,8 +12,8 @@
 import { Show, For } from "solid-js"
 import { View, Card, Text, TextInput, Button, space } from "@solidrt/components"
 import { useRouter } from "@solidrt/router"
-import { canDiscover, discover } from "sol:dev"
 import { BackButton } from "./back-button"
+import { NearbyCard } from "./nearby-card"
 import { ScanButton } from "./scan-button"
 import { recentAddresses } from "./dev-connection"
 import { dial } from "./app-state"
@@ -66,23 +66,7 @@ export function ConnectPanel() {
               does not enumerate cameras to decide. */}
           <ScanButton onPress={() => router.navigate(scan)} />
         </View>
-        {/* Parked: the client-side mDNS browse works, but the CLI no longer
-        advertises _solidrt._tcp (dropped for the p2p ticket flow, see
-        dev-server.ts), so Discover would search forever.
-        <Show when={canDiscover}>
-          <View layout={{ flexDirection: "row", gap: space("sm") }}>
-            <Button
-              variant="secondary"
-              onPress={() => {
-                discover()
-                router.back()
-              }}
-            >
-              Discover
-            </Button>
-          </View>
-        </Show>
-        */}
+        <NearbyCard onConnect={dial} />
         <Card title="Manual">
           <View layout={{ flexDirection: "row", gap: space("md") }}>
             <TextInput

@@ -18,15 +18,18 @@ answer; never fold them into one check, and never guess from the OS.
 | Is the module in this build? | `Flux.capabilities.includes("camera")` | never: frozen for the process |
 | Does this platform have it? | `availability("camera")` | reactive: a probe settles, a device comes or goes, a call corrects it |
 | Did the user allow it? | `permission("camera")` (`Flux.permission`) | reactive: the user answers a prompt, or changes it in the system settings |
-| Does the project use it? | `solidrt.uses` in package.json | at pack time; a name switched off leaves `Flux.capabilities` |
+| Does the project use it? | `solidrt.uses` in package.json, `solidrt.discovery` for service types | at pack time; a name switched off leaves `Flux.capabilities` |
 
 The platform names are `link`, `dialog`, `share`, `clipboard-image`,
-`haptics`, `camera`, `microphone`, `audio`, `video-encode`, `wake` and
-`notify`. Any other name throws a TypeError. camera, microphone, audio
-and video-encode are build names too (`Flux.capabilities`); the other
-seven are platform facts only, and the modules behind them (`flux:link`,
-`flux:dialog`, `navigator.share`, `navigator.clipboard`, `flux:haptics`,
-`flux:wake`, `flux:notify`) exist on every build.
+`haptics`, `camera`, `microphone`, `audio`, `video-encode`, `wake`,
+`notify` and `discovery`. Any other name throws a TypeError. camera,
+microphone, audio and video-encode are build names too
+(`Flux.capabilities`); the other eight are platform facts only, and the
+modules behind them (`flux:link`, `flux:dialog`, `navigator.share`,
+`navigator.clipboard`, `flux:haptics`, `flux:wake`, `flux:notify`,
+`flux:discovery`) exist on every build. `discovery` reads "unavailable" in
+a project that declares no service type in `solidrt.discovery`: add
+`"discovery": ["_mygame._tcp"]` first.
 
 ## Availability: three states
 
@@ -127,8 +130,9 @@ What each platform reports:
 ## Tests and verification
 
 Under `sol test` link, dialog, share, clipboard-image, haptics, wake and
-notify read
-`"available"` (the test host records those calls and shows nothing);
+notify read `"available"` (the test host records those calls and shows
+nothing), and so does discovery in a project that declares a type (an
+advertisement is seen by the browsers of the same test only);
 camera, microphone and audio read `"unknown"`. video-encode is not
 overridden: it is the platform's own answer, `"unknown"` until
 `flux:video` loads or a `record()` ran. A test sets another state

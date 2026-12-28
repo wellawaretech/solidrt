@@ -18,8 +18,8 @@
 //! `Unknown` never hides a feature that would have worked.
 //!
 //! Who sets what:
-//! - Link, share, the clipboard image, haptics, wakes and notifications
-//!   are probed once, at the
+//! - Link, share, the clipboard image, haptics, wakes, notifications and
+//!   discovery are probed once, at the
 //!   first read (`of`) or the first `set`, whichever comes first. The first
 //!   read, not `Platform::init`: headless flux opens links and never builds
 //!   a `Platform`. No reader sees these before their probe, so the probe
@@ -135,6 +135,8 @@ pub enum Facility {
   Wake,
   /// Showing the person a notification (`crate::notify`).
   Notify,
+  /// Services on the local network (`crate::discovery`).
+  Discovery,
 }
 
 impl Facility {
@@ -151,11 +153,12 @@ impl Facility {
     Facility::VideoEncode,
     Facility::Wake,
     Facility::Notify,
+    Facility::Discovery,
   ];
 
   /// The facility's name: "link", "dialog", "share", "clipboard-image",
-  /// "haptics", "camera", "microphone", "audio", "video-encode", "wake" or
-  /// "notify".
+  /// "haptics", "camera", "microphone", "audio", "video-encode", "wake",
+  /// "notify" or "discovery".
   pub fn name(self) -> &'static str {
     match self {
       Facility::Link => "link",
@@ -169,6 +172,7 @@ impl Facility {
       Facility::VideoEncode => "video-encode",
       Facility::Wake => "wake",
       Facility::Notify => "notify",
+      Facility::Discovery => "discovery",
     }
   }
 
@@ -243,6 +247,7 @@ fn probe_once() {
       (Facility::Haptics, crate::haptics::probe()),
       (Facility::Wake, crate::wake::probe()),
       (Facility::Notify, crate::notify::probe()),
+      (Facility::Discovery, crate::discovery::probe()),
     ] {
       STATES[facility.index()].store(state.to_u8(), Ordering::Release);
     }

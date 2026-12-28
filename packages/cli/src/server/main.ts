@@ -45,6 +45,7 @@ import {
   resolveQuery,
 } from "./control"
 import { controlRefusal } from "./control-access"
+import { announce } from "./announce"
 import { crashReason } from "./crash"
 import { printIdentity } from "./identity"
 import { createTunnelEndpoint, TUNNEL_PROTOCOL } from "./tunnel"
@@ -495,6 +496,7 @@ state.serverUrl = `${address}:${server.port}`
 await writeRecord(config, server.port, address)
 
 printIdentity()
+let stopAnnouncing = args.lan && !args.noDiscovery ? announce(config.key, server.port, (line) => console.log(line)) : () => {}
 
 // Keepalive
 let keepalive = setInterval(() => {
@@ -513,11 +515,11 @@ let checkChild: Child | null = null
 let simulatorClient: { device: string; bundleId: string } | null = null
 
 // The orderly stop (stop.ts), every path's: `release` gives up what makes
-// this server visible (the registry record, the local client and the
-// startup typecheck with what they started, the watcher, the repl, the
-// keepalive, the long polls), `finish` closes the server, its connections
-// given SHUTDOWN_DRAIN_MS to end by themselves, and exits after the reap;
-// all within SHUTDOWN_DEADLINE_MS. The split is for the control API: it
+// this server visible (the announcement, the registry record, the local
+// client and the startup typecheck with what they started, the watcher, the
+// repl, the keepalive, the long polls), `finish` closes the server, its
+// connections given SHUTDOWN_DRAIN_MS to end by themselves, and exits after
+// the reap; all within SHUTDOWN_DEADLINE_MS. The split is for the control API: it
 // acks a shutdown only once the record is gone, so a `sol run` issued right
 // after the ack never meets the dying server's record.
 let stop = orderlyStop({
@@ -529,6 +531,7 @@ let stop = orderlyStop({
   release: async () => {
     shuttingDown = true
     clearInterval(keepalive)
+    stopAnnouncing()
     stopRepl()
     stopWatcher()
     endLongPolls()

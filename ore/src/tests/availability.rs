@@ -21,7 +21,8 @@ fn every_facility_has_its_name() {
       "audio",
       "video-encode",
       "wake",
-      "notify"
+      "notify",
+      "discovery"
     ]
   );
   assert_eq!(Availability::Available.name(), "available");

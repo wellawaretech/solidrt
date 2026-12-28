@@ -18,22 +18,25 @@ fn window_size_is_none_without_the_key() {
 }
 
 #[test]
-fn excluded_capabilities_is_empty_without_uses() {
-  assert!(manifest("").excluded_capabilities().is_empty());
+fn a_manifest_of_no_project_declares_nothing() {
+  assert_eq!(manifest("").declared(), crate::manifest::Declared::default());
 }
 
 #[test]
-fn excluded_capabilities_is_empty_when_every_declaration_is_used() {
-  let manifest =
-    manifest(r#","uses":["camera","microphone","haptics","internet","wake","exact-wake","notify","alarm"]"#);
-  assert!(manifest.excluded_capabilities().is_empty());
+fn nothing_is_excluded_when_every_declaration_is_used() {
+  let manifest = manifest(
+    r#","uses":["camera","microphone","haptics","internet","wake","exact-wake","notify","alarm"],"discovery":["_mygame._tcp"]"#,
+  );
+  let declared = manifest.declared();
+  assert!(declared.excluded.is_empty());
+  assert_eq!(declared.discovery, Some(vec!["_mygame._tcp".to_string()]));
 }
 
 #[test]
-fn excluded_capabilities_lists_a_declaration_left_out() {
+fn a_declaration_left_out_is_excluded() {
   let manifest = manifest(r#","uses":["microphone","haptics","wake","notify"]"#);
   // exact-wake and alarm are off unless the project declares them.
-  assert_eq!(manifest.excluded_capabilities(), vec!["camera", "exact-wake", "alarm"]);
+  assert_eq!(manifest.declared().excluded, vec!["camera", "exact-wake", "alarm", "discovery"]);
 }
 
 #[test]

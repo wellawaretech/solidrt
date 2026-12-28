@@ -100,7 +100,7 @@ async function withRunServer(
 
 test("sol run on the LAN stops whole over the control API, its client included", async () => {
   if (!(await haveClient())) return
-  await withRunServer("run-lan", ["--lan"], async (server) => {
+  await withRunServer("run-lan", ["--lan", "--no-discovery"], async (server) => {
     await stopsWhole(
       server,
       async () => {

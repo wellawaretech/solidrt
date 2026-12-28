@@ -61,6 +61,9 @@ that you do not use to `false`. The reading list needs only `internet`:
 }
 ```
 
+If the app uses `flux:discovery`, also list its service types in the
+`discovery` key. Refer to [`sol pack`](/tools/pack/#discovery).
+
 ## 4. Pack for a computer
 
 ```sh

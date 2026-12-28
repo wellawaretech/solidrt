@@ -165,7 +165,7 @@ pub(crate) struct WindowlessRun {
   pub entry: AppSource,
   pub wake: Wake,
   pub deadline: Duration,
-  pub excluded_capabilities: Vec<&'static str>,
+  pub declared: crate::manifest::Declared,
   pub args: Vec<String>,
   pub own_platform: bool,
 }
@@ -349,12 +349,8 @@ pub(crate) fn run_engine(
   };
   let builder = install(builder);
   let builder = {
-    let excluded = run.excluded_capabilities.clone();
-    builder.plugin(move |ctx| {
-      for name in &excluded {
-        flux::exclude_capability(&ctx, name);
-      }
-    })
+    let declared = run.declared.clone();
+    builder.plugin(move |ctx| declared.install(&ctx))
   };
   let engine = builder.build();
   let exec = engine.exec_handle();

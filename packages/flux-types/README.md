@@ -50,7 +50,7 @@ so they are not in this package.
 
 - `Flux` global (`version`, `capabilities`).
 - `flux:*` modules: `flux:http`, `flux:fs`, `flux:sqlite`, `flux:subprocess`,
-  `flux:p2p`, `flux:net`, `flux:ssh`, `flux:mdns`, `flux:process`,
+  `flux:p2p`, `flux:net`, `flux:ssh`, `flux:discovery`, `flux:process`,
   `flux:tty`, `flux:path`, `flux:wasm`,
   and (on a gui-enabled runtime)
   `flux:camera`, `flux:microphone`, `flux:audio`, `flux:gpu`, `flux:spatial`,

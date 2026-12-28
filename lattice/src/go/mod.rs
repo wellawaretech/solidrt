@@ -1,7 +1,6 @@
 mod config;
 pub(crate) mod connection;
 pub(crate) mod control;
-mod discover;
 pub(crate) mod icon;
 pub(crate) mod proxy;
 mod session;

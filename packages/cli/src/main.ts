@@ -90,7 +90,7 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
     if (values.file) args.push("--file")
   }
   if (port !== undefined) args.push("--port", String(port))
-  for (let flag of ["lan", "lan-control", "proxy-http", "tunnel", "stats", "minify", "raw-assets"] as const) {
+  for (let flag of ["lan", "lan-control", "no-discovery", "proxy-http", "tunnel", "stats", "minify", "raw-assets"] as const) {
     if (values[flag]) args.push(`--${flag}`)
   }
   // A shipped demos project holds built assets and installs no tool.

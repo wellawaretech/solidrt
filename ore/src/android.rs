@@ -165,7 +165,7 @@ fn publish(
 }
 
 // Run `f` on a raw env a native method (or SDL) handed this thread.
-fn with_raw_env<T>(
+pub(crate) fn with_raw_env<T>(
   env: *mut jni::sys::JNIEnv,
   f: impl FnOnce(&mut jni::Env<'_>) -> Result<T, jni::errors::Error>,
 ) -> Result<T, String> {
@@ -385,6 +385,20 @@ pub(crate) fn with_activity_and_helpers<T>(
     Ok(None) => Err(ActivityError::NoActivity),
     Err(e) => Err(ActivityError::Failed(e)),
   }
+}
+
+/// A Java `String[]` of `strings`, in order.
+pub(crate) fn java_string_array<'local, 's>(
+  env: &mut jni::Env<'local>,
+  strings: impl ExactSizeIterator<Item = &'s str>,
+) -> Result<JObjectArray<'local, JString<'local>>, jni::errors::Error> {
+  let empty = env.new_string("")?;
+  let array = JObjectArray::<JString>::new(env, strings.len(), &empty)?;
+  for (i, s) in strings.enumerate() {
+    let element = env.new_string(s)?;
+    array.set_element(env, i, &element)?;
+  }
+  Ok(array)
 }
 
 /// The strings of a Java `String[]`, in order.

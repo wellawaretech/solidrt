@@ -1,7 +1,7 @@
 //! The `flux:*` modules that marshal ore, the OS layer: the platform's own
 //! facilities, such as opening a link, playing haptic feedback, waking
-//! the app at a time or showing the person a notification. A web
-//! standard that ore backs
+//! the app at a time, showing the person a notification or finding
+//! services on the local network. A web standard that ore backs
 //! (`navigator.languages`) is marshalled in `standards_plugins/` instead.
 //! The file dialogs need the window as their parent and the pump for their
 //! answer, so `flux:dialog` sits behind the `gui` feature. Whether each
@@ -12,6 +12,7 @@
 pub mod availability;
 #[cfg(feature = "gui")]
 pub mod dialog;
+pub mod discovery;
 pub mod haptics;
 pub mod link;
 pub mod notify;

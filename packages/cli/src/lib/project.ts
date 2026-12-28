@@ -4,6 +4,7 @@ import type { BuiltAsset } from "../types/assets"
 import { fail } from "./fail"
 import { checkFontsMap, fontAnnotations, STOCK_FONT_ROLES, type ManifestFont } from "./fonts"
 import { iconBackgroundRgb } from "./icon-background"
+import { checkDiscovery, discoveryEntry } from "./discovery"
 import { checkUses, usesEntry, type Use, type UsesMap } from "./uses"
 import { checkWindowSize, type WindowSize } from "./window-size"
 import { runIfThere } from "./spawn"
@@ -45,6 +46,11 @@ import { runIfThere } from "./spawn"
 //       "internet": true            // default, false drops one and the
 //     },                            // runtime leaves it out of
 //                                   // Flux.capabilities
+//     "discovery": ["_mygame._tcp"],
+//                                   // the service types the app advertises
+//                                   // and browses on the local network
+//                                   // (see discovery.ts); without the key
+//                                   // flux:discovery is unavailable
 //     "backup": false,              // true lets the OS back up the app's data/
 //                                   // folder; off keeps it on the device
 //     "android": {                  // pack --apk (and, later, --aab)
@@ -119,6 +125,8 @@ export type ProjectConfig = {
   iconBackground?: string
   /** What the app declares it uses (USES in uses.ts); an absent name is on. */
   uses?: UsesMap
+  /** The service types the app advertises and browses (discovery.ts). */
+  discovery?: string[]
   /** Let the OS back up the app's data/ folder; off keeps it on the device. */
   backup?: boolean
   android?: AndroidConfig
@@ -184,7 +192,7 @@ function parseAndroidConfig(raw: unknown): AndroidConfig {
 export type Project = { dir: string; name: string | undefined; version: string | undefined; config: ProjectConfig }
 
 // Every key the `solidrt` object accepts (the ProjectConfig fields).
-const PROJECT_KEYS = ["entry", "appId", "org", "displayName", "windowSize", "icon", "iconBackground", "uses", "backup", "fonts", "textures", "assets", "android", "background", "runtime"]
+const PROJECT_KEYS = ["entry", "appId", "org", "displayName", "windowSize", "icon", "iconBackground", "uses", "discovery", "backup", "fonts", "textures", "assets", "android", "background", "runtime"]
 
 /**
  * The font aliases a runtime binds, as its build listed them beside its
@@ -220,6 +228,8 @@ function parseProjectConfig(raw: unknown, dir: string): ProjectConfig {
   // new name.
   let usesError = checkUses(config)
   if (usesError) fail(usesError)
+  let discoveryError = checkDiscovery(config)
+  if (discoveryError) fail(discoveryError)
   // Null = unset (see the header note): stripped here so every reader sees
   // the same absent key it would for an omitted one.
   for (let key of Object.keys(config)) {
@@ -350,7 +360,7 @@ export function buildManifest(code: string, entry: string, extra: ManifestAsset[
     appId: identity.appId,
     displayName: identity.displayName,
     ...manifestWindowSize(projectDir),
-    ...manifestUses(projectDir),
+    ...manifestDeclarations(projectDir),
     runtimeVersion: RUNTIME_VERSION,
     solidrtVersion: SOLIDRT_VERSION,
     ...(icon ? { icon } : {}),
@@ -376,14 +386,15 @@ export function manifestWindowSize(projectDir: string | null): { windowSize?: Wi
 }
 
 /**
- * The manifest's `uses` entry, to spread in right after `windowSize` by both
- * manifest writers: the declared set as a sorted array of names (uses.ts),
- * which lattice reads to leave a switched-off name out of
- * `Flux.capabilities`. Present whenever there is a project; empty in file
- * mode, which the runtime reads as "everything is used".
+ * The manifest's `uses` and `discovery` entries, to spread in right after
+ * `windowSize` by both manifest writers: the declared names (uses.ts) and
+ * service types (discovery.ts) as sorted arrays, which lattice holds the
+ * app to. `uses` is there whenever there is a project; both are absent in
+ * file mode, which the runtime reads as "everything is used".
  */
-export function manifestUses(projectDir: string | null): { uses?: Use[] } {
-  return usesEntry(loadProject(projectDir)?.config ?? null)
+export function manifestDeclarations(projectDir: string | null): { uses?: Use[]; discovery?: string[] } {
+  let config = loadProject(projectDir)?.config ?? null
+  return { ...usesEntry(config), ...discoveryEntry(config) }
 }
 export type { ManifestFont } from "./fonts"
 

@@ -134,6 +134,7 @@ Android needs:
     "notify": true,
     "alarm": false
   },
+  "discovery": ["_mygame._tcp"],
   "backup": false,
   "android": {
     "versionCode": 1,
@@ -255,6 +256,23 @@ user answers, so an app must let the user try again.
 | `exact-wake` | `SCHEDULE_EXACT_ALARM` | nothing | nothing | nothing | nothing |
 | `notify` | `POST_NOTIFICATIONS` | iOS nothing (the app asks for the `UNUserNotificationCenter` authorization when it runs); macOS nothing | nothing | nothing | nothing |
 | `alarm` | `USE_FULL_SCREEN_INTENT` | iOS the AlarmKit entitlement (later); macOS nothing | nothing | nothing | nothing |
+
+### discovery
+
+`discovery` is the list of the service types that the app announces and finds
+on the local network, with `flux:discovery`. Refer to
+[Services on the local network](/runtime/#services-on-the-local-network).
+
+The manifest contains the list. The runtime rejects a type that is not in it,
+on all platforms. Without the key, `Flux.availability("discovery")` is
+`"unavailable"`. A list with `"internet": false` in `uses` is an error.
+
+| Platform | Declaration |
+| --- | --- |
+| iOS and macOS | `NSBonjourServices`, with each type, and `NSLocalNetworkUsageDescription` |
+| Flatpak | `--system-talk-name=org.freedesktop.Avahi` |
+| Snap | `avahi-control` plug |
+| Android and Windows | nothing |
 
 ### android
 

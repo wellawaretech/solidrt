@@ -283,16 +283,13 @@ which = "=8.0.7"
 # that tokio's UdpSocket::bind doesn't expose: bind via socket2, then adopt with
 # UdpSocket::from_std. Already in the tree (tokio depends on it).
 socket2 = "=0.6.7"
-# DNS message codec for flux:mdns (mDNS / DNS-SD). Shared with iroh's deps
-# while `p2p` is on; default features (std only) cover build + parse.
-hickory-proto = "=0.26.4"
 # Cross-platform interface enumeration (name / IPv4+prefix / MAC / flags) for
 # flux:net interfaces() - the no-subprocess replacement for parsing `ip addr`.
 # Shared with iroh's deps while `p2p` is on.
 netdev = "=0.48.1"
 # The WHATWG URL parser and the form-urlencoded query format (forge::url,
 # the URL and URLSearchParams globals; forge::p2p reads a relay URL with it).
-# Already in every build (hickory-proto depends on it).
+# Shared with iroh's deps while `p2p` is on.
 url = "=2.5.9"
 # The Encoding Standard's decoders (forge::encoding, the TextDecoder global
 # and the UTF-8 decode of a body read): Firefox's implementation, every

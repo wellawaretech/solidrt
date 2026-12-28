@@ -875,12 +875,6 @@ Shaped, not started.
   while the phone sat on its initial screen, indistinguishable from a crash to
   the person holding it; broadcast and form-factor signals would remove the
   incentive to single-thread.
-- **[Fix mDNS discovery (Discover finds nothing)](backlog/mdns-discovery.md)** [2026-08-01]
-  The go client's mDNS browse is intact but nothing advertises _solidrt._tcp
-  anymore since the dev server moved into flux and advertise was deliberately
-  dropped, so Discover searches forever; restoring it means a forge::mdns
-  responder (advertise) exposed as a flux capability, and its feasibility next
-  to system responders is unproven.
 - **[Media a user brings does not open - no MP3 or FLAC, no EXIF orientation, only the first frame of an animated image](backlog/media-format-gaps.md)** [2026-12-23]
   Audio clips are WAV and Opus only, so a user's own music does not play;
   image decode ignores EXIF orientation, so a phone photo shows on its side,
@@ -901,10 +895,10 @@ Shaped, not started.
   also call.
 - **[Put every optional flux module behind a cargo feature](backlog/module-feature-flags.md)** [2026-10-06]
   A custom runtime can only leave out what is a cargo feature all the way
-  down, and today sqlite, subprocess, mdns and QR scanning are unconditional
-  (wasm, p2p and http are done); make each optional module a lattice feature,
-  chosen in the runtime crate's Cargo.toml with the stock set as default and
-  the player carrying all of them, starting with wasm.
+  down, and today sqlite, subprocess and QR scanning are unconditional (wasm,
+  p2p and http are done); make each optional module a lattice feature, chosen
+  in the runtime crate's Cargo.toml with the stock set as default and the
+  player carrying all of them, starting with wasm.
 - **[Move JSX compilation to the native Oxc compiler](backlog/native-jsx-compiler.md)** [2026-08-28]
   Measure first: Babel's share of the dev server's save-to-reload rebuild on
   three apps; under 200 ms and 25 percent closes the item, above it the lever
@@ -3621,6 +3615,13 @@ Finished, kept for the reasoning.
   once per option; the read was in the segment's ref callback (the For index,
   later a store-backed option's value), and Select's option row had the same
   read. Both now read no reactive value there, pinned by app tests."
+- **[Service discovery through the OS - advertise and live browse, in place of our own mDNS](done/service-discovery.md)** [2026-08-01]
+  flux:mdns speaks mDNS on its own socket and gives wrong results (services
+  that are gone, entries with no host or port, addresses that change per run,
+  one interface asked), nothing can advertise, and the go client's Discover
+  leaks and can hang; replace all of it with one ore facility over the OS
+  service (Avahi, dns_sd, NsdManager, the Windows DNS-SD API), and let the
+  player list dev servers with it.
 - **[Animate shadow as one value](done/shadow-transition.md)** [2026-09-27]
   `shadow` joins the native transitions - offset, blur, spread and color move
   together on one track, an unset shadow counts as none, so elevation changes

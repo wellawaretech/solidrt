@@ -21,7 +21,9 @@
 //! sheet, OS signals with their default action back after the last
 //! listener (`signal`), haptic feedback (`haptics`), wakes (`wake`: the app woken at
 //! a time, its schedule file and the OS's or a timer's arm), notifications
-//! (`notify`: what the OS shows the person, now or at a time), the clipboard, Android's content
+//! (`notify`: what the OS shows the person, now or at a time), services on
+//! the local network (`discovery`: announcing one, and a live view of the
+//! ones there), the clipboard, Android's content
 //! providers (`content`), a file's identity (`file_id`), making a file that was
 //! not there (`file_new`), replacing a file by a rename (`file_replace`), a file only its owner reads (`file_private`),
 //! the audio devices
@@ -67,6 +69,7 @@ pub mod crash;
 pub mod cursor;
 #[cfg(feature = "window")]
 pub mod dialog;
+pub mod discovery;
 pub mod display;
 pub mod display_vsync;
 pub mod event;

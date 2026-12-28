@@ -11,7 +11,7 @@ use crate::plugins::apps::{self, AppEntry, AppsControl, AppsControlInner};
 use crate::plugins::dev::{self, DevControl, DevControlInner};
 
 /// Install the dev control as context userdata, backing the `sol:dev` module
-/// with connect/discover/stop that forward onto `cmd_tx`. `recents` is a
+/// with connect/stop that forward onto `cmd_tx`. `recents` is a
 /// snapshot of recently connected addresses (most-recent-first).
 pub fn install_dev_control(
   ctx: Ctx<'_>,
@@ -20,7 +20,6 @@ pub fn install_dev_control(
   launch_address: Option<String>,
 ) {
   let connect_tx = cmd_tx.clone();
-  let discover_tx = cmd_tx.clone();
   let stop_tx = cmd_tx;
 
   let control = DevControl::new(DevControlInner {
@@ -31,15 +30,9 @@ pub fn install_dev_control(
       let cmd = if addr.contains('|') { DevCmd::ConnectTicket(addr) } else { DevCmd::Connect(addr) };
       let _ = connect_tx.send(cmd);
     }),
-    discover: Box::new(move || {
-      let _ = discover_tx.send(DevCmd::Discover);
-    }),
     stop: Box::new(move || {
       let _ = stop_tx.send(DevCmd::Stop);
     }),
-    // discover is mDNS (discover.rs); the flag lets the player show only
-    // the buttons that apply.
-    can_discover: super::discover::AVAILABLE,
     recents,
     launch_address,
   });

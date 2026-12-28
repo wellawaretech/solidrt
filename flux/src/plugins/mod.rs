@@ -15,7 +15,6 @@ pub mod events;
 pub mod js_error;
 pub(crate) mod js_source;
 pub mod marshal;
-#[cfg(feature = "ssh")]
 pub(crate) mod options;
 pub(crate) mod rejections;
 pub mod seekable;
@@ -90,9 +89,6 @@ pub(crate) async fn init_context(
     loader.add_module("flux:ssh", crate::forge_plugins::ssh::SshModule);
   }
 
-  resolver.add_module("flux:mdns");
-  loader.add_module("flux:mdns", crate::forge_plugins::mdns::MdnsModule);
-
   resolver.add_module("flux:process");
   loader.add_module("flux:process", crate::forge_plugins::process::ProcessModule);
 
@@ -128,6 +124,9 @@ pub(crate) async fn init_context(
 
   resolver.add_module("flux:wake");
   loader.add_module("flux:wake", crate::ore_plugins::wake::WakeModule);
+
+  resolver.add_module("flux:discovery");
+  loader.add_module("flux:discovery", crate::ore_plugins::discovery::DiscoveryModule);
 
   resolver.add_module("flux:notify");
   loader.add_module("flux:notify", crate::ore_plugins::notify::NotifyModule);
@@ -172,6 +171,7 @@ pub(crate) async fn init_context(
       crate::ore_plugins::haptics::store_state(&ctx);
       crate::ore_plugins::wake::store_state(&ctx);
       crate::ore_plugins::notify::store_state(&ctx);
+      crate::ore_plugins::discovery::store_state(&ctx);
       crate::standards_plugins::share::store_state(&ctx);
       crate::ore_plugins::availability::store_state(&ctx);
       crate::ore_plugins::permission::store_state(&ctx);
@@ -406,6 +406,43 @@ pub fn exclude_capability(ctx: &Ctx<'_>, name: &str) {
 /// `exclude_capability`).
 pub fn capability_excluded(ctx: &Ctx<'_>, name: &str) -> bool {
   ctx.userdata::<CapabilityRegistry>().is_some_and(|registry| registry.0.borrow().excluded.contains(name))
+}
+
+/// What an isolate takes over from `ctx`'s engine, as a plugin of the
+/// isolate's: the capabilities the app's project declared it does not use,
+/// the service types it declares, and the sessions that never reach the
+/// platform (a test host's engine, a render). Without it the app's own
+/// declaration would end at its first isolate, and a test's isolate would
+/// open a real link.
+pub(crate) fn inherited(ctx: &Ctx<'_>) -> impl for<'js> FnOnce(Ctx<'js>) + Send + 'static {
+  let excluded = ctx.userdata::<CapabilityRegistry>().map(|registry| registry.0.borrow().excluded.clone());
+  let discovery = crate::discovery::inherited(ctx);
+  let link = crate::link::session(ctx).is_some_and(|session| session.is_record_only());
+  let share = crate::share::session(ctx).is_some_and(|session| session.is_record_only());
+  let haptics = crate::haptics::session(ctx).is_some_and(|session| session.is_record_only());
+  let wake = crate::wake::session(ctx).is_some_and(|session| session.is_record_only());
+  let notify = crate::notify::session(ctx).is_some_and(|session| session.is_record_only());
+  move |ctx| {
+    for name in excluded.iter().flatten() {
+      exclude_capability(&ctx, name);
+    }
+    discovery(&ctx);
+    if link {
+      crate::link::set_record_only(&ctx);
+    }
+    if share {
+      crate::share::set_record_only(&ctx);
+    }
+    if haptics {
+      crate::haptics::set_record_only(&ctx);
+    }
+    if wake {
+      crate::wake::set_record_only(&ctx);
+    }
+    if notify {
+      crate::notify::set_record_only(&ctx);
+    }
+  }
 }
 
 /// The names `Flux.capabilities` holds: the listed ones, in registration

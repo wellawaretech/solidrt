@@ -102,8 +102,8 @@ agents/testing.md.
   `app.setAvailability(name, state)` sets what `availability(name)` reads
   (`"available"`, `"unavailable"` or `"unknown"`); under test link,
   dialog, share, clipboard-image, haptics, wake and notify read
-  `"available"`,
-  camera, microphone and audio `"unknown"`, and video-encode the
+  `"available"`, and so does discovery in a project that declares a service
+  type; camera, microphone and audio `"unknown"`, and video-encode the
   platform's own answer (`"unknown"` until `flux:video` loads or a
   `record()` ran). A reader updates with the next
   frame: `settle()` after it.
