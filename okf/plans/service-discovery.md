@@ -171,9 +171,21 @@ did not show it again.
    reaches the network, as `flux:notify` does it. The Avahi arm is tested
    for real in the Linux CI job; the other arms on a device.
 9. **The dev server advertises `_solidrt._tcp` with `--lan` only.** TXT
-   carries the project's name. The player lists what it finds, in
-   JavaScript, on every platform. `go/discover.rs`, `mdns-sd`, and
+   carries the project's name and the computer's name. The p2p ticket stays
+   out: whoever holds it can connect. `go/discover.rs`, `mdns-sd`, and
    `discover`, `canDiscover` and `searching` in `sol:dev` go.
+10. **The player has a "Nearby" card on its Connect screen**, above the
+    manual address, on every platform, in JavaScript over `flux:discovery`.
+    It lists the servers by project and computer while the screen is open.
+    A press connects by address, as the manual card does. It never connects
+    by itself, also with one server in the list: any machine can announce
+    itself under any name, and a connection runs its code. An empty list
+    says to start the server with `--lan`. Where discovery is unavailable
+    the card is not there. The player's own `Info.plist` names
+    `_solidrt._tcp`.
+
+Approved by the maintainer on 2026-12-28, with the runs on the Windows PC,
+the tablet and the Mac mini.
 
 ## Not tested
 
