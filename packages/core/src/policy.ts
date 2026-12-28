@@ -81,7 +81,7 @@ export interface PowerPreferenceState {
 
 /** When the runtime collects the app's garbage, and who chose it. */
 export interface GarbageCollectionState {
-  /** Collect while the app is at rest: no frame demanded, nothing pressed. */
+  /** Collect while the app is at rest: no frame made or asked for, nothing pressed. */
   atRest: boolean
   /**
    * Bytes the JavaScript heap may grow after a collection before the next

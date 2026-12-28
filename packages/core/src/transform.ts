@@ -429,6 +429,7 @@ export function createTransform(options: TransformOptions) {
       }
       pointers.delete(e.pointerId)
       reported.delete(e.pointerId)
+      if (pointers.size === 0) forget()
       ref = pointers.size > 0 ? measure() : null
     },
     onPointerCancel: (e: PointerEvent) => {
@@ -441,6 +442,7 @@ export function createTransform(options: TransformOptions) {
       }
       pointers.delete(e.pointerId)
       reported.delete(e.pointerId)
+      if (pointers.size === 0) forget()
       ref = pointers.size > 0 ? measure() : null
     },
   }

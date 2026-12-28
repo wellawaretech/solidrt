@@ -135,9 +135,10 @@ getCoalescedEvents(): PointerEvent[]
    through it and is timed.
 3. **lattice: at rest.** The frame closure asks after its work. Idle ticks bring it
    there also when nothing is painted, so there is no timer. Rest is: no frame
-   demanded, no button or finger down, for `REST_MS` (200), and the heap grew by
-   `REST_GROWTH` (2 MB). A stepped run (tests, render) never collects at rest, so
-   its frames stay the same.
+   produced or demanded, no pointer moved, no button or finger down, for `REST`
+   (200 ms), and the heap grew by `REST_GROWTH` (2 MB). A new engine starts as
+   busy. A stepped run (tests, render) and a paused dev clock never collect at
+   rest, so their frames stay the same.
 4. **lattice: the bound.** The same place collects when the growth passes the
    headroom. So the pause falls between two frames, and it is timed.
 5. **The engine's threshold is the last resort**, at two headrooms, for one long
@@ -148,9 +149,11 @@ getCoalescedEvents(): PointerEvent[]
    keeps the engine's own rule. A pause there stops no frame. `collectGarbage` and
    `memoryUsage` work there too.
 7. **The raw positions.** The resampler keeps what each dispatch covered, at most
-   its 100 ms of history. `getCoalescedEvents()` asks for them when it is called,
-   so a move that nobody asks about costs nothing. It maps them into the frames of
-   the current target, as the event itself is.
+   its 100 ms of history. The router maps them into the frames of each target at
+   the dispatch, as the event itself is. `getCoalescedEvents()` makes the event
+   objects when it is called, once per target, so a move that nobody asks about
+   makes none. An event holds no reference to itself: each one would be a cycle,
+   garbage for the next collection.
 8. **core: the trackers.** `createPan`, `createTransform`, `createSwipe` and the
    pointer feed push the coalesced positions through one helper. A predicted move
    has none. The gap rule stays: a hole in the raw positions is a finger that

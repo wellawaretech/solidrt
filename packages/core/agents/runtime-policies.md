@@ -174,8 +174,9 @@ and it lengthens with the objects the app holds: on a 2020 tablet 12 to
 23 ms with 29,000 objects, 51 to 62 ms with 65,000.
 
 - `atRest` (default `true`): collect while the app is at rest, when the
-  heap grew by a few MB. At rest is 200 ms in which nothing asks for a frame
-  and no finger or button is down, so the pause falls where no one sees it.
+  heap grew by a few MB. At rest is 200 ms in which no frame is made or
+  asked for, no pointer moves and no finger or button is down, so the pause
+  falls where no one sees it. A paused dev clock is no rest.
 - `headroom` (default 32 MB, in bytes): how far the heap may grow after a
   collection before one runs between two frames, whatever the app does. It
   bounds the memory of an app that never rests (an animation without an

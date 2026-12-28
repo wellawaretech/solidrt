@@ -57,7 +57,7 @@ const VELOCITY_MIN_STEP_MS = 1
 // Under the 4.2 ms of a 240 Hz touch panel.
 const VELOCITY_KEEP_STEP_MS = 4
 // Ring capacity: the window at VELOCITY_KEEP_STEP_MS, and room for the
-// repeats of a position.
+// second sample of a position that repeats.
 const VELOCITY_SAMPLES = 32
 /** Release speeds under this (px/s, Flutter's kMinFlingVelocity) are not a
  * fling: a recognizer delivers zero for them, so a finger that slowed to a
@@ -113,10 +113,12 @@ export function createVelocityTracker(): VelocityTracker {
       let newest = (head - 1 + VELOCITY_SAMPLES) % VELOCITY_SAMPLES
       let before = (head - 2 + VELOCITY_SAMPLES) % VELOCITY_SAMPLES
       // The newest sample gives way to one of its own instant, and to the
-      // next one while it is too close to the one before it to be kept. A
-      // position that repeats stays: the rest rule reads when it began.
-      let moved = count > 0 && (xs[newest] !== x || ys[newest] !== y)
-      if (moved && (at === ts[newest] || (count > 1 && ts[newest]! - ts[before]! < VELOCITY_KEEP_STEP_MS))) {
+      // next one while it is too close to the one before it to be kept. Of a
+      // position that repeats, the first and the latest stay: the rest rule
+      // reads when it began.
+      let repeats = (k: number) => xs[k] === x && ys[k] === y
+      let spare = count > 1 && (repeats(newest) ? repeats(before) : ts[newest]! - ts[before]! < VELOCITY_KEEP_STEP_MS)
+      if (spare || (count > 0 && at === ts[newest] && !repeats(newest))) {
         head = newest
         count--
       }

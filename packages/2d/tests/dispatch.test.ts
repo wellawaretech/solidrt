@@ -13,6 +13,7 @@
 // the state another left (what is hovered, the tap history).
 
 import { test } from "flux:test"
+import { collectGarbage } from "flux:process"
 import type { PointerEvent as ElementPointerEvent, WheelEvent as ElementWheelEvent } from "@solidrt/core"
 import { arena } from "@solidrt/core/input"
 import type { ArenaOwner } from "@solidrt/core/input"
@@ -435,4 +436,24 @@ test("dispose gives a press's claim back", () => {
   let free = arena.claim(1, thief)
   arena.release(1, thief)
   if (!free) fail("a disposed dispatch holds no claim")
+})
+
+// Bytes a run of events may leave for a collection: far less than one kept
+// event each.
+const EVENTS = 200
+const STRAY_BYTES = EVENTS * 100
+
+test("a dispatched event leaves nothing for the garbage collection", () => {
+  let { leaf } = world()
+  let gesture = () => {
+    leaf.onPointerDown(ev(100, 100))
+    for (let i = 0; i < EVENTS; i++) leaf.onPointerMove(ev(100 + (i % 2), 100))
+    leaf.onPointerUp(ev(100, 100))
+  }
+  // Once ahead, for what is made on first use.
+  gesture()
+  collectGarbage()
+  gesture()
+  let { freedBytes } = collectGarbage()
+  if (freedBytes! > STRAY_BYTES) fail(`${EVENTS} moves left ${freedBytes} bytes`)
 })

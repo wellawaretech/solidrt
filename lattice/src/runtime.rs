@@ -10,7 +10,7 @@ use alloy::{AlloyEvent, InputState};
 use flux::gui::input::InputEvent;
 use flux::ExecHandle;
 
-use crate::collections::{Activity, CollectionSchedule, Pressed};
+use crate::collections::{self, Pressed};
 use crate::paced_clock::{Advance, PacedClock};
 use crate::policy::RuntimePolicies;
 
@@ -226,9 +226,8 @@ pub struct FluxRuntime {
   // pipeline deadline and slip a frame (see alloy vsync pacing).
   timing: Arc<Mutex<JsTiming>>,
   // The runtime policies in force: the frame verb reads when to collect the
-  // app's garbage (collections.rs), with the schedule and what is held down.
+  // app's garbage (collections.rs), which also asks what is held down.
   policies: Arc<Mutex<RuntimePolicies>>,
-  collections: Arc<Mutex<CollectionSchedule>>,
   pressed: Pressed,
 }
 
@@ -308,7 +307,6 @@ impl FluxRuntime {
       input_state,
       timing: Arc::new(Mutex::new(JsTiming::default())),
       policies,
-      collections: Arc::new(Mutex::new(CollectionSchedule::default())),
       pressed: Pressed::default(),
     }
   }
@@ -502,7 +500,6 @@ impl UiRuntime for FluxRuntime {
     let timing = self.timing.clone();
     let idle_exec = eh.clone();
     let policies = self.policies.clone();
-    let collections = self.collections.clone();
     let pressed = self.pressed.any();
     eh.exec(move |ctx| {
       // Publish the present being computed before reading the clock, so in
@@ -552,6 +549,15 @@ impl UiRuntime for FluxRuntime {
       // stamped with the time of the position it carries (the frame's time
       // when stepped), and the batch's terminator with the latest of them.
       let has_moves = !moves.is_empty();
+      crate::frame::PRODUCED.with(|c| c.set(false));
+      // The end of the signal's work, on both ways out: its frame is on its
+      // way, so a collection costs the least now. App time that stands still
+      // is no rest; the headroom holds then too.
+      let collect_garbage = move |ctx: &flux::rquickjs::Ctx<'_>, live: bool| {
+        let busy = pressed || has_moves || crate::frame::PRODUCED.with(|c| c.get());
+        let policy = policies.lock().expect("runtime policies lock poisoned").garbage_collection();
+        collections::run(ctx, busy, live, policy);
+      };
       let mut batch_ts = f64::NEG_INFINITY;
       for m in moves {
         let start = std::time::Instant::now();
@@ -612,6 +618,7 @@ impl UiRuntime for FluxRuntime {
         // needs painting (a queued snapshot capture, a camera frame, a
         // timer-driven tree change), and skips for free otherwise.
         crate::plugins::draw::render_now(&ctx);
+        collect_garbage(&ctx, false);
         return;
       }
       if scale == 0.0 {
@@ -646,18 +653,7 @@ impl UiRuntime for FluxRuntime {
       // render host) looks again.
       #[cfg(any(feature = "go", feature = "test"))]
       crate::settle::frame_ran(&ctx);
-      // The frame is on its way: the moment a collection costs the least.
-      let app = Activity {
-        busy: pressed || flux::gui::frame::demanded(&ctx),
-        grown: flux::heap::grown(&ctx),
-        live: paced.is_some(),
-      };
-      let policy = policies.lock().expect("runtime policies lock poisoned").garbage_collection();
-      let due =
-        collections.lock().expect("collection schedule lock poisoned").due(std::time::Instant::now(), app, policy);
-      if let Some(cause) = due {
-        flux::heap::collect(&ctx, cause);
-      }
+      collect_garbage(&ctx, paced.is_some() && scale != 0.0);
       // The idle period after the frame, in an exec of its own so the
       // frame's microtask checkpoint runs first: until the present deadline
       // in run mode (the next signal comes with the present), the full

@@ -1370,7 +1370,8 @@ fn ui_thread(
         .busy_flag(ui_busy.clone())
         // An engine starts at the runtime's default: the app's choice was the
         // last one's. The frame loop collects from here on (collections.rs).
-        .heap_headroom(policy::DEFAULT_GARBAGE_COLLECTION.headroom_bytes());
+        .heap_headroom(policy::DEFAULT_GARBAGE_COLLECTION.headroom_bytes())
+        .plugin(|ctx| collections::install(&ctx));
       let builder = match &fetch_cache_dir {
         Some(dir) => builder.cache_dir(dir.clone()),
         None => builder,

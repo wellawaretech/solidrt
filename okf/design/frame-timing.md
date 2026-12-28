@@ -609,10 +609,13 @@ allocator (`flux/src/heap.rs`), and moves the engine's threshold out of the way,
 to twice the headroom, as the last resort for one long piece of work.
 
 lattice picks the moment after each frame signal's work
-(`lattice/src/collections.rs`): at rest (200 ms with no frame demanded and
-nothing pressed) when the heap grew by 2 MB, or at the headroom, 32 MB, whatever
-the app does. Idle ticks keep the question asked at rest. A stepped run never
-collects at rest: that would follow the wall clock. `garbageCollection` is the
+(`lattice/src/collections.rs`): at rest (200 ms in which no frame was
+produced or demanded, no pointer moved and nothing was pressed) when the heap
+grew by 2 MB, or at the headroom, 32 MB, whatever the app does. A produced frame
+counts by itself: the draw gate has taken the request for it by the time the
+question is asked. Idle ticks keep the question asked at rest. A stepped run and
+a paused dev clock never collect at rest, only at the headroom: a rest would
+follow the wall clock, and app time stands still. `garbageCollection` is the
 runtime policy over it. No attempt is made to fit a pass into a frame's idle
 time, as V8 does: ours is longer than a frame on the devices where it matters.
 

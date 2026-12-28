@@ -78,8 +78,8 @@ declare module "sol:app" {
    */
   export function setPowerPreference(mode: "high-performance" | "low-power" | null): void
   /**
-   * When the runtime collects the app's garbage. `atRest`: while nothing
-   * demands a frame and nothing is pressed. `headroom`: bytes the
+   * When the runtime collects the app's garbage. `atRest`: once no
+   * frame is made or asked for and nothing is pressed. `headroom`: bytes the
    * JavaScript heap may grow after a collection before the next one runs,
    * between two frames (zero or more; `Infinity` is no bound). The given
    * fields go over the values in force; null hands both back to the

@@ -211,3 +211,12 @@ test("a mouse of thousands of samples a second is read over the whole window", (
   let v = t.velocity(at)
   if (v.vx < 250 || v.vx > 450) fail(`the drag's speed, got ${v.vx}`)
 })
+
+test("a position that repeats many times leaves the motion before it readable", () => {
+  let t = createVelocityTracker()
+  // 200 px/s in whole pixels, reported 8000 times a second.
+  let at = 0
+  for (; at <= 200; at += 0.125) t.push(Math.floor(at * 0.2), 0, at)
+  let v = t.velocity(at)
+  if (v.vx < 150 || v.vx > 260) fail(`the drag's speed, got ${v.vx}`)
+})

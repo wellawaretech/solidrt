@@ -36,4 +36,8 @@ impl Default for RenderFrame {
 
 thread_local! {
   pub static RENDER_FRAME: Cell<RenderFrame> = Cell::new(RenderFrame::default());
+  /// The draw path produced a frame for the current signal, its demand gate
+  /// passed: cleared by the frame verb, set by draw(). By the time the frame's
+  /// work is done the gate has taken the request that led to it.
+  pub static PRODUCED: Cell<bool> = const { Cell::new(false) };
 }

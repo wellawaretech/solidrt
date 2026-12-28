@@ -380,6 +380,7 @@ impl RenderInner {
           s.record_paint(rendertree::composite::PaintStats::default());
           return;
         };
+        crate::frame::PRODUCED.with(|c| c.set(true));
 
         // Push the overlay change ahead of this frame's submit (either path
         // below): the ordered raster channel then applies it to exactly this

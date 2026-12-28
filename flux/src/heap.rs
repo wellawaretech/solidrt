@@ -299,9 +299,12 @@ pub fn collect(ctx: &Ctx<'_>, cause: CollectionCause) -> Collection {
   Heap::of(ctx).collect(ctx, cause)
 }
 
-/// Bytes this engine's heap has grown since its last collection.
+/// Bytes this engine's heap has grown since its last collection, the engine's
+/// own included.
 pub fn grown(ctx: &Ctx<'_>) -> usize {
-  Heap::of(ctx).grown()
+  let heap = Heap::of(ctx);
+  heap.look(ctx);
+  heap.grown()
 }
 
 /// How far the heap may grow before the host collects (see
