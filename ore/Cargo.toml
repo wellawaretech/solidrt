@@ -110,7 +110,7 @@ sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 # density (src/window/density.rs: Win32_UI_HiDpi, Win32_Graphics_Gdi).
 # Already in the client's graph (iroh's netwatch pulls it), so the unified
 # build compiles no extra crate.
-windows = { version = "=0.62.2", features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"], optional = true }
+windows = { version = "=0.101.0", features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"], optional = true }
 
 # A reference of our own on ANGLE's GL libraries for the process life
 # (pin_gl_libraries in src/window/open.rs), so a window recreated after a
