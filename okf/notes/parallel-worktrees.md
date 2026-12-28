@@ -38,6 +38,9 @@ its own review, and the main checkout untouched:
    project, and a lane at the main checkout's path would clash with the
    maintainer's own server.
 
+6. **One test run per package in each worktree.** Two at the same time wipe
+   each other's files: [test-runs-share-a-data-folder](test-runs-share-a-data-folder.md).
+
 Integrating: the lanes' commits go onto `main` one lane at a time
 (GUARDRAILS.md section 4). Before a cherry-pick or merge into the main
 checkout, stash the uncommitted files that the commits also touch.

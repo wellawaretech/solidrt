@@ -78,7 +78,8 @@ The rule this item adds, to keep it apart from
 | layout caches (`MEASURE_ENTRIES`, `MAX_CACHED_WIDTHS`) | private | as the word cache |
 | frame pacing, cadence hold, snapshot raster budget, touch tuning, text rendering | policy | [[runtime-policy-registry]] |
 | MSAA, swap interval | neither | the go client's window outlives its apps; swap pacing is the frame pacing policy |
-| JS memory limit, GC threshold | config, later | not set today (rquickjs defaults); they join as flat keys when an app needs them |
+| JS memory limit | config, later | not set today (rquickjs defaults); it joins as a flat key when an app needs it |
+| Garbage collection | not config | a runtime policy, `setGarbageCollection` of @solidrt/core |
 | 2d/3d instance capacity and growth, 3d `MAX_LIGHTS` | library options | per-object create options (`createSpriteLayer({ capacity })`), not runtime config; their own items when asked |
 
 ### API (additive)

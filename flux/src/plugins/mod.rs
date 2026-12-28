@@ -30,6 +30,7 @@ use rquickjs::object::Property;
 use rquickjs::{Array, AsyncContext, AsyncRuntime, Ctx, Function, JsLifetime, Object};
 
 use crate::engine::ShutdownHooks;
+use crate::heap::Heap;
 use crate::logger::{Logger, UncaughtHook};
 use crate::pending::PendingOps;
 use crate::plugins::marshal::{define_element, define_field};
@@ -46,11 +47,19 @@ pub(crate) async fn init_context(
   logger: Logger,
   stack_size: usize,
   memory_limit: Option<usize>,
+  heap_headroom: Option<usize>,
   interrupt: Option<Arc<AtomicBool>>,
   on_uncaught: Option<UncaughtHook>,
   shutdown_hooks: ShutdownHooks,
-) -> (AsyncRuntime, AsyncContext, PendingOps, rejections::RejectionsPending) {
-  let runtime = AsyncRuntime::new().expect("failed to create JS runtime");
+) -> (AsyncRuntime, AsyncContext, PendingOps, rejections::RejectionsPending, Heap) {
+  // Under a memory limit the engine's rule stays: a headroom above the limit
+  // would let garbage fill it, and an allocation fail that a collection
+  // makes room for.
+  let (heap, allocator) = Heap::new(heap_headroom.filter(|_| memory_limit.is_none()));
+  let runtime = AsyncRuntime::new_with_alloc(allocator).expect("failed to create JS runtime");
+  if let Some(threshold) = heap.take_threshold() {
+    runtime.set_gc_threshold(threshold).await;
+  }
 
   runtime.set_max_stack_size(stack_size).await;
 
@@ -161,6 +170,7 @@ pub(crate) async fn init_context(
     .with(|ctx| {
       let rejections = rejections::store(&ctx);
       ctx.store_userdata(pending.clone()).expect("store the pending ops");
+      heap.install(&ctx);
       crate::logger::store_logger(&ctx, logger);
       if let Some(hook) = on_uncaught {
         crate::logger::store_uncaught_hook(&ctx, hook);
@@ -250,7 +260,7 @@ pub(crate) async fn init_context(
     runtime.set_interrupt_handler(Some(Box::new(move || flag.load(Ordering::Relaxed)))).await;
   }
 
-  (runtime, context, pending, rejections)
+  (runtime, context, pending, rejections, heap)
 }
 
 /// The web operations the engine itself defines on the global (`atob`,

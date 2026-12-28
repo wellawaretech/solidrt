@@ -4,13 +4,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use alloy::rendertree::PlatformContext;
-use alloy::resample::SharedResampler;
+use alloy::rendertree::{CoalescedMove, PlatformContext};
+use alloy::resample::{Coalesced, SharedResampler};
 use alloy::{AlloyEvent, InputState};
 use flux::gui::input::InputEvent;
 use flux::ExecHandle;
 
+use crate::collections::{self, Pressed};
 use crate::paced_clock::{Advance, PacedClock};
+use crate::policy::RuntimePolicies;
 
 /// Dev-tool clock control, shared between the dev-server connection (any
 /// thread) and the frame verb: a time scale (0 pauses frame delivery to JS)
@@ -109,6 +111,13 @@ pub(crate) fn raw_ms(wall_start: tokio::time::Instant, at: Instant) -> f64 {
     Some(since) => since.as_secs_f64() * 1000.0,
     None => -(origin.duration_since(at).as_secs_f64() * 1000.0),
   }
+}
+
+/// A move's coalesced positions, each with the `timeStamp` that `stamp` gives
+/// its time.
+fn stamped(coalesced: &[Coalesced], stamp: impl Fn(Instant) -> f64) -> Vec<CoalescedMove> {
+  let with_stamp = |c: &Coalesced| CoalescedMove { x: c.x, y: c.y, dx: c.dx, dy: c.dy, time_stamp_ms: stamp(c.at) };
+  coalesced.iter().map(with_stamp).collect()
 }
 
 /// The sending half of the UI loop's event channel. Every event travels
@@ -216,6 +225,10 @@ pub struct FluxRuntime {
   // dispatch cost from spikes (GC pauses): either can blow the one-period
   // pipeline deadline and slip a frame (see alloy vsync pacing).
   timing: Arc<Mutex<JsTiming>>,
+  // The runtime policies in force: the frame verb reads when to collect the
+  // app's garbage (collections.rs), which also asks what is held down.
+  policies: Arc<Mutex<RuntimePolicies>>,
+  pressed: Pressed,
 }
 
 #[derive(Default)]
@@ -280,6 +293,7 @@ impl FluxRuntime {
     platform: Arc<PlatformContext>,
     resampler: SharedResampler,
     input_state: Arc<InputState>,
+    policies: Arc<Mutex<RuntimePolicies>>,
   ) -> Self {
     Self {
       exec,
@@ -292,6 +306,8 @@ impl FluxRuntime {
       resampler,
       input_state,
       timing: Arc::new(Mutex::new(JsTiming::default())),
+      policies,
+      pressed: Pressed::default(),
     }
   }
 }
@@ -309,6 +325,13 @@ impl FluxRuntime {
   }
 }
 
+impl FluxRuntime {
+  // The same for an instant.
+  fn stamp_at(&self, at: Instant) -> f64 {
+    self.stamp(raw_ms(self.wall_start, at))
+  }
+}
+
 impl UiRuntime for FluxRuntime {
   fn event(&mut self, event: &AlloyEvent, raw_ms: f64) {
     // The pacing clock's refresh rate is this runtime's own bookkeeping (its
@@ -318,6 +341,7 @@ impl UiRuntime for FluxRuntime {
         pc.set_hz(*hz);
       }
     }
+    self.pressed.note(event);
     let exec = self.exec.borrow();
     let Some(eh) = exec.as_ref() else {
       return;
@@ -400,7 +424,7 @@ impl UiRuntime for FluxRuntime {
       // The resampler's flush ahead of an up: the pointer's last position
       // and its time, which the lift is read against. A batch of one, so
       // it gets its terminator like a frame's moves.
-      AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers } => {
+      AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers, coalesced } => {
         let (dx, dy) = rel.unwrap_or((0.0, 0.0));
         let event = InputEvent::PointerMove {
           pointer_id: *pointer_id,
@@ -410,6 +434,7 @@ impl UiRuntime for FluxRuntime {
           dx,
           dy,
           modifiers: *modifiers,
+          coalesced: stamped(coalesced, |at| self.stamp_at(at)),
         };
         eh.exec(move |ctx| {
           flux::gui::input::dispatch(&ctx, event, stamp, false);
@@ -474,6 +499,8 @@ impl UiRuntime for FluxRuntime {
     let platform = self.platform.clone();
     let timing = self.timing.clone();
     let idle_exec = eh.clone();
+    let policies = self.policies.clone();
+    let pressed = self.pressed.any();
     eh.exec(move |ctx| {
       // Publish the present being computed before reading the clock, so in
       // a stepped run the clock reports this frame's virtual time.
@@ -522,13 +549,23 @@ impl UiRuntime for FluxRuntime {
       // stamped with the time of the position it carries (the frame's time
       // when stepped), and the batch's terminator with the latest of them.
       let has_moves = !moves.is_empty();
+      crate::frame::PRODUCED.with(|c| c.set(false));
+      // The end of the signal's work, on both ways out: its frame is on its
+      // way, so a collection costs the least now. App time that stands still
+      // is no rest; the headroom holds then too.
+      let collect_garbage = move |ctx: &flux::rquickjs::Ctx<'_>, live: bool| {
+        let busy = pressed || has_moves || crate::frame::PRODUCED.with(|c| c.get());
+        let policy = policies.lock().expect("runtime policies lock poisoned").garbage_collection();
+        collections::run(ctx, busy, live, policy);
+      };
       let mut batch_ts = f64::NEG_INFINITY;
       for m in moves {
         let start = std::time::Instant::now();
-        let move_ts = match &paced {
-          Some(pc) => pc.input_at_ms(raw_ms(wall_start, m.at)),
+        let stamp = |at: Instant| match &paced {
+          Some(pc) => pc.input_at_ms(raw_ms(wall_start, at)),
           None => input_ts,
         };
+        let move_ts = stamp(m.at);
         batch_ts = batch_ts.max(move_ts);
         flux::gui::input::dispatch(
           &ctx,
@@ -540,6 +577,7 @@ impl UiRuntime for FluxRuntime {
             dx: m.dx,
             dy: m.dy,
             modifiers: m.modifiers,
+            coalesced: stamped(&m.coalesced, stamp),
           },
           move_ts,
           m.predicted,
@@ -580,6 +618,7 @@ impl UiRuntime for FluxRuntime {
         // needs painting (a queued snapshot capture, a camera frame, a
         // timer-driven tree change), and skips for free otherwise.
         crate::plugins::draw::render_now(&ctx);
+        collect_garbage(&ctx, false);
         return;
       }
       if scale == 0.0 {
@@ -614,6 +653,7 @@ impl UiRuntime for FluxRuntime {
       // render host) looks again.
       #[cfg(any(feature = "go", feature = "test"))]
       crate::settle::frame_ran(&ctx);
+      collect_garbage(&ctx, paced.is_some() && scale != 0.0);
       // The idle period after the frame, in an exec of its own so the
       // frame's microtask checkpoint runs first: until the present deadline
       // in run mode (the next signal comes with the present), the full

@@ -84,7 +84,9 @@ type InternalEvent = {
   deltaX?: number
   deltaY?: number
   tapCount?: number
-  _stopped: boolean
+  // Its own object: a closure over the event would be a cycle, and every
+  // event garbage that waits for a collection.
+  _walk: { stopped: boolean }
   stopPropagation(): void
 }
 
@@ -151,7 +153,7 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
   // the last stop, there is nothing left to claim). Returns whether the
   // root ran.
   let walk = (name: HandlerName, event: InternalEvent, toRoot: boolean): boolean => {
-    for (let n: SceneNode | null = event.instance ?? event.mesh; n !== null && !event._stopped; n = n.parent) {
+    for (let n: SceneNode | null = event.instance ?? event.mesh; n !== null && !event._walk.stopped; n = n.parent) {
       // A node that left the scene mid-press has no handlers to run.
       if (n._scene === null) continue
       let handler = n[name] as ((event: InternalEvent) => void) | undefined
@@ -160,7 +162,7 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
         handler(event)
       }
     }
-    if (event._stopped || !toRoot) return false
+    if (event._walk.stopped || !toRoot) return false
     event.currentTarget = deps.root
     for (let listener of deps.listeners) {
       let handler = listener[name] as ((event: InternalEvent) => void) | undefined
@@ -200,7 +202,8 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
       return [e.localX * (l.width > 0 ? size.width / l.width : 1), e.localY * (l.height > 0 ? size.height / l.height : 1)]
     }
     let makeEvent = (e: ElementPointerEvent, target: Target | null, at: ScenePoint | null, hit: Hit | null): InternalEvent => {
-      let event: InternalEvent = {
+      let state = { stopped: false }
+      return {
         mesh: target === null ? null : target.mesh,
         instance: target === null ? null : target.instance,
         currentTarget: target === null ? deps.root : nodeOf(target),
@@ -218,12 +221,11 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
         altKey: e.altKey,
         metaKey: e.metaKey,
         native: e,
-        _stopped: false,
+        _walk: state,
         stopPropagation() {
-          event._stopped = true
+          state.stopped = true
         },
       }
-      return event
     }
     let nearest = (at: ScenePoint | null): Hit | null => pick(at)[0] ?? null
     // Enter/leave go to one node directly, outside the walk: the event

@@ -49,6 +49,7 @@ fn mouse_move(x: f32, y: f32) -> InputEvent {
     dx: 0.0,
     dy: 0.0,
     modifiers: Modifiers::default(),
+    coalesced: Vec::new(),
   }
 }
 
@@ -212,6 +213,7 @@ fn touch_up_synthesizes_leave_and_clears_hover() {
     dx: 0.0,
     dy: 0.0,
     modifiers: m,
+    coalesced: Vec::new(),
   };
 
   let events = router.dispatch(&tree, touch_move(50.0, 50.0));
@@ -256,6 +258,7 @@ fn touch_cancel_releases_the_press_path_and_clears_hover() {
     dx: 0.0,
     dy: 0.0,
     modifiers: m,
+    coalesced: Vec::new(),
   };
 
   router.dispatch(&tree, touch_move(50.0, 50.0));
@@ -459,7 +462,47 @@ fn touch_never_resolves_a_cursor() {
       dx: 0.0,
       dy: 0.0,
       modifiers: Modifiers::default(),
+      coalesced: Vec::new(),
     },
   );
   assert_eq!(router.take_cursor_change(), Some(Cursor::default()));
+}
+
+#[test]
+fn a_moves_coalesced_positions_come_in_the_frames_of_its_targets() {
+  let mut tree = scene();
+  listen_all(&mut tree);
+  let mut router = PointerRouter::default();
+  router.dispatch(
+    &tree,
+    InputEvent::PointerDown {
+      pointer_id: 7,
+      pointer_type: PointerType::Touch,
+      button: 0,
+      x: 50.0,
+      y: 50.0,
+      modifiers: Modifiers::default(),
+    },
+  );
+  // Over node 3 by now: the positions follow the frozen path as the move does.
+  let earlier = CoalescedMove { x: 60.0, y: 50.0, dx: 10.0, dy: 0.0, time_stamp_ms: 8.0 };
+  let events = router.dispatch(
+    &tree,
+    InputEvent::PointerMove {
+      pointer_id: 7,
+      pointer_type: PointerType::Touch,
+      x: 150.0,
+      y: 50.0,
+      dx: 100.0,
+      dy: 0.0,
+      modifiers: Modifiers::default(),
+      coalesced: vec![earlier],
+    },
+  );
+  assert_eq!(events[0].targets, vec![1, 2]);
+  let [routed] = &events[0].coalesced[..] else { panic!("one coalesced position") };
+  assert_eq!(routed.position, earlier);
+  assert_eq!(routed.locals, vec![Some(Point::new(60.0, 50.0)), Some(Point::new(50.0, 30.0))]);
+  assert_eq!(routed.parents, vec![Some(Point::new(60.0, 50.0)), Some(Point::new(60.0, 50.0))]);
+  assert!(events[1..].iter().all(|e| e.coalesced.is_empty()), "an enter stands for no move");
 }

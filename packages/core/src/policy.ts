@@ -5,11 +5,11 @@
 // TypeError naming the accepted values. `runtimePolicies` enumerates them.
 //
 // The native members (frame pacing, the cadence hold, the snapshot raster
-// budget, the power preference) are lattice's: it keeps their layers (the runtime's default, the
-// app's choice, the `SOLIDRT_*` override), applies the value in force and
-// emits the choices on the sticky "runtimePolicies" bus event, re-sent
-// whole on every change, so a read sees an app's call after the next
-// flush. The JS-side members (the touch tuning, the text rendering) keep
+// budget, the power preference, the garbage collection) are lattice's: it
+// keeps their layers (the runtime's default, the app's choice, the
+// `SOLIDRT_*` override), applies the value in force and emits the choices
+// on the sticky "runtimePolicies" bus event, re-sent whole on every
+// change, so a read sees an app's call after the next flush. The JS-side members (the touch tuning, the text rendering) keep
 // their state in core (touch.ts, text-rendering.ts).
 //
 // Those modules import only the PolicySource type from here, so this one
@@ -18,6 +18,7 @@
 import { createEffect, createRoot, createSignal, runWithOwner } from "@solidjs/signals"
 import {
   setFramePacing as nativeSetFramePacing,
+  setGarbageCollection as nativeSetGarbageCollection,
   setPowerPreference as nativeSetPowerPreference,
   setSnapshotRasterBudget as nativeSetSnapshotRasterBudget,
 } from "sol:app"
@@ -78,21 +79,42 @@ export interface PowerPreferenceState {
   source: Extract<PolicySource, "runtime" | "app" | "env">
 }
 
+/** When the runtime collects the app's garbage, and who chose it. */
+export interface GarbageCollectionState {
+  /** Collect while the app is at rest: no frame made or asked for, nothing pressed. */
+  atRest: boolean
+  /**
+   * Bytes the JavaScript heap may grow after a collection before the next
+   * one runs, between two frames, whatever the app does; Infinity is no
+   * bound.
+   */
+  headroom: number
+  source: Extract<PolicySource, "runtime" | "app">
+}
+
+/** What `setGarbageCollection` takes; a field left out keeps its value. */
+export type GarbageCollectionOptions = Partial<Omit<GarbageCollectionState, "source">>
+
+// The runtime's garbage-collection headroom in bytes: mirrors lattice's
+// DEFAULT_GARBAGE_COLLECTION (lattice/src/policy.rs). Only the provisional
+// read before the first "runtimePolicies" event shows it.
+const DEFAULT_GARBAGE_HEADROOM = 32 * 1024 * 1024
+
 // The runtime's snapshot raster budget in milliseconds: mirrors lattice's
 // SNAPSHOT_RASTER_BUDGET (lattice/src/policy.rs). Only the provisional
 // read before the first "runtimePolicies" event shows it.
 const DEFAULT_SNAPSHOT_RASTER_BUDGET_MS = 4
 
 // What a read returns before the first "runtimePolicies" event: alloy's
-// starting pacing, hold and placement, and lattice's budget and power
-// preference defaults. The engine build
-// emits the real record before the app's entry module runs, so only a read
+// starting pacing, hold and placement, and lattice's budget, power
+// preference and garbage-collection defaults. The engine build emits the real record before the app's entry module runs, so only a read
 // that beats it sees this.
 const PROVISIONAL: RuntimePoliciesEvent = {
   framePacing: { mode: "vsyncLocked", source: "runtime" },
   cadenceHold: { policy: "off", source: "runtime" },
   snapshotRasterBudget: { ms: DEFAULT_SNAPSHOT_RASTER_BUDGET_MS, source: "runtime" },
   powerPreference: { mode: "high-performance", placement: "os", source: "runtime" },
+  garbageCollection: { atRest: true, headroom: DEFAULT_GARBAGE_HEADROOM, source: "runtime" },
 }
 
 let nativeAccessor: (() => RuntimePoliciesEvent) | undefined
@@ -210,12 +232,49 @@ export function setPowerPreference(mode: PowerPreference | null): void {
 }
 
 /**
+ * When the runtime collects the app's garbage, and its `source`, as a
+ * reactive accessor. The runtime's default collects while the app is at
+ * rest, and between two frames once the heap grew by 32 MB.
+ */
+export function garbageCollection(): GarbageCollectionState {
+  return nativePolicies().garbageCollection
+}
+
+let garbageCollectionFields = ["atRest", "headroom"]
+
+/**
+ * Choose when the runtime collects the app's garbage. A collection is one
+ * pause of the JavaScript thread, longer the more objects the app holds.
+ * `atRest: false` takes the collections at rest away; `headroom` is how many
+ * bytes the heap may grow before one runs between two frames (a smaller one
+ * makes the pauses short and frequent, `Infinity` takes them away). The
+ * given fields go over the values in force; null hands both back to the
+ * runtime. With `{ atRest: false, headroom: Infinity }` nothing is collected
+ * until the app calls `collectGarbage()` of `flux:process`. Applies at once
+ * and ends with the app. Anything else throws a TypeError.
+ * `garbageCollection()` reads the new values after the next flush.
+ */
+export function setGarbageCollection(options: GarbageCollectionOptions | null): void {
+  if (options !== null) {
+    if (typeof options !== "object" || Array.isArray(options)) {
+      throw new TypeError(`setGarbageCollection: expected { atRest, headroom } or null, got ${described(options)}`)
+    }
+    for (let name of Object.keys(options)) {
+      if (!garbageCollectionFields.includes(name)) {
+        throw new TypeError(`setGarbageCollection: unknown field ${JSON.stringify(name)}, expected one of ${garbageCollectionFields.join(", ")}`)
+      }
+    }
+  }
+  nativeSetGarbageCollection(options)
+}
+
+/**
  * The runtime policies, one getter per member, each forwarding to its
  * reactive reader: `Object.keys(runtimePolicies)` lists them, and every
  * value carries `source`. What a debug HUD, a settings screen or a test
  * reads. The setters are the named functions (`setFramePacing`,
  * `setCadenceHold`, `setSnapshotRasterBudget`, `setPowerPreference`,
- * `setTouch`, `setTextRendering`), not assignment.
+ * `setGarbageCollection`, `setTouch`, `setTextRendering`), not assignment.
  */
 export let runtimePolicies = {
   get framePacing() {
@@ -230,6 +289,9 @@ export let runtimePolicies = {
   get powerPreference() {
     return powerPreference()
   },
+  get garbageCollection() {
+    return garbageCollection()
+  },
   get touch() {
     return touch()
   },
@@ -238,8 +300,8 @@ export let runtimePolicies = {
   },
 }
 
-// The record as JSON text for the dev listing. JSON has no Infinity, so a
-// budget of no budget travels as the string "Infinity".
+// The record as JSON text for the dev listing. JSON has no Infinity, so no
+// budget and no headroom bound travel as the string "Infinity".
 function policiesJson(): string {
   return JSON.stringify(runtimePolicies, (_, value) => (value === Infinity ? "Infinity" : value))
 }

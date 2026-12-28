@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::AlloyEvent;
 use ore::input::{Modifiers, PointerType};
 
-use crate::resample::{Resampler, SharedResampler};
+use crate::resample::{Coalesced, Resampler, SharedResampler};
 
 const KEY: (PointerType, u64) = (PointerType::Touch, 1);
 
@@ -408,7 +408,7 @@ fn pointer(kind: &str, x: f32) -> AlloyEvent {
     "down" => AlloyEvent::PointerDown { pointer_id, pointer_type, button: 0, x, y, modifiers },
     "up" => AlloyEvent::PointerUp { pointer_id, pointer_type, button: 0, x, y, modifiers },
     "cancel" => AlloyEvent::PointerCancel { pointer_id, pointer_type, x, y, modifiers },
-    _ => AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel: None, modifiers },
+    _ => AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel: None, modifiers, coalesced: Vec::new() },
   }
 }
 
@@ -433,4 +433,109 @@ fn feed_drops_a_cancelled_history_without_a_flush() {
   // cancelled pointer is worth reading.
   assert_eq!(fed(&r, pointer("cancel", 20.0), 90), vec![("cancel", 90)]);
   assert!(r.sample(None).is_empty(), "the history is gone");
+}
+
+// The coalesced positions: what a dispatched move stands for beside its own.
+
+// The (x, time in ms) of a move's coalesced positions.
+fn covered(coalesced: &[Coalesced]) -> Vec<(f32, u64)> {
+  coalesced.iter().map(|c| (c.x, c.at.duration_since(origin()).as_millis() as u64)).collect()
+}
+
+// Those of the one move dispatched for the frame resampled to `ms`.
+fn covered_at(r: &mut Resampler, ms: u64) -> Vec<(f32, u64)> {
+  let moves = r.sample(frame(ms));
+  assert_eq!(moves.len(), 1);
+  covered(&moves[0].coalesced)
+}
+
+#[test]
+fn a_move_in_time_covers_no_other_position() {
+  let mut r = Resampler::new();
+  down(&mut r, KEY, 0.0, 0);
+  push(&mut r, KEY, 10.0, 10);
+  assert_eq!(covered_at(&mut r, 10), vec![]);
+}
+
+#[test]
+fn a_move_after_a_block_covers_what_happened_in_it_once() {
+  let mut r = Resampler::new();
+  down(&mut r, KEY, 0.0, 0);
+  for i in 1..=5 {
+    push(&mut r, KEY, i as f32 * 10.0, i * 10);
+  }
+  let moves = r.sample(frame(50));
+  assert_eq!(covered(&moves[0].coalesced), vec![(10.0, 10), (20.0, 20), (30.0, 30), (40.0, 40)]);
+  assert_eq!(moves[0].x, 50.0);
+  // The movements of all of them add up to the move's.
+  assert_eq!(moves[0].coalesced.iter().map(|c| c.dx).collect::<Vec<_>>(), vec![10.0; 4]);
+  assert_eq!(moves[0].dx, 50.0);
+  push(&mut r, KEY, 60.0, 60);
+  assert_eq!(covered_at(&mut r, 60), vec![]);
+}
+
+#[test]
+fn a_sample_past_an_interpolated_move_waits_for_the_next() {
+  let mut r = Resampler::new();
+  down(&mut r, KEY, 0.0, 0);
+  push(&mut r, KEY, 10.0, 10);
+  push(&mut r, KEY, 20.0, 20);
+  push(&mut r, KEY, 30.0, 30);
+  assert_eq!(covered_at(&mut r, 25), vec![(10.0, 10), (20.0, 20)]);
+  push(&mut r, KEY, 40.0, 40);
+  assert_eq!(covered_at(&mut r, 40), vec![(30.0, 30)]);
+}
+
+#[test]
+fn a_predicted_move_and_the_settle_after_it_cover_nothing() {
+  let mut r = Resampler::new();
+  down(&mut r, KEY, 0.0, 0);
+  push(&mut r, KEY, 10.0, 10);
+  assert_eq!(covered_at(&mut r, 10), vec![]);
+  let bridged = r.sample(frame(20));
+  assert!(bridged[0].predicted && bridged[0].coalesced.is_empty());
+  let settled = r.sample(frame(30));
+  assert!(!settled[0].predicted && settled[0].coalesced.is_empty());
+}
+
+#[test]
+fn a_mouses_coalesced_positions_carry_their_hardware_deltas() {
+  let mut r = Resampler::new();
+  push_rel(&mut r, MOUSE, 50.0, 8.0, 5);
+  push_rel(&mut r, MOUSE, 50.0, 12.0, 10);
+  let moves = r.sample(frame(10));
+  assert_eq!(moves[0].dx, 20.0);
+  assert_eq!(moves[0].coalesced.iter().map(|c| c.dx).collect::<Vec<_>>(), vec![8.0]);
+}
+
+#[test]
+fn a_long_block_lists_the_last_span_of_it() {
+  let mut r = Resampler::new();
+  down(&mut r, KEY, 0.0, 0);
+  for i in 1..=50 {
+    push(&mut r, KEY, i as f32, i * 10);
+  }
+  let covered = covered_at(&mut r, 500);
+  // HISTORY_SPAN behind the newest, and the one sample before it.
+  assert_eq!(covered.first(), Some(&(39.0, 390)));
+  assert_eq!(covered.last(), Some(&(49.0, 490)));
+}
+
+#[test]
+fn the_flush_ahead_of_an_up_covers_the_block_before_it() {
+  let r = SharedResampler::new();
+  fed(&r, pointer("down", 0.0), 0);
+  for i in 1..=3 {
+    fed(&r, pointer("move", i as f32 * 10.0), i * 10);
+  }
+  let mut flushed = Vec::new();
+  // The up is stamped a hair before the last samples: none follows it.
+  r.feed(pointer("up", 30.0), at(15), |event, _| {
+    if let AlloyEvent::PointerMove { coalesced, .. } = event {
+      flushed = covered(&coalesced);
+    }
+    Ok::<(), ()>(())
+  })
+  .expect("the test's send never fails");
+  assert_eq!(flushed, vec![(10.0, 10), (20.0, 15)]);
 }

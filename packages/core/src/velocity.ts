@@ -23,6 +23,8 @@
 // carries, so the age of the last one is how long the pointer had been
 // there, at any frame rate.
 
+import type { PointerEvent } from "./types"
+
 // Fit horizon: Flutter's and Android's VelocityTracker window.
 const VELOCITY_WINDOW_MS = 100
 // Largest speed reported, px/s (Flutter's kMaxFlingVelocity): a sensor
@@ -50,9 +52,15 @@ const VELOCITY_MIN_TRAVEL = 8
 // samples of one frame carry the same stamp, and a curve pinned by such a
 // pair reads a jolt.
 const VELOCITY_MIN_STEP_MS = 1
-// Ring capacity: a 100 ms window holds 12 samples at 120 Hz; the rest is
-// room for a burst of same-frame samples.
-const VELOCITY_SAMPLES = 20
+// Least time (ms) between two samples kept behind the newest one: a mouse
+// reports up to 8000 positions a second, and the window must fit the ring.
+// Under the 4.2 ms of a 240 Hz touch panel.
+const VELOCITY_KEEP_STEP_MS = 4
+// Ring capacity: the window at VELOCITY_KEEP_STEP_MS, and room for the
+// second sample of a position that repeats. A mouse that reports each pixel
+// more than once keeps both samples of every pixel, so a fast one fits a
+// shorter window: 16 ms at 2000 px/s, which still reads its speed.
+const VELOCITY_SAMPLES = 32
 /** Release speeds under this (px/s, Flutter's kMinFlingVelocity) are not a
  * fling: a recognizer delivers zero for them, so a finger that slowed to a
  * stop leaves the content where it is. */
@@ -62,8 +70,9 @@ export type Velocity = { vx: number; vy: number }
 
 export interface VelocityTracker {
   /** Record a position at time `at`, ms: the `timeStamp` of the event
-   * that carried it. Real positions only: a `predicted` move is not where
-   * the pointer was, and is left out. */
+   * that carried it. Real positions only: a move goes through `pushMove`,
+   * which leaves a `predicted` one out. A second position of one instant
+   * takes the place of the first. */
   push(x: number, y: number, at: number): void
   /** Translate every sample: a recognizer rebasing its reference point
    * (a finger joining or leaving a transform) keeps the history
@@ -82,6 +91,18 @@ const ZERO: Velocity = { vx: 0, vy: 0 }
 /** Zero under FLING_MIN_VELOCITY, else the velocity itself. */
 export let flingVelocity = (v: Velocity): Velocity => (Math.hypot(v.vx, v.vy) < FLING_MIN_VELOCITY ? ZERO : v)
 
+/** Record what a move says of the pointer: every position it covers
+ * (`getCoalescedEvents`), so a late frame does not hide how the finger moved
+ * meanwhile. `frame` picks the window's coordinates or the parent frame's; a
+ * position with no point in it is left out. */
+export function pushMove(tracker: VelocityTracker, e: PointerEvent, frame: "client" | "parent") {
+  for (let p of e.getCoalescedEvents()) {
+    let x = frame === "client" ? p.clientX : p.parentX
+    let y = frame === "client" ? p.clientY : p.parentY
+    if (x !== null && y !== null) tracker.push(x, y, p.timeStamp)
+  }
+}
+
 export function createVelocityTracker(): VelocityTracker {
   let xs = new Float64Array(VELOCITY_SAMPLES)
   let ys = new Float64Array(VELOCITY_SAMPLES)
@@ -91,6 +112,18 @@ export function createVelocityTracker(): VelocityTracker {
   let count = 0
   return {
     push(x, y, at) {
+      let newest = (head - 1 + VELOCITY_SAMPLES) % VELOCITY_SAMPLES
+      let before = (head - 2 + VELOCITY_SAMPLES) % VELOCITY_SAMPLES
+      // The newest sample gives way to one of its own instant, and to the
+      // next one while it is too close to the one before it to be kept. Of a
+      // position that repeats, the first and the latest stay: the rest rule
+      // reads when it began.
+      let repeats = (k: number) => xs[k] === x && ys[k] === y
+      let spare = count > 1 && (repeats(newest) ? repeats(before) : ts[newest]! - ts[before]! < VELOCITY_KEEP_STEP_MS)
+      if (spare || (count > 0 && at === ts[newest] && !repeats(newest))) {
+        head = newest
+        count--
+      }
       xs[head] = x
       ys[head] = y
       ts[head] = at

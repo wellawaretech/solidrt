@@ -6,7 +6,7 @@ use flux::rquickjs::module::{Declarations, Exports, ModuleDef};
 use flux::rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
 use flux::ExecHandle;
 
-use crate::policy::{PolicySnapshot, PowerPreference, RuntimePolicies};
+use crate::policy::{GarbageCollection, PolicySnapshot, PowerPreference, RuntimePolicies};
 
 // The `sol:app` module: the running application's own surface. exit() ends
 // the current app instance, background() leaves it to the OS without ending
@@ -21,8 +21,8 @@ use crate::policy::{PolicySnapshot, PowerPreference, RuntimePolicies};
 //
 // It is also the write path of lattice's native runtime policies
 // (policy.rs): setFramePacing(), setCadenceHold() with resetCadenceHold(),
-// setSnapshotRasterBudget() and setPowerPreference() are the app's layer of
-// each. The read path is the sticky `runtimePolicies` event emitted here (emit_runtime_policies):
+// setSnapshotRasterBudget(), setPowerPreference() and
+// setGarbageCollection() are the app's layer of each. The read path is the sticky `runtimePolicies` event emitted here (emit_runtime_policies):
 // the values in force and who chose each, re-sent whole on every change.
 
 // The app control installed as context userdata: the engine-agnostic
@@ -45,6 +45,10 @@ pub struct AppControlInner {
   pub set_snapshot_raster_budget: Box<dyn Fn(Option<Option<Duration>>) -> Option<PolicySnapshot>>,
   /// The app's power preference; None hands it back to the default.
   pub set_power_preference: Box<dyn Fn(Option<PowerPreference>) -> Option<PolicySnapshot>>,
+  /// The garbage-collection policy in force, which the app's fields go over.
+  pub garbage_collection: Box<dyn Fn() -> GarbageCollection>,
+  /// The app's garbage-collection policy; None hands it back to the default.
+  pub set_garbage_collection: Box<dyn Fn(Option<GarbageCollection>) -> Option<PolicySnapshot>>,
 }
 
 impl AppControl {
@@ -92,7 +96,7 @@ pub fn emit_runtime_policies(exec: &ExecHandle, policies: &Arc<Mutex<RuntimePoli
 
 // `{ framePacing: { mode, source }, cadenceHold: { policy, source },
 // snapshotRasterBudget: { ms, source }, powerPreference: { mode, placement,
-// source } }`, the shape app.d.ts declares
+// source }, garbageCollection: { atRest, headroom, source } }`, the shape app.d.ts declares
 // (RuntimePoliciesEvent).
 fn emit_runtime_policies_in(ctx: &Ctx<'_>, snapshot: PolicySnapshot) {
   let member = |source: crate::policy::PolicySource| {
@@ -127,11 +131,17 @@ fn emit_runtime_policies_in(ctx: &Ctx<'_>, snapshot: PolicySnapshot) {
     alloy::FramePlacement::Os => "os",
   };
   power_preference.set("placement", placement).expect("set placement");
+  let (collection, source) = snapshot.garbage_collection;
+  let garbage_collection = member(source);
+  garbage_collection.set("atRest", collection.at_rest).expect("set atRest");
+  let headroom = collection.headroom.map_or(f64::INFINITY, |bytes| bytes as f64);
+  garbage_collection.set("headroom", headroom).expect("set headroom");
   let obj = Object::new(ctx.clone()).expect("create object");
   obj.set("framePacing", frame_pacing).expect("set framePacing");
   obj.set("cadenceHold", cadence_hold).expect("set cadenceHold");
   obj.set("snapshotRasterBudget", snapshot_raster_budget).expect("set snapshotRasterBudget");
   obj.set("powerPreference", power_preference).expect("set powerPreference");
+  obj.set("garbageCollection", garbage_collection).expect("set garbageCollection");
   flux::emit_sticky(ctx, "runtimePolicies", obj);
 }
 
@@ -268,6 +278,44 @@ fn set_power_preference_impl<'js>(ctx: Ctx<'js>, mode: Value<'js>) -> flux::rqui
   Ok(())
 }
 
+// setGarbageCollection(options): { atRest, headroom }, the given fields over
+// the policy in force, or null (the choice back to the runtime). atRest is a
+// boolean, headroom bytes (zero or more), Infinity for no bound. The policy
+// in force comes back on "runtimePolicies".
+fn set_garbage_collection_impl<'js>(ctx: Ctx<'js>, options: Value<'js>) -> flux::rquickjs::Result<()> {
+  let control = app_control(&ctx)?;
+  let expected = |what: &str, got: &Value<'js>| -> flux::rquickjs::Result<()> {
+    Err(Exception::throw_type(&ctx, &format!("setGarbageCollection: expected {what}, got {}", described(got)?)))
+  };
+  let collection = if options.is_null() {
+    None
+  } else {
+    let Some(fields) = options.as_object() else {
+      return expected("{ atRest, headroom } or null", &options);
+    };
+    let mut collection = (control.0.garbage_collection)();
+    let at_rest: Value = fields.get("atRest")?;
+    match at_rest.as_bool() {
+      Some(at_rest) => collection.at_rest = at_rest,
+      None if at_rest.is_undefined() => {}
+      None => return expected("a boolean for atRest", &at_rest),
+    }
+    let headroom: Value = fields.get("headroom")?;
+    match headroom.as_number() {
+      Some(f64::INFINITY) => collection.headroom = None,
+      Some(bytes) if bytes >= 0.0 => collection.headroom = Some(bytes as usize),
+      None if headroom.is_undefined() => {}
+      _ => return expected("bytes (a finite number of zero or more) or Infinity (no bound) for headroom", &headroom),
+    }
+    Some(collection)
+  };
+  if let Some(snapshot) = (control.0.set_garbage_collection)(collection) {
+    flux::heap::set_headroom(&ctx, snapshot.garbage_collection.0.headroom_bytes());
+    emit_runtime_policies_in(&ctx, snapshot);
+  }
+  Ok(())
+}
+
 // resetCadenceHold(): end the hold the runtime learned, at once, keeping the
 // policy.
 fn reset_cadence_hold_impl(ctx: Ctx<'_>) -> flux::rquickjs::Result<()> {
@@ -287,6 +335,7 @@ impl ModuleDef for SolAppModule {
     decl.declare("setFramePacing")?;
     decl.declare("setSnapshotRasterBudget")?;
     decl.declare("setPowerPreference")?;
+    decl.declare("setGarbageCollection")?;
     Ok(())
   }
 
@@ -298,6 +347,7 @@ impl ModuleDef for SolAppModule {
     exports.export("setFramePacing", Function::new(ctx.clone(), set_frame_pacing_impl)?)?;
     exports.export("setSnapshotRasterBudget", Function::new(ctx.clone(), set_snapshot_raster_budget_impl)?)?;
     exports.export("setPowerPreference", Function::new(ctx.clone(), set_power_preference_impl)?)?;
+    exports.export("setGarbageCollection", Function::new(ctx.clone(), set_garbage_collection_impl)?)?;
     Ok(())
   }
 }

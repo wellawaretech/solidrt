@@ -382,6 +382,19 @@ export interface PointerEvent {
    * every other event.
    */
   predicted: boolean
+  /**
+   * The positions this move stands for, oldest first, each as an event of
+   * its own with its `timeStamp`: where the pointer was reported since the
+   * previous move, and this move's own position last. A move is delivered
+   * once per frame, so one that waited for a slow frame has several. Draw a
+   * stroke or measure a path with them; for a drag, the move alone is
+   * enough. The list covers the last 100 ms before the move: what lies
+   * further back in a longer pause is not in it. The coordinates are in the
+   * frames of the node whose handler is running, as they were when the move
+   * was delivered. Empty for a `predicted` move, which stands for no real
+   * position, and on every event that is not a move.
+   */
+  getCoalescedEvents: () => PointerEvent[]
   clientX: number
   clientY: number
   /**

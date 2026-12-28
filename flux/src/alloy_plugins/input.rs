@@ -1,11 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use alloy::rendertree::{PointerRouter, RoutedKind, RoutedPointer};
+use alloy::rendertree::{PointerRouter, RoutedCoalesced, RoutedKind, RoutedPointer};
 use alloy::AlloyCommand;
 use ore::cursor::Cursor;
 use ore::input::Modifiers;
-use rquickjs::{Array, Ctx, JsLifetime, Object};
+use rquickjs::{Array, Ctx, Function, JsLifetime, Object};
 
 use crate::emit_event;
 use crate::plugins::marshal::{define_element, define_field, or_null};
@@ -30,8 +30,10 @@ pub fn store_state(ctx: &Ctx<'_>) {
 // per-handler scalars during the dispatch walk. `time_stamp_ms` is
 // the event's `timeStamp` and `predicted` its `predicted` (see `dispatch`),
 // which only a move can be: the enter and leave a predicted move causes are
-// real crossings of where the pointer is shown.
-fn build_pointer_obj<'js>(ctx: &Ctx<'js>, ev: &RoutedPointer, time_stamp_ms: f64, predicted: bool) -> Object<'js> {
+// real crossings of where the pointer is shown. A move that stands for more
+// positions than its own has `coalesced`, a function that lists them for one
+// target (`coalesced_list`); core builds getCoalescedEvents on it.
+fn build_pointer_obj<'js>(ctx: &Ctx<'js>, ev: RoutedPointer, time_stamp_ms: f64, predicted: bool) -> Object<'js> {
   let obj = Object::new(ctx.clone()).expect("pointer obj");
   define_field(&obj, "timeStamp", time_stamp_ms).expect("set timeStamp");
   define_field(&obj, "predicted", predicted && matches!(ev.kind, RoutedKind::Move { .. })).expect("set predicted");
@@ -40,9 +42,9 @@ fn build_pointer_obj<'js>(ctx: &Ctx<'js>, ev: &RoutedPointer, time_stamp_ms: f64
   let local_ys = Array::new(ctx.clone()).expect("localY array");
   let parent_xs = Array::new(ctx.clone()).expect("parentX array");
   let parent_ys = Array::new(ctx.clone()).expect("parentY array");
-  let coordinate = |value: Option<f32>| or_null(ctx, value).expect("a coordinate or null");
   for (i, (&id, (local, parent))) in ev.targets.iter().zip(ev.locals.iter().zip(&ev.parents)).enumerate() {
     define_element(&targets, i, id).expect("set target");
+    let coordinate = |value: Option<f32>| or_null(ctx, value).expect("a coordinate or null");
     define_element(&local_xs, i, coordinate(local.map(|p| p.x))).expect("set localX");
     define_element(&local_ys, i, coordinate(local.map(|p| p.y))).expect("set localY");
     define_element(&parent_xs, i, coordinate(parent.map(|p| p.x))).expect("set parentX");
@@ -80,7 +82,34 @@ fn build_pointer_obj<'js>(ctx: &Ctx<'js>, ev: &RoutedPointer, time_stamp_ms: f64
     }
     _ => {}
   }
+  if !ev.coalesced.is_empty() {
+    let positions = ev.coalesced;
+    let list = Function::new(ctx.clone(), move |ctx: Ctx<'js>, index: usize| coalesced_list(&ctx, &positions, index));
+    define_field(&obj, "coalesced", list.expect("coalesced function")).expect("set coalesced");
+  }
   obj
+}
+
+// The coalesced positions of a move for the target at `index` of its path,
+// oldest first: the fields of the event that differ per position.
+fn coalesced_list<'js>(ctx: &Ctx<'js>, positions: &[RoutedCoalesced], index: usize) -> rquickjs::Result<Array<'js>> {
+  let list = Array::new(ctx.clone())?;
+  for (i, RoutedCoalesced { position, locals, parents }) in positions.iter().enumerate() {
+    let local = locals.get(index).copied().flatten();
+    let parent = parents.get(index).copied().flatten();
+    let obj = Object::new(ctx.clone())?;
+    define_field(&obj, "timeStamp", position.time_stamp_ms)?;
+    define_field(&obj, "clientX", position.x)?;
+    define_field(&obj, "clientY", position.y)?;
+    define_field(&obj, "localX", or_null(ctx, local.map(|p| p.x))?)?;
+    define_field(&obj, "localY", or_null(ctx, local.map(|p| p.y))?)?;
+    define_field(&obj, "parentX", or_null(ctx, parent.map(|p| p.x))?)?;
+    define_field(&obj, "parentY", or_null(ctx, parent.map(|p| p.y))?)?;
+    define_field(&obj, "movementX", position.dx)?;
+    define_field(&obj, "movementY", position.dy)?;
+    define_element(&list, i, obj)?;
+  }
+  Ok(list)
 }
 
 fn emit_routed(ctx: &Ctx<'_>, events: Vec<RoutedPointer>, time_stamp_ms: f64, predicted: bool) {
@@ -94,7 +123,7 @@ fn emit_routed(ctx: &Ctx<'_>, events: Vec<RoutedPointer>, time_stamp_ms: f64, pr
       RoutedKind::Leave => "pointerLeave",
       RoutedKind::Wheel { .. } => "wheel",
     };
-    let obj = build_pointer_obj(ctx, &ev, time_stamp_ms, predicted);
+    let obj = build_pointer_obj(ctx, ev, time_stamp_ms, predicted);
     emit_event(ctx, name, obj);
   }
 }

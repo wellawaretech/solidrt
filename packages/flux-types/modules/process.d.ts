@@ -13,11 +13,52 @@ declare module "flux:process" {
   /** The CPU architecture: "x64", "arm64", ... */
   export let arch: string
   /**
-   * Current-process memory usage. `rss` is the resident set size in bytes.
-   * (Node also reports heapTotal/heapUsed/external/arrayBuffers; only rss is
-   * provided for now.)
+   * The memory of the process and of this JavaScript engine. (Of Node's
+   * fields, heapTotal, external and arrayBuffers are not provided.)
    */
-  export function memoryUsage(): { rss: number }
+  export function memoryUsage(): MemoryUsage
+  /** What {@link memoryUsage} reports. */
+  export interface MemoryUsage {
+    /** The resident set size of the process, in bytes. */
+    rss: number
+    /** Bytes this engine's JavaScript heap holds, garbage included. */
+    heapUsed: number
+    /** The garbage collections of this engine since it started. */
+    collections: {
+      count: number
+      /**
+       * The time of the ones the runtime or the app started, in
+       * milliseconds: the sum and the longest. The engine's own are not in
+       * them.
+       */
+      totalMs: number
+      maxMs: number
+      /** The latest one, or null before the first. */
+      last: GarbageCollectionRecord | null
+    }
+  }
+  /** One garbage collection. */
+  export interface GarbageCollectionRecord {
+    /**
+     * Why it ran: "rest" (the app was at rest), "headroom" (the heap grew by
+     * the headroom of core's `garbageCollection` policy), "app"
+     * ({@link collectGarbage}) or "engine" (the engine's own rule: a
+     * script without a window, or growth inside one long call).
+     */
+    cause: "rest" | "headroom" | "app" | "engine"
+    /** How long it paused the JavaScript thread, in milliseconds; null for the engine's own. */
+    ms: number | null
+    /** Bytes it freed; null for the engine's own. */
+    freedBytes: number | null
+  }
+  /**
+   * Collect this engine's garbage now: the objects that refer to each other
+   * and that nothing else refers to. (Everything else is freed the moment
+   * its last reference goes.) It blocks until done, longer the more objects
+   * are alive: call it where a pause does not show, such as behind a
+   * loading screen.
+   */
+  export function collectGarbage(): GarbageCollectionRecord
   /**
    * The current user's home directory, or `null` when the environment does
    * not name one (HOME on unix, USERPROFILE on Windows).

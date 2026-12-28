@@ -31,6 +31,12 @@ bridged step per gap. Nothing today needs to tell an extrapolated sample from a
 real one, but a recognizer that starts caring will need them marked - inventing
 motion is worse than missing it.
 
+**One position per frame is too little to measure with.** A frame that is 80 ms
+late has 80 ms of motion behind it, and a velocity that sees only its last
+position reads a hole, which is a finger that stopped: no fling. The move keeps
+the positions it stands for (`getCoalescedEvents`), and the recognizers push
+those. Drawing and hit testing still take the one position.
+
 **Velocity at a lift is a fit over the window, never the last delta.** The
 last sample before an up is often stationary, and under batching the last
 delta is a whole frame old, so "last two samples" reads anything from zero

@@ -8,11 +8,15 @@ import { platform } from "flux:process"
 import { openLink as nativeOpenLink, registerProtocolHandler as nativeRegisterProtocolHandler } from "flux:link"
 import type { BufferId, TextureId } from "flux:gpu"
 import { getEventHandler, focusedNode, setFocus, activateTextInput, setInterestRoot } from "./core"
-import type { BoxResizeEvent, ScrollOffset } from "./types"
+import type { BoxResizeEvent, PointerEvent, ScrollOffset } from "./types"
 import { scanForOrphans, getNodePath } from "./renderer"
 import { drainSlices, installSliceDriver, sliceStats } from "./slice"
 import { freshPress } from "./arena"
 import { registerStat } from "sol:dev"
+
+// What the methods of an event that is not dispatched do.
+let nothing = () => {}
+let none = () => []
 
 // ------ Lifecycle hooks ----------------
 
@@ -953,12 +957,37 @@ export function attachWindow(nodeId: number) {
       localY: (number | null)[]
       parentX: (number | null)[]
       parentY: (number | null)[]
+      // On a move that covers more positions than its own: the earlier
+      // ones, in the frames of the target at `index` of the path.
+      coalesced?: (index: number) => Partial<PointerEvent>[]
       [k: string]: any
+    }
+    // The web's list for the target at `index` of a move's path: an event
+    // for each position the move covers, its own last. Their movements add
+    // up to the move's. They are not dispatched, so their stopPropagation
+    // and preventDefault stop nothing.
+    let coalescedEvents = (raw: RawPointer, index: number): PointerEvent[] => {
+      let { targets, localX, localY, parentX, parentY, coalesced, ...shared } = raw
+      let own = shared as unknown as PointerEvent
+      own.currentTarget = targets[index]!
+      own.localX = localX[index]!
+      own.localY = localY[index]!
+      own.parentX = parentX[index]!
+      own.parentY = parentY[index]!
+      own.stopPropagation = own.preventDefault = nothing
+      own.getCoalescedEvents = none
+      let events = (coalesced?.(index) ?? []).map(position => ({ ...own, ...position }))
+      for (let { movementX, movementY } of events) {
+        own.movementX -= movementX
+        own.movementY -= movementY
+      }
+      events.push(own)
+      return events
     }
     // Returns whether a handler called e.preventDefault(), for the one event
     // with a default (the pointer down's focus step below).
     let dispatchPath = (raw: RawPointer, handler: string, reverse: boolean): boolean => {
-      let { targets, localX, localY, parentX, parentY, ...e } = raw
+      let { targets, localX, localY, parentX, parentY, coalesced: _, ...e } = raw
       let stopped = false
       e.stopPropagation = () => {
         stopped = true
@@ -967,9 +996,24 @@ export function attachWindow(nodeId: number) {
       e.preventDefault = () => {
         prevented = true
       }
+      let i = 0
+      // Built when first asked for, once per target: a node with several
+      // recognizers asks as often. The closure must not hold `e`: that is a
+      // cycle, and every event would wait for a garbage collection.
+      let listed: PointerEvent[] | undefined
+      let listedFor = -1
+      let lists = handler === "onPointerMove" && !raw.predicted
+      e.getCoalescedEvents = () => {
+        if (!lists) return []
+        if (listed === undefined || listedFor !== i) {
+          listed = coalescedEvents(raw, i)
+          listedFor = i
+        }
+        return [...listed]
+      }
       let n = targets.length
       for (let k = 0; k < n; k++) {
-        let i = reverse ? n - 1 - k : k
+        i = reverse ? n - 1 - k : k
         e.currentTarget = targets[i]!
         e.localX = localX[i]!
         e.localY = localY[i]!

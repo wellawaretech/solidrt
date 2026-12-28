@@ -181,6 +181,12 @@ fn push_hud_lines(text: &mut String, s: &StatsSnapshot, rates: Option<&RasterRat
     pct(s.post_ms),
     pct(s.hover_ms),
   ));
+  // The JS heap in MB, then its garbage collections: how many, and the last
+  // one's time. No time for one of the engine's own, which no one timed.
+  text.push_str(&format!("\nHEAP {:.0} GC {}", s.heap.used_bytes as f32 / MIB, s.heap.collections));
+  if let Some(measured) = s.heap.last.and_then(|last| last.measured) {
+    text.push_str(&format!(" {:.0}ms", measured.ms));
+  }
   // GPU execution (window draw plus shader passes) as a share of the PRESENT
   // interval, not of frame_ms like the four above: the demand gate makes
   // those differ by exactly the frames it skips (a settled app presenting

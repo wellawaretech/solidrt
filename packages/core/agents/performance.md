@@ -543,3 +543,23 @@ power preference, the default. Without it a list fling on a tablet ran at
   shorter frames can run on the slower cores.
 - `SOLIDRT_POWER_PREFERENCE` (`high-performance` or `low-power`) overrides
   the app's choice for a measurement.
+
+## The garbage collection
+
+A collection is one pause of the JavaScript thread, longer the more objects
+the app holds (on a 2020 tablet 51 to 62 ms with 65,000 objects). The runtime
+runs it while the app is at rest, and between two frames once the heap grew by
+32 MB.
+
+- A pause at rest is no fault. A pause in motion is one of `"headroom"`: the
+  app moved without a rest until the heap had grown by the bound. Read
+  `gcCount`, `gcLastCause` and `gcMaxMs` in `get_stats` before you suspect
+  the garbage collection of a hitch.
+- Only objects that refer to each other wait for a collection: a reactive
+  scope, an element with its handlers. Pool rows and reuse them
+  (`<Virtual>`'s rows, the sprite capacity of a 2d layer) instead of making
+  and dropping them each frame.
+- An app that never rests, and that has a moment of its own (a level
+  change, a menu), calls `collectGarbage()` of `flux:process` there.
+  `setGarbageCollection` tunes or takes away the runtime's own moments
+  (agents/runtime-policies.md, "Garbage collection").

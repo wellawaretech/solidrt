@@ -25,7 +25,7 @@ let fail = (msg: string): void => {
 
 // A synthetic event stamped `at`, the app time it happens at.
 let ev = (at: number, pointerId: number, x: number, y: number, button = 0): PointerEvent =>
-  ({ timeStamp: at, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId, pointerType: "touch", button, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {} }) as PointerEvent
+  ({ timeStamp: at, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId, pointerType: "touch", button, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {}, getCoalescedEvents() { return this.predicted ? [] : [this] } }) as PointerEvent
 
 // Every recognizer registers its cleanup with an owner.
 let inRoot = <T>(f: () => T): T => createRoot(dispose => f())

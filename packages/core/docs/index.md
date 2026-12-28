@@ -153,6 +153,24 @@ Use a predicted move to draw. Do not use it for a value that you measure or
 keep, for example a velocity or a stroke. If the finger stopped, the next
 move gives its true position, with an earlier `timeStamp`.
 
+### All the positions of a move
+
+The runtime sends one move for each frame. A finger or a mouse can report more
+than one position in that time, and many more if a frame is late.
+`getCoalescedEvents()` gives a list of them. The oldest position is first, and
+the position of the move itself is last. Each position is an event with its own
+coordinates and its own `timeStamp`.
+
+```tsx
+<view onPointerMove={e => {
+  for (let p of e.getCoalescedEvents()) stroke.push(p.localX, p.localY)
+}} />
+```
+
+Use the list to draw a stroke or to measure a speed. To drag an element, use
+only the move. The list contains the last 100 ms before the move. It is empty
+for a predicted move.
+
 ### Text entry
 
 Text goes to `onTextInput` of the focused node. The focus alone does not show
@@ -215,8 +233,8 @@ The values of the window are also reactive: `windowSize()`, `safeArea()`,
 ### Runtime policies
 
 The runtime selects some behaviors for the app: the frame pacing, the
-cadence hold, the snapshot raster budget, the touch tuning and the text
-rendering. These are the runtime policies. `runtimePolicies` lists them.
+cadence hold, the snapshot raster budget, the power preference, the garbage
+collection, the touch tuning and the text rendering. These are the runtime policies. `runtimePolicies` lists them.
 
 Each policy has a reader and a setter. The reader gives the value in force
 and its `source`. The `source` tells who selected the value: the runtime,

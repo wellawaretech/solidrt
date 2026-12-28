@@ -28,7 +28,7 @@ let fail = (msg: string): void => {
 // A synthetic event at time `at` (ms): every frame the same, the pointer
 // at (x, y).
 let ev = (pointerId: number, x: number, y: number, at: number, button = 0): PointerEvent =>
-  ({ timeStamp: at, predicted: false, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId, pointerType: "touch", button, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {} }) as PointerEvent
+  ({ timeStamp: at, predicted: false, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId, pointerType: "touch", button, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {}, getCoalescedEvents() { return this.predicted ? [] : [this] } }) as PointerEvent
 
 type Handlers = { onPointerDown(e: PointerEvent): void; onPointerMove(e: PointerEvent): void; onPointerUp(e: PointerEvent): void; onPointerCancel(e: PointerEvent): void }
 
@@ -284,4 +284,47 @@ test("createDoubleTap: the second tap's steal cancels a press claimed on its dow
   dt.handlers.onPointerUp(ev(51, 0, 0, 1160))
   if (!arena.claim(51, inner)) fail("the lift releases the second pointer")
   arena.release(51, inner)
+})
+
+// A move that waited for a late frame: at the last of `points` ([x, at]),
+// standing for all of them.
+function late(pointerId: number, points: [number, number][]): PointerEvent {
+  let events = points.map(([x, at]) => ev(pointerId, x, 0, at))
+  return { ...events[events.length - 1]!, getCoalescedEvents: () => events }
+}
+
+// 10 px every 8 ms, and one frame 80 ms late: the moves of it arrive as one.
+const FLICK_STEP_PX = 10
+const FLICK_STEP_MS = 8
+const LATE_STEPS = 10
+
+test("a flick with a late frame before the lift is the flick it was", () => {
+  let ends: Velocity[] = []
+  let swiped: string[] = []
+  let pan = inRoot(() => createPan({ onPanEnd: v => ends.push(v) }))
+  let swipe = inRoot(() => createSwipe({ onSwipe: d => swiped.push(d) }))
+  let during: [number, number][] = []
+  for (let i = 3; i < 3 + LATE_STEPS; i++) during.push([i * FLICK_STEP_PX, 1000 + i * FLICK_STEP_MS])
+  let [x, at] = during[during.length - 1]!
+  for (let h of [pan.handlers, swipe.handlers]) {
+    h.onPointerDown(ev(70, 0, 0, 1000))
+    for (let i = 1; i < 3; i++) h.onPointerMove(ev(70, i * FLICK_STEP_PX, 0, 1000 + i * FLICK_STEP_MS))
+    h.onPointerMove(late(70, during))
+    h.onPointerUp(ev(70, x, 0, at + 4))
+  }
+  let v = ends[0]
+  if (!v || Math.abs(v.vx - 1250) > 1) fail(`the flick reads 1250 px/s, got ${JSON.stringify(v)}`)
+  if (swiped.join() !== "Right") fail(`the swipe is seen, got ${swiped}`)
+})
+
+test("a finger that rested during a late frame does not fling", () => {
+  let ends: Velocity[] = []
+  let pan = inRoot(() => createPan({ onPanEnd: v => ends.push(v) }))
+  pan.handlers.onPointerDown(ev(71, 0, 0, 1000))
+  for (let i = 1; i <= 6; i++) pan.handlers.onPointerMove(ev(71, i * 10, 0, 1000 + i * 8))
+  // It crept a pixel after 80 ms in one place, then lifted.
+  pan.handlers.onPointerMove(late(71, [[60, 1048], [61, 1130]]))
+  pan.handlers.onPointerUp(ev(71, 61, 0, 1134))
+  let v = ends[0]
+  if (!v || v.vx !== 0) fail(`a rest is no fling, got ${JSON.stringify(v)}`)
 })

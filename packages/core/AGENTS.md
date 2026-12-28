@@ -30,7 +30,8 @@ matches the work before starting it:
   change every frame.
 - agents/runtime-policies.md - the behaviours the runtime picks for the
   app (frame pacing, the cadence hold, the snapshot raster budget, the
-  touch tuning, the text rendering) and how to read or override one. Read
+  power preference, the garbage collection, the touch tuning, the text
+  rendering) and how to read or override one. Read
   before overriding a runtime default, or reading which value is in force.
 
 When SolidRT itself gets in the way (a bug, a missing export, a doc that
@@ -504,6 +505,12 @@ moves core's peerDependencies and the scaffold's pins
   move reports where it really is with the time it got there, which is
   EARLIER than the predicted move's `timeStamp` - the one case where
   stamps go back. The recognizers below already do this.
+  A move is delivered once per frame, so one behind a slow frame stands
+  for many positions. `e.getCoalescedEvents()` (the web's name) lists them,
+  oldest first, each with its own `timeStamp` and coordinates, the move's
+  own position last; empty for a predicted move. DRAW A STROKE and MEASURE
+  with the list, or a late frame straightens the curve and loses the
+  speed; a plain drag needs only the move.
 
 - Gesture recognizers, shared by every package: `createPan` (single-pointer
   drag, axis-aware slop, per-event dx/dy) and `createTransform` (merged
@@ -522,7 +529,8 @@ moves core's peerDependencies and the scaffold's pins
   Both ends carry the lift velocity (`onPanEnd(velocity)`,
   `onTransformEnd(velocity)`: parent-frame px/s from `createVelocityTracker`
   (`push(x, y, e.timeStamp)`, `velocity(up.timeStamp)`: it reads no clock;
-  push real positions only, `if (!e.predicted)`),
+  push every position, `for (let p of e.getCoalescedEvents())`, which leaves
+  predicted ones out),
   a least-squares fit over the last 100 ms of positions, never the last
   two samples - the final sample before a lift is often stationary and
   frame batching makes the last delta a frame old; a pause over 40 ms

@@ -121,6 +121,36 @@ then selects the cores, and a frame with much work can be late. To go back to
 the default, call `setPowerPreference(null)`. You can change the mode while the
 app runs.
 
+## Garbage collection
+
+The runtime must find and remove objects that the app no longer uses. This is
+the garbage collection. JavaScript stops while it runs. The time increases with
+the number of objects in the app. On a tablet that was measured, it was 51 ms to
+62 ms for 65,000 objects.
+
+By default, the runtime waits until the app is at rest: nothing moves, and no
+finger is on the screen. Thus, a user does not see the stop. If the app is never
+at rest, the runtime does the collection between two frames, each time that the
+memory increased by 32 MB.
+
+Most apps do not have to change this. A game that is never at rest can select
+the time itself:
+
+```ts
+import { setGarbageCollection } from "@solidrt/core"
+import { collectGarbage } from "flux:process"
+
+setGarbageCollection({ atRest: false, headroom: Infinity })
+
+function nextLevel() {
+  collectGarbage()
+}
+```
+
+`headroom` is the number of bytes that the memory can increase before the
+runtime does a collection. A smaller number gives shorter stops, but more of
+them. To go back to the default, call `setGarbageCollection(null)`.
+
 ## Your own engine code: Rust
 
 Code that must run at full native speed belongs in Rust. A
@@ -135,7 +165,7 @@ must run the app. A fast desktop computer does not show the problems of a
 phone or a TV.
 
 - `bun run dev --stats` shows an overlay with the frames per second, the
-  memory and the frame times. `bun run client --stats` does the same for
+  memory, the garbage collections and the frame times. `bun run client --stats` does the same for
   a second window.
 - A coding agent that uses [sol mcp](/tools/) can read the same statistics
   from the running app.

@@ -1,17 +1,20 @@
 // runtimePolicies: every member reads back with its `source`, each setter
 // round-trips and `null` hands the choice back, and bad input throws a
 // TypeError naming the accepted values. The native members (frame pacing,
-// the cadence hold, the snapshot raster budget, the power preference) come back over the bus
-// after the runtime applied them, so each read after a setter waits for
+// the cadence hold, the snapshot raster budget, the power preference, the
+// garbage collection) come back over the bus after the runtime applied them, so each read after a setter waits for
 // the app to settle. Each test leaves the policies as it found them.
 
 import { test, expect } from "@solidrt/test"
+import { collectGarbage, memoryUsage } from "flux:process"
 import {
   framePacing,
+  garbageCollection,
   powerPreference,
   runtimePolicies,
   setCadenceHold,
   setFramePacing,
+  setGarbageCollection,
   setPowerPreference,
   setSnapshotRasterBudget,
   setTextRendering,
@@ -25,6 +28,23 @@ const SOURCES = ["runtime", "platform", "app", "env"]
 // The runtime's snapshot raster budget in milliseconds (lattice's
 // SNAPSHOT_RASTER_BUDGET).
 const RUNTIME_BUDGET_MS = 4
+// The runtime's garbage-collection policy (lattice's
+// DEFAULT_GARBAGE_COLLECTION).
+let runtimeCollection = { atRest: true, headroom: 32 * 1024 * 1024, source: "runtime" }
+// The headroom of the test below, and garbage between one and two of it: at
+// two the engine collects by itself.
+const HEADROOM = 4 * 1024 * 1024
+const CYCLES = 750
+const CYCLE_BYTES = 8 * 1024
+const ONE_FRAME_MS = 16
+
+// Objects that hold themselves, which only a collection frees.
+function makeGarbage() {
+  for (let i = 0; i < CYCLES; i++) {
+    let cycle: { bytes: ArrayBuffer; self?: unknown } = { bytes: new ArrayBuffer(CYCLE_BYTES) }
+    cycle.self = cycle
+  }
+}
 
 test("every member has a source", async app => {
   await app.mount(() => <text>policies</text>)
@@ -33,6 +53,7 @@ test("every member has a source", async app => {
     "cadenceHold",
     "snapshotRasterBudget",
     "powerPreference",
+    "garbageCollection",
     "touch",
     "textRendering",
   ])
@@ -91,6 +112,40 @@ test("power preference round trip and hand-back", async app => {
   expect(runtimePolicies.powerPreference).toEqual(powerPreference())
 })
 
+test("garbage collection round trip, field by field, and hand-back", async app => {
+  await app.mount(() => <text>collection</text>)
+  expect(garbageCollection()).toEqual(runtimeCollection)
+  setGarbageCollection({ headroom: Infinity })
+  await app.settle()
+  expect(garbageCollection()).toEqual({ atRest: true, headroom: Infinity, source: "app" })
+  setGarbageCollection({ atRest: false })
+  await app.settle()
+  expect(garbageCollection()).toEqual({ atRest: false, headroom: Infinity, source: "app" })
+  expect(runtimePolicies.garbageCollection).toEqual(garbageCollection())
+  setGarbageCollection(null)
+  await app.settle()
+  expect(garbageCollection()).toEqual(runtimeCollection)
+})
+
+test("a heap that grows by the headroom is collected between two frames", async app => {
+  await app.mount(() => <text>headroom</text>)
+  setGarbageCollection({ headroom: HEADROOM })
+  await app.settle()
+  collectGarbage()
+  // The engine's own limit follows a collection when the app's code returns.
+  await app.frame()
+  let before = memoryUsage().collections.count
+  makeGarbage()
+  expect(memoryUsage().collections.count).toBe(before)
+  await app.advance(ONE_FRAME_MS)
+  let { count, last } = memoryUsage().collections
+  expect(count).toBe(before + 1)
+  expect(last!.cause).toBe("headroom")
+  expect(last!.freedBytes!).toBeGreaterThan(HEADROOM)
+  setGarbageCollection(null)
+  await app.settle()
+})
+
 test("cadence hold carries its source and null hands back", async app => {
   await app.mount(() => <text>cadence</text>)
   setCadenceHold("off")
@@ -116,6 +171,11 @@ test("validation throws TypeErrors naming the values", async app => {
   expect(() => setSnapshotRasterBudget(Number.NaN)).toThrow(TypeError)
   expect(() => setSnapshotRasterBudget(-Infinity)).toThrow(TypeError)
   expect(() => setSnapshotRasterBudget("4" as never)).toThrow(TypeError)
+  expect(() => setGarbageCollection(4 as never)).toThrow(TypeError)
+  expect(() => setGarbageCollection({ headroom: -1 })).toThrow("headroom")
+  expect(() => setGarbageCollection({ headroom: Number.NaN })).toThrow(TypeError)
+  expect(() => setGarbageCollection({ atRest: 1 as never })).toThrow("atRest")
+  expect(() => setGarbageCollection({ treshold: 1 } as never)).toThrow("atRest, headroom")
   expect(() => setTextRendering(4 as never)).toThrow(TypeError)
   expect(() => setTouch(3 as never)).toThrow(TypeError)
   expect(framePacing().source).toBe("runtime")

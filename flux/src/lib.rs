@@ -3,6 +3,7 @@ pub mod alloy_plugins;
 mod bytecode;
 mod engine;
 mod forge_plugins;
+pub mod heap;
 mod logger;
 mod ore_plugins;
 pub(crate) mod pending;

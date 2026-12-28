@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use alloy::rendertree::composite::PaintStats;
 use alloy::rendertree::counters::LayoutCounters;
 use cpu_time::ProcessTime;
+use flux::heap::HeapStats;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 const REFRESH_INTERVAL: f32 = 1.0;
@@ -73,6 +74,8 @@ pub struct StatsSnapshot {
   /// and the repaint/snapshot boundary figures. All zero when that frame was
   /// reused or skipped; the last rebuild's figures live in frame_history.
   pub paint: PaintStats,
+  /// The JS heap and its garbage collections, read as the snapshot is taken.
+  pub heap: HeapStats,
 }
 
 // Smoothing time constant (seconds): a value settles to ~63% of a step in this
@@ -269,9 +272,16 @@ impl Stats {
   }
 
   /// Plain-data copy of the current figures for readers outside the draw loop.
-  /// `fps`, `textures` and `text_atlas` are owned by the platform/registry,
-  /// so the caller supplies them.
-  pub fn snapshot(&self, frame: u64, fps: u32, textures: usize, text_atlas: (u32, u32)) -> StatsSnapshot {
+  /// `fps`, `textures`, `text_atlas` and `heap` are owned by the platform, the
+  /// registry and the engine, so the caller supplies them.
+  pub fn snapshot(
+    &self,
+    frame: u64,
+    fps: u32,
+    textures: usize,
+    text_atlas: (u32, u32),
+    heap: HeapStats,
+  ) -> StatsSnapshot {
     StatsSnapshot {
       frame,
       fps,
@@ -298,6 +308,7 @@ impl Stats {
       cache_hits: self.layout_counters.cache_hits,
       counters: self.layout_counters,
       paint: self.paint_stats,
+      heap,
     }
   }
 

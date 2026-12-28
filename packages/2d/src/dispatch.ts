@@ -86,7 +86,9 @@ type InternalEvent = {
   deltaX?: number
   deltaY?: number
   tapCount?: number
-  _stopped: boolean
+  // Its own object: a closure over the event would be a cycle, and every
+  // event garbage that waits for a collection.
+  _walk: { stopped: boolean }
   stopPropagation(): void
 }
 
@@ -123,7 +125,7 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
   // it, the root's listeners (every one of them - the root is the last
   // stop, there is nothing left to claim). Returns whether the root ran.
   let walk = (name: HandlerName, event: InternalEvent, toRoot: boolean): boolean => {
-    for (let n: Sprite | SpriteGroup | null = event.sprite; n !== null && !event._stopped; n = n._parent) {
+    for (let n: Sprite | SpriteGroup | null = event.sprite; n !== null && !event._walk.stopped; n = n._parent) {
       // An inert handle (removed mid-press) has no handlers to run.
       if (n.layer === null) continue
       let handler = n[name] as ((event: InternalEvent) => void) | undefined
@@ -132,7 +134,7 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
         handler(event)
       }
     }
-    if (event._stopped || !toRoot) return false
+    if (event._walk.stopped || !toRoot) return false
     event.currentTarget = deps.root
     for (let listener of deps.listeners) {
       let handler = listener[name] as ((event: InternalEvent) => void) | undefined
@@ -172,7 +174,8 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
       return unprojectCamera(deps.camera(), x, y)
     }
     let makeEvent = (sprite: Sprite | null, at: LayerPoint | null, e: ElementPointerEvent): InternalEvent => {
-      let event: InternalEvent = {
+      let state = { stopped: false }
+      return {
         sprite,
         currentTarget: sprite ?? deps.root,
         x: at === null ? null : at[0],
@@ -187,12 +190,11 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
         altKey: e.altKey,
         metaKey: e.metaKey,
         native: e,
-        _stopped: false,
+        _walk: state,
         stopPropagation() {
-          event._stopped = true
+          state.stopped = true
         },
       }
-      return event
     }
     let topmost = (at: LayerPoint | null): Sprite | null => (at === null ? null : (deps.pick(at[0], at[1], deps.camera().zoom ?? 1)[0] ?? null))
     // Enter/leave go to one sprite directly, outside the walk: the event

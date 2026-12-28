@@ -38,6 +38,10 @@ use ore::input::{Modifiers, PointerType};
 /// per frame. So does every pointer when the frame has no time (headless).
 ///
 /// Moves feed the history on arrival and dispatch only through sample();
+/// A dispatched move also carries the samples it stands for (`coalesced`):
+/// one position is enough to draw, and too little to measure with when a
+/// late frame has a tenth of a second of motion behind it.
+///
 /// down/up stay on arrival (ordering), with down re-seeding the history so a
 /// buffered pre-down move collapses into the down instead of dispatching
 /// stale after it, and up flushing it: samples that no frame dispatched
@@ -70,12 +74,24 @@ const RESAMPLE_MIN_AHEAD: Duration = Duration::from_millis(2);
 const PREDICT_MAX_PERIODS: f64 = 1.5;
 
 // Span of samples kept per pointer: what interpolation and the mirrored
-// prediction step reach back over, with room for a slow display.
+// prediction step reach back over, with room for a slow display, and the
+// most a move after a long pause of the UI thread lists: the window a
+// velocity is read over (core's velocity.ts).
 const HISTORY_SPAN: Duration = Duration::from_millis(100);
+
+/// A position the platform reported.
+#[derive(Clone, Copy)]
+struct Reported {
+  at: Instant,
+  x: f32,
+  y: f32,
+  // The hardware delta that came with it; zero for a pointer without one.
+  rel: (f32, f32),
+}
 
 struct History {
   // Real samples, oldest first, their times not decreasing. Never empty.
-  samples: VecDeque<(Instant, f32, f32)>,
+  samples: VecDeque<Reported>,
   modifiers: Modifiers,
   // Time of the last real position dispatched (a down counts); samples
   // after it are fresh. None until something is.
@@ -103,7 +119,7 @@ impl History {
   // movement baseline. Callers adjust the fields their entry point implies.
   fn new(x: f32, y: f32, modifiers: Modifiers, at: Instant) -> History {
     History {
-      samples: VecDeque::from([(at, x, y)]),
+      samples: VecDeque::from([Reported { at, x, y, rel: (0.0, 0.0) }]),
       modifiers,
       emitted: None,
       predicted: false,
@@ -120,32 +136,32 @@ impl History {
   // new field must decide here which side it is on.
   fn re_seed(&mut self, x: f32, y: f32, modifiers: Modifiers, at: Instant) {
     self.samples.clear();
-    self.samples.push_back((at, x, y));
+    self.samples.push_back(Reported { at, x, y, rel: (0.0, 0.0) });
     self.modifiers = modifiers;
     self.emitted = Some(at);
     self.predicted = false;
     self.dispatched = Some((x, y));
   }
 
-  fn newest(&self) -> (Instant, f32, f32) {
+  fn newest(&self) -> Reported {
     *self.samples.back().expect("a history holds at least one sample")
   }
 
   // Samples arrived that no dispatch has covered yet.
   fn fresh(&self) -> bool {
-    self.emitted.is_none_or(|emitted| self.newest().0 > emitted)
+    self.emitted.is_none_or(|emitted| self.newest().at > emitted)
   }
 
   // The pointer's position at `at` on the line through its samples, held at
   // the ends.
   fn position_at(&self, at: Instant) -> (f32, f32) {
-    let after = self.samples.partition_point(|s| s.0 <= at);
+    let after = self.samples.partition_point(|s| s.at <= at);
     if after == 0 {
-      let (_, x, y) = self.samples[0];
-      return (x, y);
+      let first = self.samples[0];
+      return (first.x, first.y);
     }
-    let (t0, x0, y0) = self.samples[after - 1];
-    let Some(&(t1, x1, y1)) = self.samples.get(after) else {
+    let Reported { at: t0, x: x0, y: y0, .. } = self.samples[after - 1];
+    let Some(&Reported { at: t1, x: x1, y: y1, .. }) = self.samples.get(after) else {
       return (x0, y0);
     };
     let f = (at - t0).as_secs_f32() / (t1 - t0).as_secs_f32();
@@ -159,7 +175,7 @@ impl History {
     if !self.fresh() && !self.predicted {
       return None;
     }
-    let (at, x, y) = self.newest();
+    let Reported { at, x, y, .. } = self.newest();
     Some((x, y, at))
   }
 
@@ -167,14 +183,14 @@ impl History {
   // instant touch is resampled to and the refresh period, None where the
   // pointer or the frame takes the newest sample as it is.
   fn resample(&mut self, target: Option<(Instant, Duration)>) -> Option<(f32, f32, Instant)> {
-    let (newest_at, newest_x, newest_y) = self.newest();
+    let Reported { at: newest_at, x: newest_x, y: newest_y, .. } = self.newest();
     if self.fresh() {
       self.predicted = false;
       // Interpolate when the target sits inside the samples and ahead of
       // what was dispatched; a fresh sample is never held back otherwise.
       let inside = target.filter(|(at, _)| {
         *at + RESAMPLE_MIN_AHEAD < newest_at
-          && *at >= self.samples[0].0
+          && *at >= self.samples[0].at
           && self.emitted.is_none_or(|emitted| *at > emitted)
       });
       return Some(match inside {
@@ -205,12 +221,29 @@ impl History {
     Some((x, y, at))
   }
 
+  // The samples behind a dispatch at `at` that no earlier one covered,
+  // without the one it carries itself. A predicted position stands for none.
+  fn covered(&self, at: Instant) -> Vec<Coalesced> {
+    let mut from = self.dispatched;
+    self
+      .samples
+      .iter()
+      .filter(|s| !self.predicted && s.at < at && self.emitted.is_none_or(|emitted| s.at > emitted))
+      .map(|s| {
+        let (bx, by) = from.replace((s.x, s.y)).unwrap_or((s.x, s.y));
+        let (dx, dy) = if self.hw { s.rel } else { (s.x - bx, s.y - by) };
+        Coalesced { x: s.x, y: s.y, dx, dy, at: s.at }
+      })
+      .collect()
+  }
+
   // Record a dispatch of (x, y, at) and build its move. Movement: drain the
   // summed hardware deltas when the pointer has them (positions freeze in
   // relative mouse mode, so the position diff would read 0); otherwise diff
   // against the last dispatched position, so derived movement bounces
   // exactly when positions do.
   fn dispatch(&mut self, key: (PointerType, u64), (x, y, at): (f32, f32, Instant)) -> Sample {
+    let coalesced = self.covered(at);
     let (dx, dy) = if self.hw {
       std::mem::take(&mut self.rel)
     } else {
@@ -231,8 +264,20 @@ impl History {
       modifiers: self.modifiers,
       at,
       predicted: self.predicted,
+      coalesced,
     }
   }
+}
+
+/// A position the platform reported between two dispatched moves, with the
+/// movement since the one before it. Times are the platform's.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Coalesced {
+  pub x: f32,
+  pub y: f32,
+  pub dx: f32,
+  pub dy: f32,
+  pub at: Instant,
 }
 
 /// One resampled move to dispatch. `dx`/`dy` is the movement since the
@@ -241,6 +286,9 @@ impl History {
 /// the dispatched-position diff otherwise. `at` is the time of the position:
 /// the resample instant, or the sample's own. `predicted` marks a position
 /// the pointer was never reported at: the step that bridges a late delivery.
+/// `coalesced` is where the pointer was reported since the previous dispatch,
+/// oldest first and at most HISTORY_SPAN of it, up to but without this move's
+/// own position; `dx`/`dy` includes their movement.
 pub struct Sample {
   pub pointer_type: PointerType,
   pub pointer_id: u64,
@@ -251,6 +299,7 @@ pub struct Sample {
   pub modifiers: Modifiers,
   pub at: Instant,
   pub predicted: bool,
+  pub coalesced: Vec<Coalesced>,
 }
 
 impl Resampler {
@@ -291,6 +340,7 @@ impl Resampler {
       let mut h = History::new(x, y, modifiers, at);
       if let Some(rel) = rel {
         h.rel = rel;
+        h.samples[0].rel = rel;
         h.hw = true;
       }
       self.pointers.insert(key, h);
@@ -302,7 +352,7 @@ impl Resampler {
       h.rel.1 += dy;
       h.hw = true;
     }
-    let (newest_at, newest_x, newest_y) = h.newest();
+    let Reported { at: newest_at, x: newest_x, y: newest_y, rel: newest_rel } = h.newest();
     // The pointer is where it was (a resting finger beside a moving one
     // reports with every batch): its position keeps the time it got there.
     // Hardware deltas are motion of their own (relative mouse mode freezes
@@ -313,11 +363,13 @@ impl Resampler {
     // Times never go back within a pointer; two samples of one instant
     // keep the later position.
     let at = at.max(newest_at);
+    let mut rel = rel.unwrap_or((0.0, 0.0));
     if at == newest_at && h.samples.len() > 1 {
       h.samples.pop_back();
+      rel = (rel.0 + newest_rel.0, rel.1 + newest_rel.1);
     }
-    h.samples.push_back((at, x, y));
-    while h.samples.len() > 2 && at.duration_since(h.samples[1].0) > HISTORY_SPAN {
+    h.samples.push_back(Reported { at, x, y, rel });
+    while h.samples.len() > 2 && at.duration_since(h.samples[1].at) > HISTORY_SPAN {
       h.samples.pop_front();
     }
   }
@@ -402,7 +454,7 @@ impl SharedResampler {
     mut send: impl FnMut(AlloyEvent, Instant) -> Result<(), E>,
   ) -> Result<(), E> {
     match &event {
-      AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers } => {
+      AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers, .. } => {
         self.lock().push((*pointer_type, *pointer_id), *x, *y, *rel, *modifiers, at);
         return Ok(());
       }
@@ -419,9 +471,10 @@ impl SharedResampler {
             y: m.y,
             rel: Some((m.dx, m.dy)),
             modifiers: m.modifiers,
+            // A sample can sit a hair after the up that ends it (two clocks
+            // on Android); the move never follows its up in time.
+            coalesced: m.coalesced.into_iter().map(|c| Coalesced { at: c.at.min(at), ..c }).collect(),
           };
-          // A sample can sit a hair after the up that ends it (two clocks
-          // on Android); the move never follows its up in time.
           send(flush, m.at.min(at))?;
         }
       }

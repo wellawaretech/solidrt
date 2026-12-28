@@ -174,6 +174,7 @@ pub(crate) fn plan(events: Option<&serde_json::Value>, frame_ms: f64) -> Result<
           y,
           rel: None,
           modifiers,
+          coalesced: Vec::new(),
         };
         // The down of a gesture. A mouse is somewhere before it presses:
         // the move ahead of the down is what puts the hover there.

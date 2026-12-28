@@ -123,7 +123,7 @@ test("a pointer feed takes no press that has no point on its node", async app =>
   })
   let event = (at: number, x: number, onNode: boolean) => {
     let point = onNode ? { localX: x, localY: 100, parentX: x, parentY: 100 } : { localX: null, localY: null, parentX: null, parentY: null }
-    return { timeStamp: at, predicted: false, clientX: x, clientY: 100, ...point, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId: 1, pointerType: "touch", button: 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {} } as PointerEvent
+    return { timeStamp: at, predicted: false, clientX: x, clientY: 100, ...point, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId: 1, pointerType: "touch", button: 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {}, getCoalescedEvents() { return this.predicted ? [] : [this] } } as PointerEvent
   }
   let flick = (start: number, landsOnNode: boolean) => {
     feed.handlers.onPointerDown(event(start, 100, landsOnNode))

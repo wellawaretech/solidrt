@@ -12,7 +12,7 @@ import type { PointerEvent } from "../src/types"
 
 // A synthetic event of `pointerType` at (x, y).
 let ev = (pointerType: string, x: number, y: number): PointerEvent =>
-  ({ timeStamp: 0, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId: 1, pointerType, button: 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {} }) as PointerEvent
+  ({ timeStamp: 0, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId: 1, pointerType, button: 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {}, getCoalescedEvents() { return this.predicted ? [] : [this] } }) as PointerEvent
 
 let down = { clientX: 0, clientY: 0 }
 

@@ -690,12 +690,6 @@ Shaped, not started.
   not felt. SDL3 has SDL_RumbleGamepad (low/high frequency motors, duration)
   and trigger rumble on pads that support it; one call to plumb, keyed by the
   pad's slot.
-- **[A garbage collection stops the JS thread for 60 to 80 ms, and can cost a fling](backlog/garbage-collection-pauses-a-fling.md)** [2026-12-28]
-  QuickJS collects its cycles in one pass on the JS thread, when the heap has
-  grown by half; on an Android tablet that is one gap of 66 to 84 ms in every
-  few swipes of a list, and when it falls under the finger the fling is lost.
-  Find when the runtime may collect, so that no motion pays for it, and make a
-  late frame not end a fling.
 - **[Go client crashes at launch on the x86_64 emulator](backlog/go-client-emulator-launch-crash.md)** [2026-09-01]
   The currently staged solidrt-go.apk aborts within a second of launch on the
   srt_pixel6 emulator (FORTIFY, destroyed mutex inside libhwui's CommonPool);
@@ -2602,6 +2596,13 @@ Finished, kept for the reasoning.
   the same flings run at 46 to 57 frames per second. The default becomes high
   performance (the frame threads on the fast cores), an app can choose low
   power; the mechanism is a pin to the fast cores.
+- **[A garbage collection stops the JS thread for 60 to 80 ms, and can cost a fling](done/garbage-collection-pauses-a-fling.md)** [2026-12-28]
+  QuickJS collects its cycles in one pass on the JS thread, when the heap has
+  grown by half; on an Android tablet that is one gap of 80 to 99 ms in every
+  few swipes of a list. The runtime collects when the app is at rest, with a
+  bound on the growth for an app that never rests; the app can choose, ask for
+  a collection and see each one; and a lift reads the raw positions of the
+  finger, so that a late frame does not end a fling.
 - **[Gaussian splat rendering](done/gaussian-splats.md)** [2026-09-27]
   Captured 3DGS scenes (phone scans, photogrammetry successors) are a growing
   content class nothing here can display. The viewer is proven by a probe
@@ -4805,6 +4806,12 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   harness work surfaced and that hold without it - where tests run, what a
   never-settling promise does, Math.random, the fail() trap, the select! bias,
   a fake backend's deadlock under settle.
+- **[Two test runs in one package wipe each other's files](notes/test-runs-share-a-data-folder.md)** [2026-12-28]
+  The flux tests of a package share one data folder that is emptied before
+  every engine, so two `sol test` runs in the same package and checkout at the
+  same time fail with missing files; how to split a slow suite without that,
+  and how to recognise it. Read before running tests side by side or in the
+  background.
 - **[What the glyph engine and the text layer found](notes/text-rasterizer-findings.md)** [2026-10-08]
   Facts the own-rasterizer work surfaced that hold without it - harfrust
   against Impeller's shaper, the per-device cost of a paragraph op versus a

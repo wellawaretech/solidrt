@@ -191,3 +191,32 @@ test("the fling gate", () => {
   if (fast.vx !== 40) fail("a 57 px/s release passes through")
   if (FLING_MIN_VELOCITY !== 50) fail("FLING_MIN_VELOCITY is Flutter's 50")
 })
+
+test("two samples of one instant are one, the later", () => {
+  let t = createVelocityTracker()
+  // Three positions stamped with the frame's time, as in a stepped run.
+  for (let i = 0; i <= 10; i++) for (let part of [-6, -3, 0]) t.push(i * 8 + part, 0, i * 16)
+  let v = t.velocity(160)
+  if (!near(v.vx, 500)) fail(`the frame's last position counts, got ${v.vx}`)
+})
+
+test("a mouse of thousands of samples a second is read over the whole window", () => {
+  let t = createVelocityTracker()
+  // 8000 Hz: 300 px/s for 300 ms, then a jitter of a pixel that a window of
+  // a few milliseconds would read as a jolt.
+  let step = 0.125
+  let at = 0
+  for (; at < 300; at += step) t.push(at * 0.3, 0, at)
+  t.push(at * 0.3 + 1, 0, at)
+  let v = t.velocity(at)
+  if (v.vx < 250 || v.vx > 450) fail(`the drag's speed, got ${v.vx}`)
+})
+
+test("a position that repeats many times leaves the motion before it readable", () => {
+  let t = createVelocityTracker()
+  // 200 px/s in whole pixels, reported 8000 times a second.
+  let at = 0
+  for (; at <= 200; at += 0.125) t.push(Math.floor(at * 0.2), 0, at)
+  let v = t.velocity(at)
+  if (v.vx < 150 || v.vx > 260) fail(`the drag's speed, got ${v.vx}`)
+})

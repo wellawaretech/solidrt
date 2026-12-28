@@ -334,7 +334,13 @@ impl RenderInner {
     // frame event, gated or not, so a query sees current numbers even while
     // the demand gate skips draws; and what the HUD below renders.
     let text_atlas = platform.text_atlas().size();
-    let snap = stats.borrow().snapshot(render_frame.frame, platform.fps(), atx.textures.len(), text_atlas);
+    let snap = stats.borrow().snapshot(
+      render_frame.frame,
+      platform.fps(),
+      atx.textures.len(),
+      text_atlas,
+      flux::heap::stats(qtx),
+    );
     *stats_snapshot.lock().expect("stats snapshot lock poisoned") = snap;
     let overlay_text = overlay_stale.then(|| {
       // The HUD's raster rates (its GPU share, the renderer's instances and
@@ -374,6 +380,7 @@ impl RenderInner {
           s.record_paint(rendertree::composite::PaintStats::default());
           return;
         };
+        crate::frame::PRODUCED.with(|c| c.set(true));
 
         // Push the overlay change ahead of this frame's submit (either path
         // below): the ordered raster channel then applies it to exactly this

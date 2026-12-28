@@ -10,14 +10,71 @@ pub type PointerKey = (PointerType, u64);
 pub enum InputEvent {
   // `dx`/`dy` is the movement since the previous move: the resampler's
   // resolved delta (summed hardware deltas for mouse, dispatched-position
-  // diff otherwise), in the same logical units as `x`/`y`.
-  PointerMove { pointer_id: u64, pointer_type: PointerType, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers },
-  PointerDown { pointer_id: u64, pointer_type: PointerType, button: u8, x: f32, y: f32, modifiers: Modifiers },
-  PointerUp { pointer_id: u64, pointer_type: PointerType, button: u8, x: f32, y: f32, modifiers: Modifiers },
+  // diff otherwise), in the same logical units as `x`/`y`. `coalesced` is
+  // where the pointer was between the previous move and this one.
+  PointerMove {
+    pointer_id: u64,
+    pointer_type: PointerType,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    modifiers: Modifiers,
+    coalesced: Vec<CoalescedMove>,
+  },
+  PointerDown {
+    pointer_id: u64,
+    pointer_type: PointerType,
+    button: u8,
+    x: f32,
+    y: f32,
+    modifiers: Modifiers,
+  },
+  PointerUp {
+    pointer_id: u64,
+    pointer_type: PointerType,
+    button: u8,
+    x: f32,
+    y: f32,
+    modifiers: Modifiers,
+  },
   // The pointer's other end (AlloyEvent::PointerCancel): routed like an up,
   // with no button.
-  PointerCancel { pointer_id: u64, pointer_type: PointerType, x: f32, y: f32, modifiers: Modifiers },
-  Wheel { pointer_id: u64, pointer_type: PointerType, x: f32, y: f32, delta_x: f32, delta_y: f32, modifiers: Modifiers },
+  PointerCancel {
+    pointer_id: u64,
+    pointer_type: PointerType,
+    x: f32,
+    y: f32,
+    modifiers: Modifiers,
+  },
+  Wheel {
+    pointer_id: u64,
+    pointer_type: PointerType,
+    x: f32,
+    y: f32,
+    delta_x: f32,
+    delta_y: f32,
+    modifiers: Modifiers,
+  },
+}
+
+/// A position a move stands for beside its own (resample::Coalesced), with the
+/// consumer's stamp of its time, which routing carries through.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct CoalescedMove {
+  pub x: f32,
+  pub y: f32,
+  pub dx: f32,
+  pub dy: f32,
+  pub time_stamp_ms: f64,
+}
+
+/// A CoalescedMove in the frames of its move's targets: `locals` and `parents`
+/// are parallel to `RoutedPointer::targets`.
+pub struct RoutedCoalesced {
+  pub position: CoalescedMove,
+  pub locals: Vec<Option<Point>>,
+  pub parents: Vec<Option<Point>>,
 }
 
 /// The kind of a routed delivery, carrying the per-kind payload.
@@ -52,6 +109,8 @@ pub struct RoutedPointer {
   pub locals: Vec<Option<Point>>,
   pub parents: Vec<Option<Point>>,
   pub target: u64,
+  /// A move's coalesced positions, oldest first; empty on every other kind.
+  pub coalesced: Vec<RoutedCoalesced>,
 }
 
 fn delivery(
@@ -67,7 +126,18 @@ fn delivery(
   debug_assert_eq!(targets.len(), locals.len(), "targets and locals must stay parallel");
   debug_assert_eq!(targets.len(), parents.len(), "targets and parents must stay parallel");
   let (pointer_type, pointer_id) = key;
-  RoutedPointer { kind, pointer_id, pointer_type, position: point, modifiers, targets, locals, parents, target }
+  RoutedPointer {
+    kind,
+    pointer_id,
+    pointer_type,
+    position: point,
+    modifiers,
+    targets,
+    locals,
+    parents,
+    target,
+    coalesced: Vec::new(),
+  }
 }
 
 fn split_path(path: Vec<HitEntry>) -> (Vec<u64>, Vec<Option<Point>>) {
@@ -183,7 +253,7 @@ impl PointerRouter {
   /// enter/leave deliveries are gated.
   pub fn dispatch(&mut self, tree: &RenderTree, event: InputEvent) -> Vec<RoutedPointer> {
     match event {
-      InputEvent::PointerMove { pointer_id, pointer_type, x, y, dx, dy, modifiers } => {
+      InputEvent::PointerMove { pointer_id, pointer_type, x, y, dx, dy, modifiers, coalesced } => {
         let key = (pointer_type, pointer_id);
         let point = Point::new(x, y);
         let (live_ids, live_locals) = split_path(DefaultHitTester.hit_test(tree, point));
@@ -195,7 +265,19 @@ impl PointerRouter {
         if wants(tree, &ids, EventInterest::MOVE) {
           let parents = parent_locals(point, &locals);
           let target = ids.last().copied().unwrap_or(0);
-          events.push(delivery(RoutedKind::Move { dx, dy }, key, point, modifiers, ids, locals, parents, target));
+          // Projected now, along the move's own path: a handler can move a
+          // node before it asks.
+          let coalesced = coalesced
+            .into_iter()
+            .map(|position| {
+              let point = Point::new(position.x, position.y);
+              let locals = locals_along_path(tree, &ids, point);
+              let parents = parent_locals(point, &locals);
+              RoutedCoalesced { position, locals, parents }
+            })
+            .collect();
+          let routed = delivery(RoutedKind::Move { dx, dy }, key, point, modifiers, ids, locals, parents, target);
+          events.push(RoutedPointer { coalesced, ..routed });
         }
         events.extend(self.update_hover(tree, key, point, modifiers, live_ids));
         events
