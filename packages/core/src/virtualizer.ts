@@ -24,7 +24,6 @@ import {
   createSignal,
   flush,
   getObserver,
-  latest,
   onCleanup,
   untrack,
 } from "@solidjs/signals"
@@ -288,6 +287,9 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   // is for the memos, the fields for code that wrote it in the same step.
   let at = initial?.offset ?? 0
   let inUse: Basis | undefined
+  // The last one that was made: not in use yet while a change of the data
+  // waits.
+  let made: Basis | undefined
   let placedIn: Basis | undefined
   let [place, setPlace] = createSignal<{ at: number; basis: Basis | undefined }>(
     { at, basis: undefined },
@@ -378,7 +380,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
         movesInUse: UNMOVED,
         since: frames,
       }
-      return { data: now, size, estimatedSize, table, lead, ...still }
+      return (made = { data: now, size, estimatedSize, table, lead, ...still })
     }
     let { table, moves } = from
     if (now !== from.data || size !== from.size || estimatedSize !== from.estimatedSize) {
@@ -404,7 +406,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     }
     let next = { data: now, size, estimatedSize, table, lead, shift, pastEnd: false }
     if (painted) keepInPlace(from, next, moves)
-    return { ...next, from, moves, movesInUse, since }
+    return (made = { ...next, from, moves, movesInUse, since })
   })
 
   /** Adds to the shift of a basis what keeps the rows in place. */
@@ -721,10 +723,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   let reported = new Map<MountedRow, number>()
 
   /** The basis of a change of the data that waits for a new row. */
-  let waiting = () => {
-    let next = untrack(() => latest(basis))
-    return next === inUse ? undefined : next
-  }
+  let waiting = () => (made === inUse ? undefined : made)
 
   /** Writes the offset in a layout round. While a change of the data waits,
    * what is written together with something that the rows depend on waits too,
