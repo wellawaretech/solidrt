@@ -563,8 +563,15 @@ export function keyboardHeight(): number {
 // (onBeforeRender), so that what a handler hands an extension lands in it.
 let layoutHandlers: (() => void)[] = []
 let layoutSubscribed = false
+let inLastRound = false
 
-function runLayoutHandlers() {
+/** Whether the post-layout round that runs is the last one that the frame has:
+ * what its handlers change is laid out and painted, and measured in the next
+ * frame. The bound is the runtime's, which says so with the event. */
+export let isLastLayoutRound = () => inLastRound
+
+function runLayoutHandlers(last: boolean) {
+  inLastRound = last
   for (let fn of [...layoutHandlers]) {
     try {
       fn()
@@ -579,6 +586,7 @@ function runLayoutHandlers() {
   }
   startTransitions()
   runPublish()
+  inLastRound = false
 }
 
 // Subscribed with the first handler that needs it, an onLayout or an

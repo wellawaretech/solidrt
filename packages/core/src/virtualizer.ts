@@ -34,7 +34,7 @@ import {
 import type { Scroll, ScrollBehavior } from "./scroll"
 import type { ScrollOffset } from "./types"
 import { warnOnce } from "./warn"
-import { onBeforeRender, onLayout, requestFrame } from "./window"
+import { isLastLayoutRound, onBeforeRender, onLayout, requestFrame } from "./window"
 import {
   anchorRow,
   anchorShift,
@@ -160,10 +160,6 @@ const DEFAULT_OVERSCAN = 250
 // batch the viewport is enough, and the next frame does the rest. A list that
 // moves brings in one row in a frame while this much is there.
 const OVERSCAN_KEPT = 0.5
-
-// The post-layout rounds of a frame (lattice, POST_LAYOUT_ROUNDS). What the
-// last one changes is laid out and painted, and measured in the next frame.
-const LAST_ROUND = 4
 
 // How far the mean of the measured rows leaves the estimate before the list
 // takes it, as a part of the estimate. Below it a new estimate would lay out
@@ -355,7 +351,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   // Whether a frame has painted the list: until then there is nothing to keep
   // in place.
   let painted = false
-  let round = 0
   // How many rounds of this frame measured rows, and the rows they measured, by
   // their index on the screen.
   let batches = 0
@@ -441,7 +436,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       let next = fillWindow(table, lead, had, fresh, at, room, ahead, batches)
       // A row of another size than its estimate would push the others away, and
       // no round is left to bring them back.
-      if (round === LAST_ROUND) next.start = Math.max(next.start, had.start)
+      if (isLastLayoutRound()) next.start = Math.max(next.start, had.start)
       return next
     }
     let needs = neededRows(table, lead, at, room, ahead)
@@ -925,7 +920,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     expected = false
     let view = shown!
     painted = true
-    round = 0
     measuredNow.clear()
     let { start, end } = view.window
     let inView = visibleRows(view.table, view.lead, at, viewport())
@@ -947,7 +941,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   }
   onLayout(() => {
     if (!shown) return
-    round++
     if (reported.size > 0) measure()
     else aim()
     step()

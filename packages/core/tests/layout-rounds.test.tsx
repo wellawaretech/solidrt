@@ -19,6 +19,8 @@ import {
 } from "@solidrt/core"
 import type { BoxResizeEvent, ScrollOffset } from "@solidrt/core"
 import { render } from "flux:rendertree"
+// Not of the package's surface: the virtualizer is its one reader.
+import { isLastLayoutRound } from "../src/window.ts"
 
 // Lattice's bound (POST_LAYOUT_ROUNDS).
 const ROUNDS = 4
@@ -188,6 +190,7 @@ test("handlers that change nothing run once per frame, and one that settles runs
 
 test("a handler that never settles stops at the bound, the frame paints, and the next frame goes on", async (app) => {
   let runs = 0
+  let last: boolean[] = []
   let [height, setHeight] = createSignal(10)
   let [on, setOn] = createSignal(false)
   let box = app.ref()
@@ -195,6 +198,7 @@ test("a handler that never settles stops at the bound, the frame paints, and the
     onLayout(() => {
       if (!on()) return
       runs++
+      last.push(isLastLayoutRound())
       setHeight((h) => h + 1)
     })
     return (
@@ -211,6 +215,9 @@ test("a handler that never settles stops at the bound, the frame paints, and the
   expect(runs).toBe(ROUNDS)
   expect(lastRounds(app)).toEqual({ rounds: ROUNDS, stopped: 1 })
   expect(box.box.height).toBe(11 + ROUNDS)
+  // The handlers are told which round that is.
+  expect(last).toEqual([false, false, false, true])
+  expect(isLastLayoutRound()).toBe(false)
   await app.frame()
   expect(runs).toBe(2 * ROUNDS)
   expect(box.box.height).toBe(11 + 2 * ROUNDS)

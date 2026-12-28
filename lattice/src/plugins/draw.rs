@@ -237,9 +237,9 @@ impl RenderInner {
       }
       let t = Instant::now();
       b.deliver_observations(qtx);
-      emit_event(qtx, "postLayout", ());
-      phases.post += t.elapsed();
       rounds += 1;
+      emit_event(qtx, "postLayout", rounds == POST_LAYOUT_ROUNDS);
+      phases.post += t.elapsed();
       relaid = b.layout_dirty();
       if relaid {
         lay_out(b, &mut phases.layout);

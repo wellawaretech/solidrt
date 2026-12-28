@@ -555,7 +555,8 @@ without a change is the last one, so a frame whose handlers change nothing
 runs them once, as it did before the rounds.
 
 The bound is lattice's (`POST_LAYOUT_ROUNDS`, 4): a policy over alloy's
-facts (`layout_dirty`, `observations`). At the bound the frame paints what
+facts (`layout_dirty`, `observations`). `postLayout` says whether the round
+is the last one, so that core has no copy of the number. At the bound the frame paints what
 is laid out, logs one rate-limited warning, and hands the rest to the next
 frame, which it asks for and which is a build even when nothing else is
 written. `/stats` carries the rounds. Every host that draws takes the same

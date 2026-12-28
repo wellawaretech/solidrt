@@ -7,7 +7,8 @@
 // "render" (the per-frame signal), "nodeScroll" and "nodeResize" (what a
 // layout round found changed on an element with an onScroll or onResize
 // handler: `{ target, x, y }`, `{ target, width, height }`) and "postLayout"
-// (the end of that round, before the paint), "availability" (sticky: the platform
+// (the end of that round, before the paint; its payload is whether the frame has
+// no other round), "availability" (sticky: the platform
 // facts, `AvailabilityMap`), "permission" (sticky: the user's standing
 // answers, `PermissionMap`) and "wake" (why the OS, the command line, a
 // scheduled time or a tap on a notification woke the app, `Wake`).
