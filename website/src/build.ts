@@ -1,5 +1,6 @@
 // Static site build: renders ../docs into dist/site/ (see okf/plans/website.md),
 // or with `--dev [port]` serves it from memory and rebuilds on every change.
+// With `--check` it builds the site and writes nothing: the pre-commit hook.
 //
 // docs/ is markdown only and its tree is the site: a directory is a section
 // (and a sidebar group), a file is a page, and a name starting with "_" is not
@@ -13,7 +14,7 @@
 // Only the landing page and the PUBLISHED sections are written; the rest of
 // the tree is still read and checked, and links into it lose their link.
 
-import { file, dir } from "flux:fs";
+import { file, dir, rm } from "flux:fs";
 import { serve } from "flux:http";
 import { interfaces } from "flux:net";
 import { argv, exit } from "flux:process";
@@ -23,6 +24,7 @@ import {
   renderPage,
   buildNav,
   buildSidebar,
+  setHighlighting,
   setImages,
   type PageEntry,
   type Rules,
@@ -231,6 +233,8 @@ async function render(): Promise<Site> {
   type Source = { url: string; rel: string; body: string; own?: string; label: string };
   let sources: Source[] = [];
   let authored: string[] = [];
+  // Every error in the docs, so one build names them all.
+  let problems: string[] = [];
   // The sidebar heading of each page an index page's `groups` line names, and
   // the sections that have such a line: there every page needs a heading.
   let headings = new Map<string, string>();
@@ -243,7 +247,7 @@ async function render(): Promise<Site> {
     for (let { heading, names } of groupsOf(front, rel)) {
       grouped.add(url);
       for (let name of names) {
-        if (headings.has(`${url}/${name}`)) throw new Error(`docs${rel}: ${name} is in two groups`);
+        if (headings.has(`${url}/${name}`)) problems.push(`docs${rel}: ${name} is in two groups`);
         headings.set(`${url}/${name}`, heading);
       }
     }
@@ -259,14 +263,19 @@ async function render(): Promise<Site> {
       label: front.nav ?? sectionLabel ?? own ?? url.slice(url.lastIndexOf("/") + 1),
     });
   }
-  indexDirectives(sources);
-  for (let source of sources) source.body = await resolveDirectives(source, "docs" + source.rel);
+  indexDirectives(sources, problems);
+  for (let source of sources) source.body = await resolveDirectives(source, "docs" + source.rel, problems);
   let urls = new Set(sources.map((s) => s.url));
-  for (let url of headings.keys()) if (!urls.has(url)) throw new Error(`A groups line names ${url}, which is no page`);
+  for (let url of headings.keys()) if (!urls.has(url)) problems.push(`A groups line names ${url}, which is no page`);
   for (let url of urls) {
     let parent = url.slice(0, url.lastIndexOf("/"));
-    if (grouped.has(parent) && !headings.has(url)) throw new Error(`${url} is in no group of docs${parent}/index.md`);
+    if (grouped.has(parent) && !headings.has(url)) problems.push(`${url} is in no group of docs${parent}/index.md`);
   }
+  let missingElements = await undocumentedElements(authored);
+  if (missingElements.length > 0) problems.push(`No page has a table of these elements: ${missingElements.join(", ")}`);
+  let missingCommands = await undocumentedCommands(authored);
+  if (missingCommands.length > 0) problems.push(`No page shows these sol commands: ${missingCommands.join(", ")}`);
+  if (problems.length > 0) throw new Error(`The docs have ${problems.length} error(s):\n  ${problems.join("\n  ")}`);
   let allGenerated = await referencePages();
   let unpublished = new Set(
     [...sources.map((s) => s.url), ...allGenerated.map((g) => g.path)].filter((url) => !published(url)),
@@ -314,17 +323,15 @@ async function render(): Promise<Site> {
       ` (${unpublished.size} pages not published)`,
   );
 
-  let missingElements = await undocumentedElements(authored);
-  if (missingElements.length > 0) throw new Error(`No page has a table of these elements: ${missingElements.join(", ")}`);
   let missing = await unshownTypes();
   if (missing.length > 0) console.log(`Not shown anywhere, from the element types: ${missing.join(", ")}`);
-  let missingCommands = await undocumentedCommands(authored);
-  if (missingCommands.length > 0) throw new Error(`No page shows these sol commands: ${missingCommands.join(", ")}`);
   return site;
 }
 
-// Write the site into OUT_DIR, which the Makefile has emptied first.
+// Write the site into OUT_DIR, in place of the one there. A build that fails
+// does not get here, so it leaves the last good site.
 async function write(site: Site): Promise<void> {
+  await rm(OUT_DIR, { recursive: true, force: true });
   for (let [path, contents] of site) {
     await dir(OUT_DIR + path.slice(0, path.lastIndexOf("/"))).create();
     await file(OUT_DIR + path).write(contents);
@@ -461,4 +468,8 @@ async function dev(port: number): Promise<void> {
 }
 
 if (argv[0] === "--dev") await dev(Number(argv[1] ?? 0));
-else await write(await render());
+else if (argv[0] === "--check") {
+  // Nobody looks at the colors of a check, and they take time.
+  setHighlighting(false);
+  await render();
+} else await write(await render());

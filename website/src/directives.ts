@@ -9,7 +9,8 @@
 // A prop table is written by hand, and checked: the directive above it names
 // where the props come from, the build adds the Type column from the source,
 // and a prop the table lacks, or a row that names no prop, fails the build. An
-// options table of a sol command is checked in the same way.
+// options table of a sol command is checked in the same way. What fails is
+// collected, so one build names every error.
 //
 // Paths are repo-relative, and readable as-is by someone browsing docs/ raw,
 // which is the whole reason the path is in the directive rather than implied.
@@ -167,8 +168,11 @@ let explained = new Map<string, { url: string; anchor: string; how: "decl" | "va
 // written out in a Type column.
 let shown = new Set<string>();
 
-/** Read which declarations the pages explain. Runs before resolveDirectives. */
-export function indexDirectives(pages: DirectivePage[]): void {
+/**
+ * Read which declarations the pages explain. Runs before resolveDirectives,
+ * and adds to the same `problems`.
+ */
+export function indexDirectives(pages: DirectivePage[], problems: string[]): void {
   explained.clear();
   shown.clear();
   optionRows.clear();
@@ -180,7 +184,7 @@ export function indexDirectives(pages: DirectivePage[]): void {
       for (let name of names!.split(/\s+/)) {
         let rows = rowsOf.get(name) ?? new Set<string>();
         for (let option of options) {
-          if (rows.has(option)) throw new Error(`${url}: ${option} of sol ${name} is in two rows`);
+          if (rows.has(option)) problems.push(`${url}: ${option} of sol ${name} is in two rows`);
           rows.add(option);
         }
         rowsOf.set(name, rows);
@@ -295,7 +299,8 @@ function checkShared(shared: string, taker: string, { url, body }: DirectivePage
 // What the page `url` still owes its elements: every prop of theirs is in a
 // table of the page, or on the page that explains its interface, to which this
 // one links.
-async function checkElements(url: string, body: string, tables: ElementTables): Promise<void> {
+async function checkElements(url: string, body: string, tables: ElementTables): Promise<string[]> {
+  let problems = new Set<string>();
   for (let [element, named] of tables) {
     let interfaces = (await elementsOf()).get(element)!;
     for (let name of interfaces) shown.add(name);
@@ -304,10 +309,18 @@ async function checkElements(url: string, body: string, tables: ElementTables): 
       shown.add(owner);
       if (named.has(name)) continue;
       let shared = explained.get(owner);
-      if (shared?.how !== "fields") throw new Error(`${name} of <${element}> (${owner}) is in no table`);
-      checkShared(owner, `<${element}>`, { url, body });
+      if (shared?.how !== "fields") {
+        problems.add(`${name} of <${element}> (${owner}) is in no table`);
+        continue;
+      }
+      try {
+        checkShared(owner, `<${element}>`, { url, body });
+      } catch (error) {
+        problems.add((error as Error).message);
+      }
     }
   }
+  return [...problems];
 }
 
 type Resolved = { html: string; consumed?: number };
@@ -422,30 +435,36 @@ let providers: Record<string, Provider> = {
   },
 };
 
-/** Resolve every directive in a page body. `doc` names the page in errors. */
-export async function resolveDirectives({ url, body }: DirectivePage, doc: string): Promise<string> {
+/**
+ * Resolve every directive in a page body. What fails goes to `problems`, with
+ * `doc` as the name of the page; the page is then not fit to publish.
+ */
+export async function resolveDirectives({ url, body }: DirectivePage, doc: string, problems: string[]): Promise<string> {
   let out = "";
   let at = 0;
   let tables: ElementTables = new Map();
+  // A table that failed named nothing: its props are not missing from the page.
+  let tableFailed = false;
   for (let match of body.matchAll(DIRECTIVE)) {
     let [name, ...args] = match[1]!.split(/\s+/);
     let provider = providers[name ?? ""];
-    if (!provider) throw new Error(`${doc}: unknown pull directive "${name}"`);
+    if (!provider) {
+      problems.push(`${doc}: unknown pull directive "${name}"`);
+      continue;
+    }
     let end = match.index! + match[0].length;
     let resolved: Resolved;
     try {
       resolved = await provider(args, { url, body, rest: body.slice(end), tables });
     } catch (error) {
-      throw new Error(`${doc}: {{ ${match[1]} }}: ${(error as Error).message}`);
+      problems.push(`${doc}: {{ ${match[1]} }}: ${(error as Error).message}`);
+      tableFailed ||= name === "element";
+      continue;
     }
     out += body.slice(at, match.index) + resolved.html;
     at = end + (resolved.consumed ?? 0);
   }
-  try {
-    await checkElements(url, body, tables);
-  } catch (error) {
-    throw new Error(`${doc}: ${(error as Error).message}`);
-  }
+  if (!tableFailed) for (let problem of await checkElements(url, body, tables)) problems.push(`${doc}: ${problem}`);
   return out + body.slice(at);
 }
 

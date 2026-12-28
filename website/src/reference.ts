@@ -56,25 +56,32 @@ function closeOf(text: string, open: number): number {
 const TYPE_OPEN = /(?:[=|&?:,]|\bextends)\s*$/;
 const TYPE_GOES_ON = /^\s*(?:[|&?:]|extends\b)/;
 
-// How many lines an interface, a type alias or a class takes.
-function typeLines(text: string, kind: string): number {
-  // Comments blanked, their line breaks kept: they hold brackets and prose.
+// The lines of a source with its comments blanked: they hold brackets and prose.
+function codeLines(source: string): string[] {
   let blank = (match: string, quoted?: string) => quoted ?? match.replace(/[^\n]/g, " ");
-  let lines = text.replace(/("(?:[^"\\\n]|\\.)*"|`[^`]*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, blank).split("\n");
+  return source.replace(/("(?:[^"\\\n]|\\.)*"|`[^`]*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, blank).split("\n");
+}
+
+// How many lines the interface, type alias or class at line `start` takes.
+// `lines` are those of codeLines.
+function typeLines(lines: string[], start: number, kind: string): number {
   // The code of a class can compare with < and >.
   let [opens, closes] = kind === "class" ? ["([{", ")]}"] : ["([{<", ")]}>"];
   let depth = 0;
   let braces = kind === "type";
-  for (let [at, line] of lines.entries()) {
+  for (let at = start; at < lines.length; at++) {
+    let line = lines[at]!;
     for (let ch of line.replace(/=>/g, "")) {
       if (opens.includes(ch)) depth++;
       else if (closes.includes(ch)) depth--;
       if (ch === "{") braces = true;
     }
-    let next = lines.slice(at + 1).find((l) => l.trim() !== "") ?? "";
-    if (depth <= 0 && braces && !TYPE_OPEN.test(line) && !TYPE_GOES_ON.test(next)) return at + 1;
+    if (depth > 0 || !braces || TYPE_OPEN.test(line)) continue;
+    let next = at + 1;
+    while (next < lines.length && lines[next]!.trim() === "") next++;
+    if (!TYPE_GOES_ON.test(lines[next] ?? "")) return at + 1 - start;
   }
-  return lines.length;
+  return lines.length - start;
 }
 
 // The end of a function's signature: after the parameter list, and after the
@@ -104,6 +111,7 @@ function signatureEnd(text: string, at: number): number {
 export function splitDeclarations(source: string): Map<string, Declaration> {
   let out = new Map<string, Declaration>();
   let lines = source.split("\n");
+  let blanked = codeLines(source);
   let i = 0;
   while (i < lines.length) {
     let head = lines[i]!.match(
@@ -129,7 +137,7 @@ export function splitDeclarations(source: string): Map<string, Declaration> {
         body = lines[i]!.replace(/\s*=\s*[\w.\s]*[{[(]+\s*$|\s*[{[(]\s*$/, "");
       }
     } else {
-      end = i + typeLines(lines.slice(i).join("\n"), kind) - 1;
+      end = i + typeLines(blanked, i, kind) - 1;
       body = lines.slice(i, end + 1).join("\n");
     }
     // A global is an interface and a value of one name: the interface says more.

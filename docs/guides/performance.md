@@ -48,6 +48,20 @@ it has no boundary. The runtime does not crop the content to the box. The
 runtime does not apply the `shader` prop. `freeze` keeps no picture. The
 render tree shows `snapshotInline: true` for the view.
 
+## Long lists: mount only the rows on the screen
+
+A `<For>` in a `<ScrollView>` makes the elements of all its rows. Each row
+costs time and memory. For a list of less than a hundred rows, this is
+satisfactory. With a thousand rows, the user sees the delay before the first
+frame.
+
+For a longer list, use
+[`<VirtualList>`](/extensions/components/virtual-list/) from the components
+extension. It takes the same data and the same row function as `<For>`. It
+mounts only the rows in and near the viewport, thus the length of the data has
+almost no effect on the cost. To make a list with your own scroll view, use
+`createVirtualizer` from Core.
+
 ## Let the GPU draw
 
 For a continuous effect, for example snow or an animated background, use a

@@ -6,6 +6,11 @@
 # format-check`, about a second); like the others it reads the working tree,
 # not the index.
 #
+# A commit that stages a source of the website also checks that the site
+# builds (`make -C website check`, a few seconds): a prop, an option or a
+# command that the docs do not name fails it. It needs the host flux binary
+# and the installed packages. Without them it says so, and CI does the check.
+#
 # Enable once per clone:
 #   git config core.hooksPath .githooks
 set -eu
@@ -18,4 +23,24 @@ if ! git diff --cached --quiet -- '*.rs'; then
     echo "Rust code is not rustfmt-clean: run make format" >&2
     exit 1
   }
+fi
+
+# What website/src reads: the pages, and the sources that they are checked
+# against or generated from.
+site_sources=(
+  website docs
+  packages/{core,components,2d,3d,router}/{README.md,package.json,docs,src}
+  packages/core/jsx-runtime.d.ts
+  packages/flux-types
+  packages/cli/README.md 'packages/cli/src/*/docs.md' packages/cli/src/lib/usage.ts
+)
+if ! git diff --cached --quiet -- "${site_sources[@]}"; then
+  if make -s -C website can-check 2>/dev/null; then
+    make -s --no-print-directory -C website check || {
+      echo "The website does not build. Fix the errors above: a docs error belongs in this change" >&2
+      exit 1
+    }
+  else
+    echo "Skipped the website check: it needs \`make -C flux flux\` and \`bun install\`" >&2
+  fi
 fi

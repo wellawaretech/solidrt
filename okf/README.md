@@ -173,6 +173,6 @@ bun scripts/build-okf-index.ts --check    fail if stale or if frontmatter is mis
 The index lists only the notes git knows, so `git add` a new note before
 you regenerate. A run names each untracked note it left out.
 
-CI runs the check; `.githooks/pre-commit` runs it (and the components docs
-check) before every commit instead, once enabled per clone with
-`git config core.hooksPath .githooks`.
+CI runs the check; `.githooks/pre-commit` runs it (and the checks of the
+components docs, the Rust format and the website) before every commit instead,
+once enabled per clone with `git config core.hooksPath .githooks`.

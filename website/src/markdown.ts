@@ -262,8 +262,14 @@ export function buildNav(current: string, sections: PageEntry[], rules: Rules, c
     .join("\n          ");
 }
 
+// Off for a check, which nobody looks at.
+let highlighting = true;
+export function setHighlighting(on: boolean): void {
+  highlighting = on;
+}
+
 export function highlight(code: string, lang: string | undefined): string {
-  if (lang && hljs.getLanguage(lang))
+  if (highlighting && lang && hljs.getLanguage(lang))
     return hljs.highlight(code, { language: lang }).value;
   return escapeHtml(code);
 }

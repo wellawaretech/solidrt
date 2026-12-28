@@ -192,14 +192,34 @@ offset of the last frame. In `onLayout`, it gives the offset of this frame.
 
 ### Events of one element
 
-Two props tell you when there is something to measure:
+Two props tell you when there is something to measure. All elements in the
+layout take `onResize`:
 
-| Prop | On | Event | When it runs |
-| --- | --- | --- | --- |
-| `onResize` | All elements in the layout | `{ width, height }` | The layout gave the element a different size. The first layout is also a change. The size is the size of `getLayoutBox`. |
-| `onScroll` | `<view>` | `{ x, y }` | The scroll offset at which the runtime paints the view changed. Each step of a transition is a change. |
+{{ fields packages/core/src/types.d.ts ResizeProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `onResize` | none | Runs when the layout gave the element a different size. The first layout is also a change. |
 
 A move or a transform is not a change of size. A hidden element gets no event.
+The event has the size of the box:
+
+{{ fields packages/core/src/types.d.ts BoxResizeEvent }}
+
+| Field | Description |
+| --- | --- |
+| `width`, `height` | The same size as in `getLayoutBox`. |
+
+A `<view>` also takes [`onScroll`](/core/view/#props). It runs when the scroll
+offset at which the runtime paints the view changed. Each step of a transition
+is a change. The event has the new offset:
+
+{{ fields packages/core/src/types.d.ts ScrollOffset }}
+
+| Field | Description |
+| --- | --- |
+| `x`, `y` | The same offset as in `getScrollOffset`. |
+
 The event goes to that element only. It does not go up to the parent.
 
 The two props run after the layout and before the paint. Thus, what they write

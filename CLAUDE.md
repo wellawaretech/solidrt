@@ -37,6 +37,12 @@ Before GPU work (a new pass, framebuffer pattern, extension or GLSL feature), re
 ## Documentation
 Write the prose and headings in `docs/` in ASD-STE100 Simplified Technical English: approved words, short sentences, one instruction per sentence, active voice. Product, command and API names stay as they are (`sol pack` is "pack"). The landing page (`docs/index.md`) is exempt.
 
+The website is part of every change, not a job for later. Its pages are `docs/`, `packages/core/docs/`, the README and the `src/*/docs.md` of `packages/cli`, and pages generated from the docs and types of the other packages. A change to an API, a prop, an event, a command, an option or a visible behaviour updates them in the same change:
+- the reference page of the thing;
+- the guides in `docs/guides/`. Search them for what the change makes wrong or incomplete: a guide that says the feature does not exist, that shows the old way, or that must now tell about it.
+
+`make -C website check` fails on a prop, an option or a command that no table names (`.githooks/pre-commit` runs it when a commit stages a source of the site). It cannot see that a guide is out of date: that is your check.
+
 # API design
 Look at standard (web) functionality through a solidrt lens: solidrt runs a single known application, not the whole internet. Keep the standard names and shapes, but simplify the semantics to what an app needs, and document the simplified contract plainly.
 

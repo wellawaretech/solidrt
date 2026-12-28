@@ -55,8 +55,13 @@ Use `<d-view>` to move or turn a group of detached elements:
 | `freeze` | `false` | Holds the picture of a snapshot while the content changes. |
 | `shader` | none | A GPU program over the snapshot of the view. Refer to [Shaders](/core/shaders/#view). |
 
-A `<view>` also takes `onScroll`, and all elements in the layout take
-`onResize`. Refer to [Measuring](/core/layout/#measuring).
+Only a `<view>` takes this prop:
+
+{{ element view }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `onScroll` | none | Runs when the scroll offset of the view changed. Refer to [Measuring](/core/layout/#measuring). |
 
 The two forms also take these props:
 
@@ -65,8 +70,8 @@ The two forms also take these props:
 - [Input](/core/input/): pointer, wheel and key handlers, `cursor`, `label`.
 - [Transitions](/core/transitions/): `transition` animates a change of a prop.
 
-A `<view>` also takes the [layout](/core/layout/) props. It is a flex container,
-and its children are in a column.
+A `<view>` also takes the [layout](/core/layout/) props and `onResize`. It is a
+flex container, and its children are in a column.
 
 A `<d-view>` has no box, and it takes no layout props. Its `x` and `y` are
 transforms: they move the full group. The `0, 0` of a `<d-view>` is the point

@@ -1325,10 +1325,6 @@ Shaped, not started.
   list stay left out with no item - performance.mark and measure,
   navigator.userAgent, onLine and hardwareConcurrency, and a pinned answer to
   whether the engine has Temporal; decide each and build what is in.
-- **[Nothing builds the website in CI](backlog/website-build-in-ci.md)** [2026-08-19]
-  A broken site build goes unnoticed until someone runs make build locally;
-  the components theme.ts headless-import break sat undetected from the colord
-  removal until the next manual rebuild.
 - **[The last pixel column of the window is not drawn where the surface is not a whole number of points wide](backlog/window-edge-column-undrawn.md)** [2026-12-23]
   On the SM-T500 (2000 px wide at display scale 1.5) the rightmost column of
   the glass is black under every app - alloy derives the surface size by
@@ -4277,6 +4273,11 @@ Finished, kept for the reasoning.
   "stream has no cues, cannot seek" and playback stops; the fix seeks without
   an index (a learned index, a byte-position search, the first Cluster as the
   floor) so seekable() is true and honest.
+- **[Nothing builds the website in CI](done/website-build-in-ci.md)** [2026-12-28]
+  Done 2026-12-28 - CI builds the site, and the pre-commit hook runs make -C
+  website check on a commit that stages a source of the site. The check names
+  every error in the docs at once and writes nothing. CLAUDE.md says that the
+  website is part of every change.
 - **[An app cannot resize its window while running](done/window-size-prop.md)** [2026-11-11]
   `<window>` has only title, fullscreen and shader and no platform command
   sets a size, so a desktop app cannot change its window size after start; a
