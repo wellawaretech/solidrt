@@ -70,6 +70,12 @@ swipes for each recording, the clock and the painted offset taken in each frame.
 2. **When.** Only while frames are demanded, or always? The battery is the cost:
    read the power of a still app, of a steady animation and of a video, with and
    without it.
+   Read the start of a motion on its own: how long from the finger down to the
+   first frame in time, with the switch made at the finger down, and with the
+   threads always on the fast cores. The move of a thread should be far below a
+   frame; the clock of the fast cores, which stand at their lowest at rest, may
+   take several. The gap at the start of a swipe, seen with the threads pinned
+   all the time, may be that: then the pin alone does not make a start fluent.
 3. **Which threads.** `sol-ui` alone gave nearly all of it.
 4. **The policy.** It is a runtime policy by the convention (reader with
    `source`, setter, env override). The maintainer's idea: the app says whether it
