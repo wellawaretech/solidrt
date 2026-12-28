@@ -488,6 +488,24 @@ for (let known of [false, true]) {
   })
 }
 
+for (let known of [false, true]) {
+  for (let behavior of ["instant", "smooth"] as const) {
+    test(`a list at its end follows each row that is appended, sizes known: ${known}, ${behavior}`, async (app) => {
+      let [items, setItems] = createSignal(numbers(300))
+      let probe = await mountList(app, { items, itemSize: known ? actual : undefined })
+      probe.list.scrollToIndex(299, { align: "end", behavior: "instant" })
+      await app.settle()
+      for (let last = 300; last < 306; last++) {
+        setItems((now) => [...now, last])
+        probe.list.scrollToIndex(last, { align: "end", behavior })
+        if (behavior === "smooth") await app.settle()
+        else await app.frame()
+        expect(Math.abs(placeOf(probe, last) - (VIEW - actual(last))) < GAP).toBe(true)
+      }
+    })
+  }
+}
+
 test("scrollToIndex to a row in view asks nothing of a later scroll", async (app) => {
   let probe = await mountList(app, { items: () => numbers(1000) })
   probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
@@ -674,6 +692,41 @@ test("another `keyed` mounts the rows again, in the form that it asks for", asyn
   expect(probe.mounted.length - count <= 1).toBe(true)
   expect(probe.scroll.offset().y).toBe(4000)
 })
+
+for (let boundary of [true, false]) {
+  test(`rows inserted ahead while the first rows wait, ${boundary ? "in" : "without"} a <Loading>`, async (app) => {
+    let [items, setItems] = createSignal(numbers(600))
+    let late = createRoot(() =>
+      createMemo(async () => {
+        await new Promise((done) => setTimeout(done, 100, undefined))
+        return 0
+      }),
+    )
+    let nodes = new Map<number, { id: number }>()
+    let list = () => (
+      <VirtualList each={items()} layout={{ width: WIDTH, height: VIEW }}>
+        {(item: number) => (
+          <view
+            ref={(node: { id: number }) => void nodes.set(item, node)}
+            height={actual(Math.abs(item)) + late()}
+          />
+        )}
+      </VirtualList>
+    )
+    await app.mount(() =>
+      boundary ? <Loading fallback={<view height={10} />}>{list()}</Loading> : list(),
+    )
+    await app.frame(3)
+    setItems((now) => [...numbers(5, -5), ...now])
+    await app.advance(200)
+    await app.settle()
+    let y = 0
+    for (let item of [-5, -4, -3, -2, -1, 0]) {
+      expect(getBoundingBox(nodes.get(item) ?? { id: -1 })?.y).toBe(y)
+      y += actual(Math.abs(item))
+    }
+  })
+}
 
 test("data written behind the step of the list is in the same frame", async (app) => {
   let [items, setItems] = createSignal([0, 1])

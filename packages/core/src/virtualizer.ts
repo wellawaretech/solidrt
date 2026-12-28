@@ -525,13 +525,15 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   let first = (): View => {
     input = given()
     pinned = untrack(pin).key
+    byKey = new Map()
     let table = createSizeTable(input.data)
     recall(table)
     let window = neededRows(table, input.lead, at, viewport(), input.ahead)
     return (made = viewOf(table, UNMOVED, window, gather(table, new Map(), window)))
   }
+  // Made again for what the app writes while they wait: nobody has seen them, so
+  // the list starts at its first row.
   let start = createMemo((was?: View) => (was && shown ? was : first()))
-  // Once they are on the screen, nothing that the app writes makes them wait.
   let [latest, setView] = createSignal<View>()
   let view = () => latest() ?? start()
   let rowList = createMemo(() => view().rows)
@@ -607,7 +609,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   // what it waited for.
   createEffect(view, (now) => {
     let was = shown
-    if (!was) setView(now)
     let other = was !== undefined && (was.data !== now.data || was.lead !== now.lead)
     // For what is in view by now.
     let { shift, pastEnd } = other ? shiftTo(now.table, now.moves) : { shift: 0, pastEnd: false }
@@ -705,8 +706,10 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       shifted = true
       target.fresh = false
       aim()
-      // Nothing to do: there may be no frame that would say so.
-      if (arrived(target)) target = undefined
+      // Nothing to do: there may be no frame that would say so. A clamp does not
+      // count yet: the range is that of the last layout, without the rows that
+      // came in with this scroll.
+      if (target.asked.length === 0 || landed(target)) target = undefined
       flush()
     }
     if (shifted && follow()) compose()
@@ -845,12 +848,14 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     return { index, align: "nearest", edge, behavior, asked: [offset], fresh: false }
   }
 
-  /** Whether the scroll to the target is over. */
+  /** Whether the list is painted at an offset that the target asked for. */
+  let landed = ({ asked }: Target) => position() === heading() && asked.includes(heading())
+
+  /** Whether the scroll to the target is over, at the end of a frame. */
   let arrived = (target: Target) => {
     if (viewport() === 0) return false
     if (target.asked.length === 0) return true
-    let offset = heading()
-    return position() === offset && ownOffset(target, offset)
+    return position() === heading() && ownOffset(target, heading())
   }
 
   // ---- The rounds and the end of a frame ----
