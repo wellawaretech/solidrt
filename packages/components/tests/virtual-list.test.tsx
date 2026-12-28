@@ -12,6 +12,7 @@ import {
   Loading,
   merge,
   omit,
+  onBeforeRender,
   onCleanup,
   Show,
   untrack,
@@ -475,13 +476,40 @@ test("a scrollToIndex that is over holds nothing in place", async (app) => {
   await grow()
 })
 
-test("scrollToIndex in the step that adds the row goes to the new row", async (app) => {
-  let [items, setItems] = createSignal(numbers(50))
-  let probe = await mountList(app, { items })
-  setItems(numbers(120))
-  probe.list.scrollToIndex(119, { align: "end", behavior: "instant" })
+for (let known of [false, true]) {
+  test(`scrollToIndex in the step that adds the row goes to the new row, sizes known: ${known}`, async (app) => {
+    let [items, setItems] = createSignal(numbers(50))
+    let probe = await mountList(app, { items, itemSize: known ? actual : undefined })
+    setItems(numbers(120))
+    probe.list.scrollToIndex(119, { align: "end", behavior: "instant" })
+    await app.settle()
+    let { y } = getBoundingBox(probe.nodes.get(119) ?? { id: -1 }) ?? { y: NaN }
+    expect(Math.abs(y - (VIEW - actual(119))) < 0.5).toBe(true)
+  })
+}
+
+test("scrollToIndex to a row in view asks nothing of a later scroll", async (app) => {
+  let probe = await mountList(app, { items: () => numbers(1000) })
+  probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
   await app.settle()
-  expect(Math.abs(placeOf(probe, 119) - (VIEW - actual(119))) < 0.5).toBe(true)
+  let { y } = probe.scroll.offset()
+  probe.list.scrollToIndex(501)
+  await app.settle()
+  probe.scroll.scrollBy({ y: 2000, behavior: "instant" })
+  await app.settle()
+  expect(probe.scroll.offset().y > y + 1500).toBe(true)
+})
+
+test("scrollToIndex to a row that is removed on the way ends where it was going", async (app) => {
+  let [items, setItems] = createSignal(numbers(1000))
+  let probe = await mountList(app, { items, itemSize: 40 })
+  probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
+  await app.settle()
+  probe.list.scrollToIndex(600, { align: "start", behavior: "smooth" })
+  await app.frame(5)
+  setItems((now) => now.filter((item) => item !== 600))
+  await app.settle()
+  expect(placeOf(probe, 601)).toBe(0)
 })
 
 // ---- Changes of the data ----
@@ -610,6 +638,24 @@ test("another `keyed` mounts the rows again, in the form that it asks for", asyn
   await steps(app, probe, 2)
   expect(probe.mounted.length - count <= 1).toBe(true)
   expect(probe.scroll.offset().y).toBe(4000)
+})
+
+test("data written behind the step of the list is in the same frame", async (app) => {
+  let [items, setItems] = createSignal([0, 1])
+  let probe = { nodes: new Map(), mounted: [], gone: [] } as unknown as ListProbe
+  let more = false
+  await app.mount(() => {
+    let list = NumberList({ items, probe })
+    onBeforeRender(() => {
+      if (more) setItems([0, 1, 2])
+      more = false
+    })
+    return list
+  })
+  await app.settle()
+  more = true
+  await app.frame()
+  expect(getBoundingBox(probe.nodes.get(2) ?? { id: -1 })?.y).toBe(actual(0) + actual(1))
 })
 
 test("the last rows removed at the end: the view is full in every frame", async (app) => {
@@ -985,6 +1031,29 @@ test("a list that moves fast mounts what the viewport needs, and the rest one by
   expect(list.mounted()).toEqual({ start: 1001, end: 1025 })
 })
 
+test("a list that comes to rest asks for the rest of its rows itself, when no frame follows", async (app) => {
+  let probe = await mountList(app, { items: () => numbers(COUNT), size: () => 40, itemSize: 40 })
+  let { list, scroll } = probe
+  scroll.scrollTo({ y: 40_000, behavior: "instant" })
+  await app.settle()
+  let timers: (() => void)[] = []
+  let set = globalThis.setTimeout
+  globalThis.setTimeout = ((fn: () => void) => timers.push(fn)) as never
+  try {
+    for (let i = 0; i < 4; i++) {
+      scroll.scrollBy({ y: 80, behavior: "instant" })
+      await steps(app, probe, 1)
+    }
+    expect(list.mounted().end).toBe(1022)
+    // It was set as the list moved: it looks again.
+    for (let fn of timers.splice(0)) fn()
+    for (let fn of timers.splice(0)) fn()
+  } finally {
+    globalThis.setTimeout = set
+  }
+  expect(list.mounted()).toEqual({ start: 1001, end: 1025 })
+})
+
 test("the estimate stands while the list moves, and follows the rows when it is at rest", async (app) => {
   // The first rows are short, the ones that follow are not.
   let probe = await mountList(app, {
@@ -1008,6 +1077,20 @@ test("the estimate stands while the list moves, and follows the rows when it is 
   // The far rows moved, and nothing in view did.
   expect(list.visible().start).toBe(first)
   expect(Math.abs(placeOf(probe, first) - at) < ROUNDING).toBe(true)
+})
+
+test("the estimate follows rows that change size at rest, and not for a small difference", async (app) => {
+  let [more, setMore] = createSignal(0)
+  let { list } = await mountList(app, { items: () => numbers(COUNT), size: () => 50 + more() })
+  let far = () => list.rowBox(COUNT - 1).size
+  expect(far()).toBe(50)
+  setMore(2)
+  await app.advance(500)
+  expect(list.rowBox(0).size).toBe(52)
+  expect(far()).toBe(50)
+  setMore(50)
+  await app.advance(500)
+  expect(far()).toBe(100)
 })
 
 test("a scroll to a far row lands there although the estimate stands", async (app) => {
@@ -1068,6 +1151,88 @@ test("small rows where big ones were guessed: no frame of a glide back shows a h
     }
   }
 })
+
+for (let tall of [600, 900]) {
+  for (let overscan of [undefined, 1000]) {
+    test(`a glide from rows of ${tall} px far into rows of 12 px, overscan ${overscan}: no frame shows a hole`, async (app) => {
+      let probe = await mountList(app, {
+        items: () => numbers(4000),
+        size: (item) => (Math.floor(item / 1000) % 2 ? tall : 12),
+        overscan,
+      })
+      let { list } = probe
+      for (let [from, to] of [
+        [1005, 900],
+        [1990, 2300],
+        [3005, 2100],
+      ] as const) {
+        // Among the tall rows for long enough that the estimate is theirs.
+        list.scrollToIndex(from, { align: "start", behavior: "instant" })
+        await app.advance(500)
+        list.scrollToIndex(to, { align: "start", behavior: "smooth" })
+        await steps(app, probe, 60)
+      }
+    })
+  }
+}
+
+test("the last round of a frame mounts no row ahead of those in view", async (app) => {
+  // Lists that are still short of rows in it: what it mounts is painted ahead
+  // of being measured.
+  for (let [seed, from] of [[1180, 600]] as const) {
+    let r = random(seed)
+    let sizes = numbers(1000).map(() => {
+      let kind = r()
+      if (kind < 0.1) return 0
+      if (kind < 0.5) return Math.round(4 + 35 * r())
+      return Math.round(kind < 0.8 ? 40 + 160 * r() : 300 + 600 * r())
+    })
+    let probe = await mountList(app, {
+      items: () => numbers(1000),
+      size: (item) => sizes[item]!,
+      estimatedItemSize: 500,
+      overscan: 20,
+    })
+    probe.list.scrollToIndex(from, { align: "start", behavior: "instant" })
+    await app.settle()
+    probe.scroll.scrollBy({ y: -3000 })
+    let stopped = 0
+    for (let f = 0; f < 10; f++) {
+      await app.frame()
+      let frame = frameOf(app, probe)
+      stopped += frame.stopped
+      expect({ f, hole: blank(frame) > VIEW / 10 }).toEqual({ f, hole: false })
+    }
+    expect(stopped > 0).toBe(true)
+  }
+})
+
+// Lists that take a third batch of rows in a frame, or far more rows in one
+// than the mean of the last batch says.
+for (let seed of [2, 10, 24, 30, 60]) {
+  test(`glides over rows of any size, list ${seed}: no frame shows a hole`, async (app) => {
+    let r = random(seed)
+    let sizes = numbers(1000).map(() => {
+      let kind = r()
+      return Math.round(kind < 0.5 ? 5 + 35 * r() : kind < 0.8 ? 40 + 160 * r() : 300 + 600 * r())
+    })
+    let probe = await mountList(app, {
+      items: () => numbers(1000),
+      size: (item) => sizes[item]!,
+      estimatedItemSize: 500,
+    })
+    probe.list.scrollToIndex(600, { align: "start", behavior: "instant" })
+    await app.settle()
+    for (let to of [450, 700, 100]) {
+      probe.list.scrollToIndex(to, { align: "start", behavior: "smooth" })
+      for (let f = 0; f < 60; f++) {
+        await app.frame()
+        let hole = blank(frameOf(app, probe)) > GAP
+        expect({ to, f, hole }).toEqual({ to, f, hole: false })
+      }
+    }
+  })
+}
 
 for (let overscan of [0, 250]) {
   test(`scrollToIndex over rows that were guessed far too big, overscan ${overscan}: the row is there`, async (app) => {
@@ -1545,6 +1710,158 @@ test("a change that waits: scrollToIndex lands on the row, whatever changes size
   expect(Math.abs(placeOf(probe, 504)) < 0.5).toBe(true)
 })
 
+/** A list at row 500 where row LATE waits, and all of it for `open()`: the row
+ * has no <Loading>. */
+const LATE = 520
+async function lateRow(app: TestApp) {
+  let data = gate()
+  let [grown, setGrown] = createSignal(-1)
+  let sizeOf = (item: number) => actual(item) + (item === grown() ? 30 : 0)
+  let probe = { nodes: new Map(), mounted: [], gone: [] } as unknown as ListProbe
+  function Late() {
+    let text = createMemo(async () => {
+      await data.opened
+      return "late"
+    })
+    return <view height={50} label={text()} />
+  }
+  await app.mount(() => (
+    <VirtualList
+      each={numbers(1000)}
+      scrollRef={(s) => (probe.scroll = s)}
+      virtualizerRef={(v) => (probe.list = v)}
+      layout={{ width: WIDTH, height: VIEW }}
+    >
+      {(item: number) => {
+        probe.mounted.push(item)
+        return (
+          <view ref={(n: { id: number }) => void probe.nodes.set(item, n)} flexShrink={0}>
+            <Show when={item === LATE} fallback={<view height={sizeOf(item)} />}>
+              <Late />
+            </Show>
+          </view>
+        )
+      }}
+    </VirtualList>
+  ))
+  await app.settle()
+  probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
+  await app.settle()
+  return { probe, setGrown, open: data.open }
+}
+
+/** Collects the warnings of the console while `body` runs. */
+async function warningsOf(body: (warnings: string[]) => Promise<void>) {
+  let warnings: string[] = []
+  let warn = console.warn
+  console.warn = (...args: unknown[]) => void warnings.push(args.join(" "))
+  try {
+    await body(warnings)
+  } finally {
+    console.warn = warn
+  }
+}
+
+test("a row that waits without a <Loading>: made once while it is in reach, and one warning when the view runs out of rows", async (app) => {
+  let { probe, open } = await lateRow(app)
+  let { scroll, list, mounted } = probe
+  await warningsOf(async (warnings) => {
+    let times = () => mounted.filter((item) => item === LATE).length
+    let holes = 0
+    /** Scrolls past the row. */
+    let pass = async (by: number) => {
+      for (let i = 0; i < 60; i++) {
+        scroll.scrollBy({ y: by, behavior: "instant" })
+        await app.frame()
+        if (blank(frameOf(app, probe)) > GAP) holes++
+        expect({ i, warned: warnings.length > 0 }).toEqual({ i, warned: holes > 0 })
+      }
+    }
+    await pass(40)
+    expect(holes > 0).toBe(true)
+    expect(times()).toBe(1)
+    // It is out of reach, and the list has gone on without it.
+    expect(list.visible().start > LATE).toBe(true)
+    expect(blank(frameOf(app, probe)) < GAP).toBe(true)
+    await pass(-40)
+    expect(times()).toBe(2)
+    expect(warnings.length).toBe(1)
+    expect(warnings[0]!).toContain("Put a <Loading> in the row")
+  })
+  open()
+  await app.settle()
+})
+
+test("a row that waits in the step of a scroll: what is measured meanwhile counts when it comes", async (app) => {
+  let { probe, setGrown, open } = await lateRow(app)
+  let { scroll, list, mounted, nodes } = probe
+  let top = list.mounted().start
+  while (!mounted.includes(LATE)) {
+    top = list.mounted().start
+    scroll.scrollBy({ y: 150, behavior: "instant" })
+    await app.frame()
+  }
+  // The first row is on the screen, and not among the rows that wait.
+  expect(list.mounted().start).toBe(top)
+  setGrown(top)
+  await app.settle()
+  let { start } = list.visible()
+  let at = placeOf(probe, start)
+  open()
+  await app.settle()
+  expect(list.mounted().start > top).toBe(true)
+  expect(Math.abs(placeOf(probe, start) - at) < ROUNDING).toBe(true)
+  expect(getBoundingBox(nodes.get(LATE)!)).not.toBe(null)
+  // Where the layout has the row is where the sizes say.
+  let box = list.rowBox(start).start - scroll.position().y
+  expect(Math.abs(placeOf(probe, start) - box) < ROUNDING).toBe(true)
+})
+
+test("a row that waits and goes out of reach again: the rows on the screen stay in place", async (app) => {
+  let { probe } = await lateRow(app)
+  let { scroll, mounted } = probe
+  while (!mounted.includes(LATE)) {
+    scroll.scrollBy({ y: 150, behavior: "instant" })
+    await app.frame()
+  }
+  for (let by of [-200, -50, 0]) {
+    let { start } = probe.list.visible()
+    let at = placeOf(probe, start)
+    scroll.scrollBy({ y: by, behavior: "instant" })
+    await steps(app, probe, 1)
+    expect(Math.abs(placeOf(probe, start) - (at - by)) < ROUNDING).toBe(true)
+  }
+})
+
+test("first rows that wait: the fallback stands until they are there", async (app) => {
+  let data = gate()
+  let [items, setItems] = createSignal<number[]>([])
+  function Late(props: { item: number }) {
+    let text = createMemo(async () => {
+      await data.opened
+      return `row ${props.item}`
+    })
+    return <view height={50} label={text()} />
+  }
+  await app.mount(() => (
+    <VirtualList
+      each={items()}
+      fallback={<view label="nothing" height={20} />}
+      layout={{ width: WIDTH, height: VIEW }}
+    >
+      {(item: number) => <Late item={item} />}
+    </VirtualList>
+  ))
+  await app.settle()
+  setItems([1, 2])
+  await app.settle()
+  expect(app.find({ label: "nothing" }).exists).toBe(true)
+  data.open()
+  await app.settle()
+  expect(app.find({ label: "nothing" }).exists).toBe(false)
+  expect(app.find({ label: "row 2" }).exists).toBe(true)
+})
+
 // ---- Types ----
 
 /** An app's own list: it takes every form of `keyed`, and hands it on. */
@@ -1641,6 +1958,20 @@ test("a mounted row out of view that changes size moves nothing in view", async 
     expect(Math.abs(placeOf(probe, 500)) < ROUNDING).toBe(true)
   }
   expect(probe.gone.slice(gone).every((item) => Math.abs(item - 500) > 1)).toBe(true)
+})
+
+test("a row that changes size in the frame that scrolls it in moves nothing that was in view", async (app) => {
+  let [extra, setExtra] = createSignal(0)
+  let probe = await mountList(app, {
+    items: () => numbers(1000),
+    size: (item) => actual(item) + (item === 499 ? extra() : 0),
+  })
+  probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
+  await app.settle()
+  setExtra(40)
+  probe.scroll.scrollBy({ y: -20, behavior: "instant" })
+  await steps(app, probe, 1)
+  expect(Math.abs(placeOf(probe, 500) - 20) < ROUNDING).toBe(true)
 })
 
 test("another width: every row has another height, and the first one stays", async (app) => {
@@ -1833,6 +2164,20 @@ test("state() and initialState: the list is back where it was in its first frame
   expect(probe.scroll.offset().y).toBe(0)
 })
 
+test("the sizes of initialState are those of the first data, and not of data that fills the list again", async (app) => {
+  let [items, setItems] = createSignal(numbers(1000))
+  let { list } = await mountList(app, {
+    items,
+    initialState: { offset: 0, sizes: new Map([[900, 77]]) },
+  })
+  expect(list.rowBox(900)).toMatchObject({ size: 77, measured: true })
+  setItems([])
+  await app.settle()
+  setItems(numbers(1000))
+  await app.settle()
+  expect(list.rowBox(900).measured).toBe(false)
+})
+
 test("a list that starts in a view without a height is put back once it has one, and only then", async (app) => {
   let [height, setHeight] = createSignal(0)
   let sizes = new Map(numbers(1000).map((item) => [item, actual(item)]))
@@ -1910,6 +2255,54 @@ test("a list unmounted in a fling leaves nothing running", async (app) => {
   setOn(false)
   await app.settle()
   expect(app.findAll({ kind: "view" }).length).toBe(0)
+})
+
+test("a list unmounted in the frame that measures it sets no timer", async (app) => {
+  let [on, setOn] = createSignal(true)
+  let set = globalThis.setTimeout
+  let late = 0
+  globalThis.setTimeout = ((...args: Parameters<typeof set>) => {
+    if (!untrack(on)) late++
+    return set(...args)
+  }) as typeof set
+  try {
+    await app.mount(() => (
+      <Show when={on()}>
+        <VirtualList each={numbers(1000)} layout={{ width: WIDTH, height: VIEW }}>
+          {(item: number) => <view height={actual(item)} onResize={() => void setOn(false)} />}
+        </VirtualList>
+      </Show>
+    ))
+    await app.advance(500)
+  } finally {
+    globalThis.setTimeout = set
+  }
+  expect(app.findAll({ kind: "view" }).length).toBe(0)
+  expect(late).toBe(0)
+})
+
+test("nothing is kept of the rows that were scrolled by", async (app) => {
+  let probe = await mountList(app, { items: () => numbers(COUNT) })
+  // Every map that takes something in from here on.
+  let written = new Set<Map<unknown, unknown>>()
+  let { set } = Map.prototype
+  Map.prototype.set = function (key, value) {
+    written.add(this)
+    return set.call(this, key, value)
+  }
+  try {
+    for (let i = 0; i < 100; i++) {
+      probe.scroll.scrollBy({ y: 500, behavior: "instant" })
+      await app.frame()
+    }
+    await app.settle()
+  } finally {
+    Map.prototype.set = set
+  }
+  expect(probe.gone.length > 500).toBe(true)
+  expect(written.has(probe.nodes)).toBe(true)
+  // A few nodes for each of the rows that are mounted.
+  expect(Math.max(...[...written].map((map) => map.size)) < 250).toBe(true)
 })
 
 test("a scroll re-runs nothing in the rows, and the ranges tell only what changed", async (app) => {

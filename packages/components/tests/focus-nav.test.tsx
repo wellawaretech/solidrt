@@ -238,6 +238,26 @@ test("the focused row and the rows beside it stay mounted when they scroll away"
   expect([...probe.mounted].every(item => item >= first && item < last)).toBe(true)
 })
 
+test("the focused row stays mounted also when another row has its key", async app => {
+  let list!: Virtualizer
+  // Row 20 is row 10 again.
+  let items = Array.from({ length: LIST_ROWS }, (_, i) => (i === 20 ? 10 : i))
+  await app.mount(() => (
+    <VirtualList each={items} virtualizerRef={v => (list = v)} overscan={2000} layout={{ width: 300, height: LIST_VIEW }}>
+      {(item: number, index: () => number) => control(`row ${index()}`, 40)}
+    </VirtualList>
+  ))
+  await app.settle()
+  let node = [...controls].findLast(([, name]) => name === "row 20")![0]
+  setFocus(node)
+  await app.settle()
+  list.scrollToIndex(1000, { behavior: "instant" })
+  await app.settle()
+  expect(focusedNode()).toBe(node)
+  expect(focusedName()).toBe("row 20")
+  setFocus(null)
+})
+
 test("Tab to the next control of a row that scrolled far away shows it", async app => {
   let probe = await mountFocusList(app, item => (
     <view height={mixed(item)} flexDirection="row">

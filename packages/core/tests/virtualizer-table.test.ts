@@ -155,34 +155,21 @@ test("rows without a size do not mount the whole list, and the viewport comes ah
 
 // ---- The anchor ----
 
-test("the anchor is the first row past the offset that the last frame showed, or else had in its overscan", () => {
+test("the anchor is the first row past the offset that the last frame showed", () => {
   let table = createSizeTable({ count: 100, estimatedSize: 10 })
-  type Which = (index: number) => boolean
-  let rows = (from: number, to: number, seen: Which, painted: Which = seen): AnchorRow[] =>
-    Array.from({ length: to - from }, (_, i) => {
-      let on = from + i
-      return { on, seen: seen(on), painted: painted(on) }
-    })
-  let anchor = (rows: AnchorRow[], offset = 200) => anchorRow(table, 0, offset, rows)
+  let rows = (from: number, to: number, seen: (index: number) => boolean): AnchorRow[] =>
+    Array.from({ length: to - from }, (_, i) => ({ on: from + i, seen: seen(from + i) }))
+  let anchor = (rows: AnchorRow[], offset = 200) => anchorRow(table, 0, offset, 100, rows)
   let all = () => true
   expect(anchor(rows(15, 35, all))).toBe(20)
   // Rows 15 to 22 are of this frame, or come into view in it: they are past the
   // offset, and the user looks at 23 and what follows.
   expect(anchor(rows(15, 35, (i) => i >= 23))).toBe(23)
   expect(anchor(rows(15, 35, (i) => i >= 23).reverse())).toBe(23)
-  expect(anchor(rows(15, 35, (i) => i >= 25, all))).toBe(25)
-  // What was in view is all ahead of the offset, or there is nothing.
-  expect(
-    anchor(
-      rows(
-        15,
-        35,
-        (i) => i < 18,
-        (i) => i >= 22,
-      ),
-    ),
-  ).toBe(22)
+  // What was in view is all ahead of the offset, or out of reach, or there is
+  // nothing.
   expect(anchor(rows(15, 35, (i) => i < 18))).toBe(20)
+  expect(anchor(rows(15, 35, (i) => i >= 30))).toBe(20)
   expect(anchor([])).toBe(20)
   expect(anchor(rows(15, 35, all), 1000)).toBe(-1)
 })
@@ -209,7 +196,7 @@ test("a jump to the start of a row makes that row the anchor, whatever the sizes
     for (let i = 0; i < table.count; i += 7) {
       let y = f32(12.3 + sizeBefore(table, i))
       expect([estimatedSize, i, rowPast(table, 12.3, y)]).toEqual([estimatedSize, i, i])
-      expect(anchorRow(table, 12.3, y, [])).toBe(i)
+      expect(anchorRow(table, 12.3, y, 100, [])).toBe(i)
     }
   }
 })

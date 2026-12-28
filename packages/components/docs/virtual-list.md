@@ -22,15 +22,7 @@ import { Text, View, VirtualList } from "@solidrt/components"
 
 The list needs a size along its axis, as a `ScrollView` does: a height, or `flex: 1` in a parent that has a height.
 
-**When to use it.** A `<For>` in a `ScrollView` mounts every row, and each row costs time and memory once. This is the time to mount a `<For>` with a small row:
-
-| Rows   | Desktop                | Mid-range 2020 tablet |
-| ------ | ---------------------- | --------------------- |
-| 100    | 0.05 s                 | 0.28 s                |
-| 1,000  | 0.6 s                  | 2.3 s                 |
-| 10,000 | 7 s (1.1 GB of memory) | -                     |
-
-Use a `<For>` for a list that stays below a hundred rows. A `VirtualList` mounts the same few rows for any length of the data.
+**When to use it.** A `<For>` in a `ScrollView` mounts every row, and each row costs time and memory. With a thousand rows the time to the first frame is visible to the user. Use a `<For>` for a list that stays below a hundred rows. A `VirtualList` mounts the same few rows for any length of the data.
 
 **The data and the rows.**
 
@@ -42,6 +34,8 @@ Use a `<For>` for a list that stays below a hundred rows. A `VirtualList` mounts
 |                    | `false`                                      | A row is its index. `children` is `(item: () => T, index: number) => JSX`.                            |
 | `fallback`         | JSX                                          | Shows between the header and the footer while there are no rows.                                      |
 | `header`, `footer` | JSX                                          | Scroll with the rows, ahead of the first row and behind the last row.                                 |
+
+While `each` is an asynchronous value that loads, the list keeps the rows of the data before, and it scrolls through all of them.
 
 A row that is the same in the next data keeps its nodes, its state and its size. Give each item a key of its own. The list keeps two items with the same key apart by their order. With `keyed={false}` an insert moves the items through the rows, and nothing shifts.
 
@@ -56,13 +50,15 @@ The list reads `keyed` and `children` one time for each row, when it mounts the 
 | `estimatedItemSize` | `number \| ((index: number) => number)` | The size of a row before its first measurement. The default is the mean of the measured rows. |
 | `overscan`          | `number`                                | The list mounts the rows up to this distance outside the viewport. The default is 250.        |
 
+A size must be a finite number above zero. The list calls a size function for each row when the data changes. It does not track what the function reads.
+
 Leave `estimatedItemSize` out, or give a function that is near the real sizes. The list learns the mean from the first rows that it measures. The mean stays the same while the list moves. When the list is at rest and the mean of the measured rows is more than 10 % away, the list takes the new mean. The size of the scroll range changes then, and the rows on the screen stay in place.
 
 When you take `itemSize` away, the list measures the rows from then on. The first row in the viewport stays in place.
 
 A moving list mounts one row in a frame at each end, while half of the overscan is there. When less is there, it mounts all rows that are necessary. The list mounts the other rows 200 ms after the movement stops.
 
-After a jump, the list mounts rows for the estimate and measures them. When they are smaller than the estimate, it mounts more rows in the same frame. The number of layout steps in a frame has a limit. A blank band can show for one frame when the rows of each step are much smaller than the rows of the step before. With the default overscan this is unusual. With `overscan={0}` it can occur, because there are no rows in reserve. A size must be a finite number above zero. The list calls a size function for each row when the data changes. It does not track what the function reads.
+After a jump, the list mounts rows for the estimate and measures them. When they are smaller than the estimate, it mounts more rows in the same frame. The number of layout steps in a frame has a limit. A blank band can show for one frame when the rows of each step are much smaller than the rows of the step before. With the default overscan this is unusual. With `overscan={0}` it can occur, because there are no rows in reserve.
 
 **Handles and state.**
 
@@ -120,7 +116,7 @@ function Messages() {
 **What a row must know.**
 
 - A row unmounts when it is more than the overscan outside the viewport, and its local state goes with it. Keep state that must stay in the data.
-- Put a `<Loading>` in a row that reads asynchronous data. Without it, a new row makes the change of the data wait, and the list shows the rows from before the change. The list scrolls, but it mounts no other rows while the new row is in the range of `mounted()`. A scroll that is longer than the overscan shows a blank band then.
+- Put a `<Loading>` in a row that reads asynchronous data. Without it, a new row that waits holds back all changes of the rows: the list keeps the rows that it has. When the list scrolls past these rows, a blank band shows, and the console shows a warning one time. The list continues when the row is ready, or when the row is out of the viewport and the overscan again.
 - The row that holds the focus stays mounted, with the row before it and the row after it, wherever the list scrolls. Thus a `TextInput` keeps its text, and focus navigation goes on from the focused row.
 - A row pads itself. There is no gap prop and no separator prop.
 - An enter animation of a row plays when the row mounts. Usually this is outside the viewport.

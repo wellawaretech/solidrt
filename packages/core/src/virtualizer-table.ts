@@ -405,41 +405,30 @@ export function fillWindow(
   }
 }
 
-/** A mounted row as the anchor rule sees it: its index, and what the last frame
- * had of it. */
-export type AnchorRow = {
-  on: number
-  /** It was in view. */
-  seen: boolean
-  /** It was laid out in the window, in view or in the overscan. */
-  painted: boolean
-}
+/** A mounted row as the anchor rule sees it: its index, and whether it was in
+ * view in the last frame. */
+export type AnchorRow = { on: number; seen: boolean }
 
 /**
  * The row that a correction keeps in place: the first one past the offset that
- * was in view in the last frame, or else in its overscan. A row that this frame
- * mounted, or that it scrolls in, can stand ahead of it, and the user has not
- * seen that one yet. With none of them nothing has a place to keep, and it is
- * the first row past the offset, which the others are laid out from. -1 when
- * no row is past it.
+ * the user has seen. A row that this frame mounts or scrolls in can stand ahead
+ * of it. A row that is more than `reach` px past the offset now does not count.
+ * With none, nothing has a place to keep, and it is the first row past the
+ * offset, which the others are laid out from. -1 when no row is past it.
  */
 export function anchorRow(
   table: SizeTable,
   lead: number,
   offset: number,
+  reach: number,
   rows: Iterable<AnchorRow>,
 ): number {
   let first = rowPast(table, lead, offset)
   if (first === table.count) return -1
-  let shown = Infinity
-  let known = Infinity
-  for (let { on, seen, painted } of rows) {
-    if (on < first) continue
-    if (seen && on < shown) shown = on
-    if (painted && on < known) known = on
-  }
-  if (shown < Infinity) return shown
-  return known < Infinity ? known : first
+  let end = rowFrom(table, lead, offset + reach)
+  let anchor = end
+  for (let { on, seen } of rows) if (seen && on >= first && on < anchor) anchor = on
+  return anchor < end ? anchor : first
 }
 
 /**
