@@ -158,7 +158,7 @@ jobs:
         id: toolchain
         run: .github/scripts/toolchain-check.sh linux-x64-gnu .github/actions/linux-system-deps/packages.txt
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2.9.3 + #395, #403, #410
         with:
           key: ubuntu-24.04-${{ steps.toolchain.outputs.hash }}
 
@@ -217,7 +217,7 @@ jobs:
         id: toolchain
         run: .github/scripts/toolchain-check.sh linux-arm64-gnu .github/actions/linux-system-deps/packages.txt
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2.9.3 + #395, #403, #410
         with:
           key: ubuntu-24.04-arm-${{ steps.toolchain.outputs.hash }}
 
@@ -271,7 +271,7 @@ jobs:
         id: toolchain
         run: .github/scripts/toolchain-check.sh darwin-arm64
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2.9.3 + #395, #403, #410
         with:
           key: macos-15-xcode-26.3-${{ steps.toolchain.outputs.hash }}
 
@@ -330,7 +330,7 @@ jobs:
         id: toolchain
         run: .github/scripts/toolchain-check.sh darwin-arm64
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2.9.3 + #395, #403, #410
         with:
           key: ios-macos-15-xcode-26.3-${{ steps.toolchain.outputs.hash }}
 
@@ -439,7 +439,7 @@ jobs:
         id: toolchain
         run: .github/scripts/toolchain-check.sh android .github/actions/android-system-deps/packages.txt
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2.9.3 + #395, #403, #410
         with:
           # Suffix bumped to force a one-time fresh cache: a 4 KB-aligned
           # libSDL3.so cached under the old key would otherwise get repackaged,
@@ -570,7 +570,7 @@ jobs:
         id: toolchain
         run: .github/scripts/toolchain-check.sh win32-x64-msvc
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2.9.3 + #395, #403, #410
         with:
           key: windows-2025-vs2026-${{ steps.toolchain.outputs.hash }}
 
