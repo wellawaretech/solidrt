@@ -708,8 +708,8 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       aim()
       // Nothing to do: there may be no frame that would say so. A clamp does not
       // count yet: the range is that of the last layout, without the rows that
-      // came in with this scroll.
-      if (target.asked.length === 0 || landed(target)) target = undefined
+      // came in with this scroll. A list without a size keeps its target.
+      if (viewport() > 0 && (target.asked.length === 0 || landed(target))) target = undefined
       flush()
     }
     if (shifted && follow()) compose()

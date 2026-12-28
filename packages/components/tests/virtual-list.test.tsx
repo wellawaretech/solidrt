@@ -506,6 +506,44 @@ for (let known of [false, true]) {
   }
 }
 
+for (let wait of ["for a height", "for its first rows"]) {
+  test(`scrollToIndex on a list that still waits ${wait} lands on its row`, async (app) => {
+    let hidden = wait === "for a height"
+    let [height, setHeight] = createSignal(hidden ? 0 : VIEW)
+    let late = createRoot(() =>
+      createMemo(async () => {
+        if (!hidden) await new Promise((done) => setTimeout(done, 100, undefined))
+        return 0
+      }),
+    )
+    let nodes = new Map<number, { id: number }>()
+    let list!: Virtualizer
+    await app.mount(() => (
+      <Loading fallback={<view height={10} />}>
+        <VirtualList
+          each={numbers(600)}
+          virtualizerRef={(made: Virtualizer) => (list = made)}
+          layout={{ width: WIDTH, height: height() }}
+        >
+          {(item: number) => (
+            <view
+              ref={(node: { id: number }) => void nodes.set(item, node)}
+              height={actual(item) + late()}
+            />
+          )}
+        </VirtualList>
+      </Loading>
+    ))
+    await app.frame(3)
+    list.scrollToIndex(300, { align: "start", behavior: "instant" })
+    await app.frame(3)
+    setHeight(VIEW)
+    await app.advance(200)
+    await app.settle()
+    expect(getBoundingBox(nodes.get(300) ?? { id: -1 })?.y).toBe(0)
+  })
+}
+
 test("scrollToIndex to a row in view asks nothing of a later scroll", async (app) => {
   let probe = await mountList(app, { items: () => numbers(1000) })
   probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
