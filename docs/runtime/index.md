@@ -963,10 +963,10 @@ for await (let { kind, service } of browser) {
 - Any device can announce any name. Do not trust the name or the `txt` of a
   service, and let the user select the service.
 
-On Linux, the app needs the Avahi daemon, version 0.8 or later. When the daemon does not run, a
-call rejects with a `NotSupportedError`. On Android 13 and earlier, a
-service has one address, and a change of a service can take 15 seconds to
-get to the app. In `sol test`, nothing goes to the network: a browser finds
+On Linux, the app needs the Avahi daemon, version 0.8 or later. When the
+daemon does not run, a call rejects with a `NotSupportedError`. On Android 13
+and earlier, a service has one address, and a change of a service can take 15
+seconds to get to the app. In `sol test`, nothing goes to the network: a browser finds
 the services of the same test only.
 
 ## Reference

@@ -130,10 +130,20 @@ test("onRename gives back what removes the callback, and takes only a function",
   expect(() => advertisement.onRename("name")).toThrow(TypeError)
 })
 
-test("maxServices leaves the rest out", async () => {
-  for (let name of ["a", "b", "c"]) await advertise({ type: TYPE, port: PORT, name })
+test("a name over maxServices waits until another goes", async () => {
+  let services = []
+  for (let name of ["a", "b", "c", "d"]) {
+    services.push(await advertise({ type: TYPE, port: PORT, name }))
+  }
+  let [a, , c] = services
   let browser = await browse(TYPE, { maxServices: 2 })
-  expect(browser.services.map((service) => service.name)).toEqual(["a", "b"])
+  let names = () => browser.services.map((service) => service.name)
+  expect(names()).toEqual(["a", "b"])
+  // One that goes while it waits is not taken in later.
+  await c!.close()
+  expect(names()).toEqual(["a", "b"])
+  await a!.close()
+  expect(names()).toEqual(["b", "d"])
 })
 
 test("a key of txt from outside is an own field", async () => {

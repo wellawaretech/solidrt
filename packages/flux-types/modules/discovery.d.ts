@@ -1,7 +1,7 @@
 // Service discovery (DNS-SD, also called Bonjour or Zeroconf): announce a
 // service of this app on the local network, and see the ones that are there.
-// The runtime uses the service that the OS runs for this: Avahi on Linux,
-// (0.8 or later), and the service of the system on Windows, macOS, iOS and
+// The runtime uses the service that the OS runs for this: Avahi (0.8 or
+// later) on Linux, and the service of the system on Windows, macOS, iOS and
 // Android.
 //
 // Name the service types of the app in package.json, under

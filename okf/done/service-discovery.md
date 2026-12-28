@@ -397,8 +397,11 @@ machine, not only read.
 - Android 12 takes 10 requests for each `NsdManager` and refuses the next
   (error 4); Android 15 took 221 at once. Before 15 the arm opens another
   one for each 10.
-- Each `NsdManager` that was left kept a thread for the life of the process.
-  One more request, refused on that thread, now ends it.
+- Each `NsdManager` that was left keeps a thread for the life of the process.
+  Before Android 13, one more request, refused on that thread, ends it. From
+  13 on `NsdManager` can come with a system update, and the newer one (15)
+  refuses nothing and answers on a thread that the whole process shares. So
+  there the thread stays, a few for each silent name.
 - Android 12 reports a rename late: after it said that the first name was
   registered.
 - `NsdServiceInfo.getHostname` exists from API 36 only; the call ended the

@@ -58,8 +58,9 @@ const BROWSE_ENDED: i32 = 4;
 const FOUND: i32 = 5;
 const LOST: i32 = 6;
 const NO_RECORD: i32 = 7;
+const NOT_WATCHED: i32 = 8;
 
-/// `code` of a browse that was stopped, or a loss with no error.
+/// `code` of an event that is no failure.
 const NO_ERROR: i32 = 0;
 
 /// What the thread is told, by a call of the app or a callback.
@@ -189,7 +190,8 @@ impl Worker for Discovery {
       Message::Stop(id) => self.stop(id),
       Message::Event(id, event, code, name, network) => match event {
         REGISTERED | REGISTER_FAILED | UNREGISTERED => self.registered(id, event, code, &name),
-        NO_RECORD => self.no_record(id, code),
+        NO_RECORD => self.no_record(id),
+        NOT_WATCHED => self.not_watched(id),
         _ => self.browsed(id, event, code, &name, network),
       },
       Message::Record(id, record) => self.record(id, record),
@@ -351,11 +353,19 @@ impl Discovery {
     };
     let watch = next_id();
     let answer = ask("discoveryWatch", watch, &key.0, &browse.service_type, key.1);
-    if answer_of("watch", answer).is_ok() {
-      self.watches.insert(watch, Watch { browse: id, name: key.0.clone(), network: key.1 });
-      browse.watches.insert(key, watch);
-    } else {
-      browse.unwatched.insert(key, Instant::now() + RETRY);
+    match answer_of("watch", answer) {
+      Ok(()) => {
+        self.watches.insert(watch, Watch { browse: id, name: key.0.clone(), network: key.1 });
+        browse.watches.insert(key, watch);
+      }
+      // No name will be readable: what the browse is for.
+      Err(DiscoveryError::NotAllowed) => {
+        browse.facts.failed(DiscoveryError::NotAllowed);
+        self.stop(id);
+      }
+      Err(_) => {
+        browse.unwatched.insert(key, Instant::now() + RETRY);
+      }
     }
   }
 
@@ -380,25 +390,29 @@ impl Discovery {
     browse.facts.report(|table| table.record(&watch.name, scope, record));
   }
 
-  /// The resolve failed, the record of a watched name is gone, or, with an
-  /// error, the watch did not start.
-  fn no_record(&mut self, id: usize, code: i32) {
+  /// The resolve failed, or the record of a watched name is gone.
+  fn no_record(&mut self, id: usize) {
     if self.resolving.as_ref().is_some_and(|resolving| resolving.id == id) {
       return self.resolved(None);
     }
     let Some(watch) = self.watches.get(&id) else {
       return;
     };
-    let Some(browse) = self.browses.get_mut(&watch.browse) else {
+    if let Some(browse) = self.browses.get(&watch.browse) {
+      let scope = Scope { interface: watch.network, family: 0 };
+      browse.facts.report(|table| table.record_gone(&watch.name, scope));
+    }
+  }
+
+  /// The watch did not start: there is no record yet, and it is tried again.
+  fn not_watched(&mut self, id: usize) {
+    let Some(Watch { browse, name, network }) = self.watches.remove(&id) else {
       return;
     };
-    let scope = Scope { interface: watch.network, family: 0 };
-    browse.facts.report(|table| table.record_gone(&watch.name, scope));
-    if code != NO_ERROR {
-      let key = (watch.name.clone(), watch.network);
+    if let Some(browse) = self.browses.get_mut(&browse) {
+      let key = (name, network);
       browse.watches.remove(&key);
       browse.unwatched.insert(key, Instant::now() + RETRY);
-      self.watches.remove(&id);
     }
   }
 

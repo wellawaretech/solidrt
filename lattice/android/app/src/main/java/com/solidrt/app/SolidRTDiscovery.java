@@ -7,7 +7,6 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.HandlerThread;
-import android.os.Looper;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
@@ -43,6 +42,7 @@ final class SolidRTDiscovery {
     private static final int FOUND = 5;
     private static final int LOST = 6;
     private static final int NO_RECORD = 7;
+    private static final int NOT_WATCHED = 8;
 
     private static final int NO_ERROR = 0;
     private static final long NO_NETWORK = 0;
@@ -53,6 +53,9 @@ final class SolidRTDiscovery {
     // Android 15: Android 12 refuses the next one (FAILURE_MAX_LIMIT). On
     // Android 15 two hundred run on one.
     private static final int MAX_REQUESTS = 10;
+
+    // The name of the thread that each NsdManager has before Android 13.
+    private static final String MANAGER_THREAD = "NsdManager";
 
     // A connection to the system, and the requests that run on it.
     private static final class Connection {
@@ -242,7 +245,7 @@ final class SolidRTDiscovery {
             public void onServiceInfoCallbackRegistrationFailed(int error) {
                 Log.w(TAG, "A service cannot be watched: NsdManager error " + error);
                 ended(id);
-                nativeEvent(id, NO_RECORD, error, "", NO_NETWORK);
+                nativeEvent(id, NOT_WATCHED, error, "", NO_NETWORK);
             }
 
             @Override
@@ -299,10 +302,15 @@ final class SolidRTDiscovery {
     // Leave the connection of a resolve that does not end. A NsdManager has
     // a thread and no call that ends it. But the system refuses a second
     // resolve beside the first at once, on that thread, which then ends.
+    //
+    // Only before Android 13, where the platform holds NsdManager. From 13 on
+    // it comes with an update of the system, and a newer one refuses nothing
+    // and answers on a thread that the whole process shares. There the thread
+    // stays; `Names` asks a silent name a few times only, so they are few.
     static synchronized void resetResolver() {
         NsdManager left = resolver;
         resolver = null;
-        if (left == null) {
+        if (left == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return;
         }
         NsdManager.ResolveListener last = new NsdManager.ResolveListener() {
@@ -317,8 +325,9 @@ final class SolidRTDiscovery {
             }
 
             private void endThread() {
-                if (Thread.currentThread() instanceof HandlerThread && Looper.myLooper() != Looper.getMainLooper()) {
-                    ((HandlerThread) Thread.currentThread()).quitSafely();
+                Thread thread = Thread.currentThread();
+                if (thread instanceof HandlerThread && thread.getName().equals(MANAGER_THREAD)) {
+                    ((HandlerThread) thread).quitSafely();
                 }
             }
         };

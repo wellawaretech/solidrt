@@ -400,6 +400,7 @@ impl Discovery {
     match opened {
       Ok(open) => {
         browse.open = Some(open);
+        self.gone = false;
         // The library tells no start; a refusal comes with the first answer.
         browse.facts.listening();
       }
@@ -412,7 +413,6 @@ impl Discovery {
   }
 
   fn browsed(&mut self, id: usize, status: Status, there: bool, interface: u32, name: String) {
-    self.gone = false;
     let Some(browse) = self.browses.get_mut(&id) else {
       return;
     };
@@ -570,7 +570,10 @@ impl Discovery {
       )
     });
     match opened {
-      Ok(open) => registration.open = Some(open),
+      Ok(open) => {
+        registration.open = Some(open);
+        self.gone = false;
+      }
       Err(status) if is_gone(status) => self.connection_gone(status),
       Err(status) => {
         registration.facts.failed(error_of("registration", status));
@@ -580,7 +583,6 @@ impl Discovery {
   }
 
   fn registered(&mut self, id: usize, status: Status, name: &str) {
-    self.gone = false;
     let Some(registration) = self.registrations.get(&id) else {
       return;
     };

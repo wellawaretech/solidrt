@@ -149,7 +149,7 @@ fn a_late_record_of_a_gone_name_is_dropped() {
 }
 
 #[test]
-fn a_full_table_leaves_the_rest_out_and_has_room_again() {
+fn a_full_table_takes_no_other_name_until_there_is_room() {
   let mut table = Table::new(TYPE.to_string(), 2);
   assert!(table.seen("a", LAN) && table.seen("b", LAN));
   assert!(!table.seen("c", LAN));

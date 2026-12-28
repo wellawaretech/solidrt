@@ -191,8 +191,11 @@ impl Resolve {
 
 /// Where a registration is.
 enum Step {
-  /// Asked, not answered. `stop`: withdraw it when it is.
-  Registering { stop: bool },
+  /// Asked, not answered.
+  Registering,
+  /// Given up before its answer, with the time as in `Withdrawing`. One that
+  /// is answered with a name all the same is withdrawn.
+  Cancelled(Option<Instant>),
   /// On the network.
   Live,
   /// Withdrawn, not answered. At the time the owner is told it is done; the
@@ -266,9 +269,9 @@ impl Worker for Dnsapi {
       self.browses.values().filter(|browse| browse.facts.is_some()).flat_map(|b| [b.restart, b.names.next_due()]);
     let resolves = self.resolves.values().map(|resolve| resolve.limit);
     let registrations = self.registrations.values().map(|registration| match registration.step {
-      Step::Withdrawing(limit) => limit,
+      Step::Withdrawing(limit) | Step::Cancelled(limit) => limit,
       Step::Left(until) => Some(until),
-      Step::Registering { .. } | Step::Live => None,
+      Step::Registering | Step::Live => None,
     });
     browses.chain(resolves).chain(registrations).flatten().min()
   }
@@ -277,10 +280,12 @@ impl Worker for Dnsapi {
     let now = Instant::now();
     self.registrations.retain(|_, registration| !matches!(registration.step, Step::Left(until) if until <= now));
     for registration in self.registrations.values_mut() {
-      if matches!(registration.step, Step::Withdrawing(Some(limit)) if limit <= now) {
-        log::warn!("[ore] Windows did not confirm the withdrawal of a service");
-        registration.step = Step::Withdrawing(None);
-        registration.facts = None;
+      if let Step::Withdrawing(limit) | Step::Cancelled(limit) = &mut registration.step {
+        if limit.is_some_and(|time| time <= now) {
+          log::warn!("[ore] Windows did not confirm the end of a registration");
+          *limit = None;
+          registration.facts = None;
+        }
       }
     }
     self.register_waiting();
@@ -322,15 +327,15 @@ impl Dnsapi {
     }
     self.waiting.retain(|waiting| waiting.id != id);
     if let Some(registration) = self.registrations.get_mut(&id) {
-      match &mut registration.step {
-        Step::Registering { stop } => {
-          *stop = true;
+      match registration.step {
+        Step::Registering => {
+          registration.step = Step::Cancelled(Some(Instant::now() + WITHDRAW_LIMIT));
           // SAFETY: the handle of a registration that runs; its callback
           // follows, and withdraws one that was on its way all the same.
           unsafe { DnsServiceRegisterCancel(&*registration.cancel) };
         }
         Step::Live => self.withdraw(id),
-        Step::Withdrawing(_) | Step::Left(_) => {}
+        Step::Cancelled(_) | Step::Withdrawing(_) | Step::Left(_) => {}
       }
     }
   }
@@ -504,7 +509,7 @@ impl Dnsapi {
   /// Make the registrations that need not wait (any more).
   fn register_waiting(&mut self) {
     let leaving = |registration: &Registration| {
-      matches!(registration.step, Step::Withdrawing(Some(_)) | Step::Left(_) | Step::Registering { stop: true })
+      matches!(registration.step, Step::Cancelled(Some(_)) | Step::Withdrawing(Some(_)) | Step::Left(_))
     };
     for waiting in std::mem::take(&mut self.waiting) {
       let taken = |one: &Registration| leaving(one) && one.name.eq_ignore_ascii_case(&waiting.name);
@@ -529,7 +534,7 @@ impl Dnsapi {
     if status != DNS_REQUEST_PENDING as u32 {
       return facts.failed(error_of("registration", status));
     }
-    let step = Step::Registering { stop: false };
+    let step = Step::Registering;
     self.registrations.insert(id, Registration { facts: Some(facts), offer, name, step, _instance: instance, cancel });
   }
 
@@ -548,8 +553,8 @@ impl Dnsapi {
         return;
       }
       Step::Left(_) => return,
-      Step::Registering { stop } => stop,
-      Step::Live => false,
+      Step::Cancelled(_) => true,
+      Step::Registering | Step::Live => false,
     };
     match instance.filter(|_| status == ERROR_SUCCESS) {
       Some(instance) => {
