@@ -106,7 +106,7 @@ another network, so they are not tested against the other three.
 | A TXT key without a value | Not portable. Android sends it as an empty value and reads both as null. |
 | macOS: events | One found or lost per interface, the loopback included, and addresses per interface: one service came as three. A link-local address has its zone. |
 | macOS: threads | Everything arrives on the dispatch queue we give, one call for each address, with a "more coming" flag. |
-| Listing all service types | Android gives the type cut in the wrong place, and iOS needs the multicast entitlement. |
+| Listing all service types | Android gives the type cut in the wrong place. By Apple's TN3179 iOS needs the multicast entitlement for it. |
 | Reverse lookup, address to name | `NsdManager` has no call for it. |
 
 One run is not explained: with three hosts claiming one name, Avahi never
@@ -136,48 +136,75 @@ did not show it again.
 
    | Call | Gives |
    |---|---|
-   | `advertise({ type, port, name?, txt? })` | `Promise<Advertisement>`, when the OS has registered it |
+   | `advertise({ type, port, name?, txt?, timeoutMs? })` | `Promise<Advertisement>`, when the OS has registered it |
    | `Advertisement.name` | the name it has now |
    | `Advertisement.onRename(callback)` | a function that removes the callback |
-   | `Advertisement.close()` | `Promise<void>`, when the goodbye is handed to the OS |
-   | `browse(type)` | `Promise<Browser>` |
-   | `Browser.services` | the services that are there now |
+   | `Advertisement.closed` | a promise: resolves after `close()`, rejects when the OS ended it for good |
+   | `Advertisement.close()` | `Promise<void>`, when the goodbye is handed to the OS; a second call gives the same promise |
+   | `browse(type, { maxServices?, timeoutMs? })` | `Promise<Browser>`, when the OS listens; the services come after that |
+   | `Browser.services` | the services that are there now, sorted by name; empty at first, and after `close()` |
    | `for await (let event of browser)` | `{ kind: "found" \| "changed" \| "lost", service }` |
-   | `Browser.close()` | ends the loop |
+   | `Browser.close()` | `void`, as `Listener.close()`; it ends every loop |
 
    A `Service` is `{ name, type, host, port, addresses, txt }`. The async
    iterator is the shape of `Listener` in `flux:net`; the current set beside
-   the changes is the shape of Apple's `NWBrowser`. Rejected: an answer
-   after a timeout, as `browse` gives today, because it cannot report a
-   lost service.
+   the changes is the shape of Apple's `NWBrowser`; `closed` is the shape of
+   `WebTransport.closed` (nobody has to handle it). Without `name` the
+   device's name is used: the one Avahi and `dns_sd` use, the computer name
+   on Windows, the device name setting on Android.
+
+   **There is no event queue.** Each loop keeps what it has reported and
+   compares that with the services that are there now. So a loop starts with
+   a "found" for each service that is there, two loops do not take events
+   from each other, a slow loop gets the latest state once, and the memory
+   is bound by `maxServices`.
+
+   Rejected: an answer after a timeout, as `browse` gives today, because it
+   cannot report a lost service. Left out: a call that changes the TXT of a
+   running advertisement. Windows and Android have none, so it would be a
+   lost and a found there; an app closes and advertises again.
 4. **A service appears once it can be used**: with a port and at least one
-   address. ore keeps the state per platform, merges interfaces and removes
-   repeats. Addresses are IPv4 first; a link-local IPv6 address carries its
-   zone or is left out. A key with no value reads as `""`.
+   address. The state table below decides it. Addresses are IPv4 first; a
+   link-local IPv6 address carries its zone or is left out. A key with no
+   value reads as `""`; of two equal keys the first wins.
 5. **An app sees its own service** in its browse, as every platform reports
    it. The docs show how to leave it out by `Advertisement.name`.
 6. **Errors.** `Flux.availability("discovery")` is a new facility: "unknown"
    on Linux until Avahi answers, "unavailable" without it. A call where it
    is unavailable rejects with `NotSupportedError`, a denied permission with
-   `NotAllowedError`, a wrong type, port or TXT entry with a `TypeError`. A
-   service that dies while in use ends the loop with an error.
+   `NotAllowedError`, no answer in `timeoutMs` with `TimeoutError`, and a
+   wrong type, port, name (63 bytes) or TXT entry (255 bytes) with a
+   `TypeError`. `Flux.permission` gets no new name: no platform we target
+   has a permission for it that an app can read today.
+   When the service of the OS restarts, ore registers and browses again: the
+   services are lost and found again, and no loop ends.
 7. **The app declares its types** in package.json,
-   `solidrt.discovery: ["_mygame._tcp"]`. `sol pack` writes them to
-   `NSBonjourServices`. A call with a type that is not declared rejects on
-   every platform, so the fault shows on the desktop and not first on iOS.
-   A script with no project has no such check.
+   `solidrt.discovery: ["_mygame._tcp"]`. The way to the engine is the way of
+   `uses`: `PROJECT_KEYS` and both manifest writers, `Manifest.discovery`,
+   the payload and the go store, and a call into flux beside
+   `exclude_capability`. An isolate gets the list of its parent. In a project without the key the facility is
+   excluded, as with `"notify": false`: it reads "unavailable" and a call
+   rejects with `NotSupportedError`. A type that is not in the list rejects
+   the same way and the message names the key. A file with no project has no
+   check. `sol pack` and `sol run --ios` write the types to
+   `NSBonjourServices`. The key with `"internet": false` is a config error.
 8. **Tests.** Under `sol test` the discovery stays in the engine: an
    `advertise` is visible to a `browse` of the same test, and nothing
-   reaches the network, as `flux:notify` does it. The Avahi arm is tested
-   for real in the Linux CI job; the other arms on a device.
+   reaches the network, as `flux:notify` does it. The Linux CI job installs
+   and starts Avahi, pinned and in `TOOLCHAIN.md`, and its test fails, not
+   skips, when Avahi is absent. The other arms run on a device.
 9. **The dev server advertises `_solidrt._tcp` with `--lan` only.** TXT
    carries the project's name and the computer's name. The p2p ticket stays
-   out: whoever holds it can connect. `go/discover.rs`, `mdns-sd`, and
+   out: whoever holds it can connect. It prints the name it has, and
+   `--no-discovery` turns it off. Where discovery is unavailable the server
+   runs on and prints one line. `go/discover.rs`, `mdns-sd`, and
    `discover`, `canDiscover` and `searching` in `sol:dev` go.
 10. **The player has a "Nearby" card on its Connect screen**, above the
     manual address, on every platform, in JavaScript over `flux:discovery`.
-    It lists the servers by project and computer while the screen is open.
-    A press connects by address, as the manual card does. It never connects
+    It lists the servers by project, computer, address and port while the
+    screen is open; the names come from a peer, so they are cut to a length
+    and shown without control characters. A press connects to the address
+    that is shown, as the manual card does. It never connects
     by itself, also with one server in the list: any machine can announce
     itself under any name, and a connection runs its code. An empty list
     says to start the server with `--lan`. Where discovery is unavailable
@@ -187,8 +214,66 @@ did not show it again.
 Approved by the maintainer on 2026-12-28, with the runs on the Windows PC,
 the tablet and the Mac mini.
 
+## The state table
+
+One pure table in ore, the same for every arm. The key is the name and a
+scope: one interface and one address family.
+
+| Fact from an arm | Effect |
+|---|---|
+| seen (name, scope) | the arm starts to resolve; nothing is shown |
+| record (name, scope, host, port, addresses, TXT) | replaces the record of that scope |
+| record gone (name, scope) | removes the record; the scope stays |
+| gone (name, scope) | removes the scope |
+
+What is shown for a name follows from its records. The newest record decides
+the host and the port. A record with another host or port gives no address:
+it is an older owner of the name. A loopback record counts only when there
+is no other. No usable record means not shown. A name that starts to show is
+"found", one that stops is "lost", and any other difference is "changed".
+
+| Arm | Seen and gone | Record, and where a change comes from |
+|---|---|---|
+| Linux | `ServiceBrowser` | a `ServiceResolver` that stays open; its failure is "record gone" |
+| Windows | the PTR records of the browse batches, TTL 0 is gone | the SRV, TXT and address records of the same batches; `DnsServiceResolve` only for what a batch lacks |
+| Apple | `DNSServiceBrowse` | `DNSServiceResolve` and `DNSServiceGetAddrInfo` that stay open |
+| Android 34 and later | `discoverServices` | `registerServiceInfoCallback` |
+| Android before 34 | `discoverServices` | `resolveService` again every 15 s for each service that is shown, and at each repeated "found" |
+
+The need for this is in the probe with three hosts: Avahi never removed the
+loopback entry of a service that had lost its name, and Android 12 kept the
+port of the old owner for 12 s, until the name was gone.
+
+## Lifetime rules
+
+- **An OS callback gets an id, never a pointer.** The id is looked up in a
+  table under a lock; a late callback finds nothing and does nothing. The
+  Windows browse callback comes once more after a cancel (status 1223), and
+  Android reports "stopped" and "unregistered" after the request.
+- **Windows**: the request and its strings live until the last callback. The
+  instance of the register callback is kept for the deregistration and freed
+  after it.
+- **Apple**: one shared connection and one queue. A `DNSServiceRef` is
+  deallocated on that queue only.
+- **Android**: one resolve at a time for the whole process, with a timeout,
+  so one silent service does not stop the others. A listener is used once.
+- **The engine's session owns its advertisements and browsers.** When the
+  engine ends (a dev reload, another app in the player, an isolate that is
+  done) they are closed, so a reloaded app gets its name back. At the exit
+  of the process the OS says goodbye for us, as the kill probes showed.
+
+| Limit | Default | Knob |
+|---|---|---|
+| Services of one browser | 256 | `maxServices`; more are left out with one warning |
+| TXT of one received service | 64 entries, 8 KiB | none, internal |
+| Start of an advertise or a browse | 10 s | `timeoutMs` |
+| One resolve on Android | 5 s, then the next in the queue | none, internal |
+
 ## Not tested
 
+- A change on purpose (another port, another TXT) on Windows, Android and
+  Apple, and the owner of an address in a Windows batch. Both are probed
+  before those arms are written.
 - macOS or iOS against another platform. That needs a Mac on the same
   network as the other machines.
 - The local network permission of macOS and iOS: a program started over ssh
@@ -211,15 +296,25 @@ the tablet and the Mac mini.
 
 ## Order of work
 
-1. The contract in ore with its state table (merge, repeats, events) and its
-   unit tests, the in-engine session, and the Linux arm.
+1. ore: the contract, the state table with its tests, the in-engine session,
+   and the Linux arm.
 2. `flux:discovery`: the plugin, the types, the flux tests, the availability
-   facility, the declaration in package.json.
-3. The Windows arm, then the Android arm, each run against Linux.
+   facility, the declaration from package.json to the engine and its
+   isolates, the reference page and the guides.
+3. The change probes, then the Windows arm and the Android arm, each run
+   against Linux.
 4. The Apple arm, run on a Mac and in the iOS simulator.
-5. The dev server and the player's list; remove `forge::mdns`,
-   `hickory-proto`, `go/discover.rs` and `mdns-sd`.
-6. `sol pack`, the reference page, the guides, the permissions table.
+5. The dev server and the player's card.
+6. `sol pack` and `sol run --ios`; the permissions table (Flatpak: Avahi on
+   the system bus). The Linux CI job.
+7. The removal, when every arm has passed: `forge::mdns` and
+   `hickory-proto` (and the comment on `url` in `forge/Cargo.toml`, the doc
+   in `forge/src/net.rs`), `flux:mdns` with its types and tests,
+   `go/discover.rs` and `mdns-sd`, `DevCmd::Discover`,
+   `ConnState::Searching`, `discover` and `canDiscover` in `plugins/dev.rs`
+   and `dev.d.ts`, `searching` in the player, the exception in
+   `okf/design/platform-layering.md`, `module-feature-flags`, the index
+   pages.
 
 The hardest requirement is one meaning of found, changed and lost over four
 services that report differently. It is settled by the state table in ore:
@@ -230,7 +325,8 @@ the sequences the probes recorded.
 ## Done looks like
 
 - An app on one device advertises a service, and an app on a second device
-  sees it appear, change and disappear, on every platform we build for.
+  sees it appear, change and disappear, on every platform we build for
+  (within 15 s for a change on Android before 34).
   `avahi-browse` and `dns-sd` see the same service.
 - A rename by the OS reaches the app, and `close()` after a rename removes
   the service.
@@ -246,5 +342,14 @@ Related: [forge-network-gaps](../backlog/forge-network-gaps.md),
 [module-feature-flags](../backlog/module-feature-flags.md),
 [ios-target](../backlog/ios-target.md),
 [android-dev-server-persistence](../backlog/android-dev-server-persistence.md).
+
+## Review of the plan
+
+Reviewed on 2026-12-28 by a fresh agent (Fable), before any code: "ready
+after the listed fixes". The state table, the lifetime rules, the limits,
+the way of the declaration and the CI step are the result. It also
+found that the plan said more than the saved outputs show: the rename on
+macOS was seen (two services on one Mac, with different ports), but its
+output was not kept, so it is run again with the Apple arm.
 
 ## Findings
