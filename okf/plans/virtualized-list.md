@@ -1116,6 +1116,64 @@ a drag cost twice what it does in a plain list.
   app has no call for it, and a synthetic gesture does not belong in an
   example. The flings are in the tests.
 
+After the second review of stage B. Where one of these differs from a point
+above, this one holds.
+
+- **The rows are made from the data that has landed, outside the graph of the
+  data.** The mounted rows were a memo over the app's data. While `each` waited
+  for its next page, no row could mount, and the list scrolled into a blank
+  band. Now effects take in what has landed (the data, the header, the overscan,
+  the pinned key) as plain values, and a step makes the rows from them: ahead of
+  the layout, in each post-layout round, and at rest. The rows go to the graph
+  in a flush of their own, so a new row that waits holds back the rows and
+  nothing else. The skin reads its items from the same landed data. The first
+  rows are made in a memo in the scope of the list, so what waits or throws in
+  them is the boundary's. Gone with it: the second table for a waiting change,
+  the composed moves, the offset that was kept per table, and the flush of the
+  offset apart. Evidence: a list whose data is an async memo scrolled 1,600 px
+  during a load; it was blank after the overscan, and now it is full, in a
+  `<Loading>` and without one, for the three forms of `keyed`. Rejected: a
+  signal with a compute function for the first rows. It re-inserted nodes that
+  were freed when the first data was pending.
+- **The anchor is a row that the last frame had in view.** With none in reach,
+  it is the first row past the offset. A row in the overscan that resizes in the
+  frame that scrolls it in pushed the rows below it for a frame. Rejected: a
+  second flag for rows that were painted in the overscan. No test and no random
+  run needed it.
+- **After a batch the viewport is enough.** The rule was half of the overscan
+  after the first batch, and the viewport after the second. Evidence: 300 random
+  lists had the same number of holes (none) and fewer rounds with one rule.
+- **Each batch of a frame doubts the mean more.** `fillWindow` divides the mean
+  of the fresh rows by the square of the number of the batch. When none of the
+  mounted rows is needed any more, it counts from the offset to both sides, by
+  the mean of the fresh rows. Evidence: smooth scrolls over rows of 0 to 900 px
+  in random order. Before, holes of up to 400 px at the default overscan. Now
+  none in 90,000 frames with an overscan of 100 px or more, and 2 in 30,000 with
+  20 px. Rejected: the mean of a fixed number of neighbours (more frames at the
+  bound).
+- **The runtime says which round is the last.** `postLayout` carries it, so the
+  bound of the rounds is in one place, in lattice. The rule that needs it stays:
+  without it, a row mounted ahead of the view in the last round is painted
+  before it is measured, and pushed the whole view out for a frame.
+- **What shows the sizes is told behind the frame that measured them.** Nothing
+  is told, and nothing flushed, while nobody reads `size`, `visible` or
+  `rowBox`.
+- **A target needs no rule of its own while it is in place.** The anchor holds
+  the rows, and the target is aimed at again. The rule for it, above, had no
+  effect left.
+- **Rows that wait stand until they are out of reach.** They are made again only
+  for other data, for sizes that their table does not have, or when the scroll
+  leaves one of them behind. So a row without a `<Loading>` is created once.
+  Rows that wait can have written gaps that never came: the next step sets the
+  gap of each row that stays. When the view runs out of rows meanwhile, one
+  warning names the cause and the `<Loading>` that avoids it.
+- **A scroll that somebody asks for ends a fling.** `ScrollView` gives out a
+  handle whose `scrollTo` and `scrollBy` end the fling first, so a smooth scroll
+  glides at its own pace. It took the tween of the fling before: 295 frames for
+  a scroll that takes 30. A shift is not such a scroll, and the fling goes on.
+- **`initialState.sizes` counts for the first rows only**, and not for data that
+  fills an empty list again.
+
 ## Related
 
 - [router-per-entry-retention](../backlog/router-per-entry-retention.md):

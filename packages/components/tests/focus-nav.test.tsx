@@ -238,6 +238,29 @@ test("the focused row and the rows beside it stay mounted when they scroll away"
   expect([...probe.mounted].every(item => item >= first && item < last)).toBe(true)
 })
 
+test("a focus that moves in a row far away leaves a scroll that starts with it alone", async app => {
+  let probe = await mountFocusList(app, item => (
+    <view height={mixed(item)}>
+      {control(`left ${item}`, 10)}
+      {control(`right ${item}`, 10)}
+    </view>
+  ))
+  let nodeOf = (name: string) => [...controls].findLast(([, of]) => of === name)![0]
+  probe.list.scrollToIndex(1000, { align: "start", behavior: "instant" })
+  await app.settle()
+  setFocus(nodeOf("left 1001"))
+  await app.settle()
+  probe.list.scrollToIndex(300, { align: "start", behavior: "instant" })
+  await app.settle()
+  let { y } = app.find({ label: "left 300" }).box
+  setFocus(nodeOf("right 1001"))
+  probe.scroll.scrollBy({ y: 200 })
+  await app.settle()
+  expect(focusedName()).toBe("right 1001")
+  expect(Math.abs(app.find({ label: "left 300" }).box.y - (y - 200)) < 0.1).toBe(true)
+  setFocus(null)
+})
+
 test("the focused row stays mounted also when another row has its key", async app => {
   let list!: Virtualizer
   // Row 20 is row 10 again.

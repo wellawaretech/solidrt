@@ -574,35 +574,40 @@ for (let [change, apply] of Object.entries(changes)) {
   }
 }
 
-test("a row that takes its item as a function never sees the item of another row, nor none", async (app) => {
-  type Item = { id: number; name: string }
-  let itemsOf = (ids: number[]): Item[] => ids.map((id) => ({ id, name: `name ${id}` }))
-  let [items, setItems] = createSignal(itemsOf(numbers(12)))
-  let seen: string[] = []
-  await app.mount(() => (
-    <VirtualList each={items()} keyed={(item) => item.id} layout={{ width: WIDTH, height: VIEW }}>
-      {(item) => {
-        let { id } = untrack(item)
-        return (
-          <text>
-            {(() => {
-              let now = item() as Item | undefined
-              if (now?.id !== id) seen.push(`row ${id} saw ${now?.name}`)
-              return now?.name
-            })()}
-          </text>
-        )
-      }}
-    </VirtualList>
-  ))
-  await app.settle()
-  for (let ids of [numbers(8), numbers(12, -4), numbers(3), [5, 1, 0]]) {
-    setItems(itemsOf(ids))
+for (let how of ["by its key", "by its index"]) {
+  test(`a row ${how} never sees the item of another row, nor none`, async (app) => {
+    type Item = { id: number; name: string }
+    let itemsOf = (ids: number[]): Item[] => ids.map((id) => ({ id, name: `name ${id}` }))
+    let [items, setItems] = createSignal(itemsOf(numbers(12)))
+    let seen: string[] = []
+    let byKey = how === "by its key"
+    let row = (item: Accessor<Item>) => {
+      let { id } = untrack(item)
+      let name = () => {
+        let now = item() as Item | undefined
+        if (!now || (byKey && now.id !== id)) seen.push(`row ${id} saw ${now?.name}`)
+        return now?.name
+      }
+      return <text>{name()}</text>
+    }
+    await app.mount(() => (
+      <VirtualList
+        {...((byKey ? { keyed: (item: Item) => item.id } : { keyed: false }) as object)}
+        each={items()}
+        layout={{ width: WIDTH, height: VIEW }}
+      >
+        {row as never}
+      </VirtualList>
+    ))
     await app.settle()
-  }
-  expect(app.find({ text: "name 5" }).exists).toBe(true)
-  expect(seen).toEqual([])
-})
+    for (let ids of [numbers(8), numbers(12, -4), numbers(3), [5, 1, 0]]) {
+      setItems(itemsOf(ids))
+      await app.settle()
+    }
+    expect(app.find({ text: "name 5" }).exists).toBe(true)
+    expect(seen).toEqual([])
+  })
+}
 
 test("the rows in view removed: what follows takes their place", async (app) => {
   let [items, setItems] = createSignal(numbers(1000))
