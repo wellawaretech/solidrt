@@ -658,6 +658,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     let focused = pinnedNow
     pinnedNow = false
     if (offset === headed) return false
+    let forward = offset > headed
     headed = offset
     // Another scroll than the target's own, a finger's or the app's, takes
     // over.
@@ -669,8 +670,9 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       return false
     }
     let moved = moveTo(offset)
-    // The end is another offset once the rows there are measured.
-    if (!target && offset === along(untrack(scroll.range))) {
+    // The end is another offset once the rows there are measured. A clamp to a
+    // shorter range comes from behind it, and a finger stays on its row.
+    if (!target && forward && offset === along(untrack(scroll.range))) {
       target = atEnd()
       target.asked.push(offset)
     }
