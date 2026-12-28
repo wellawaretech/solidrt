@@ -19,7 +19,7 @@ import {
   sizeKnown,
   visibleRows,
 } from "../src/virtualizer-table.ts"
-import type { IndexRange, SizeTable, SizeTableOptions } from "../src/virtualizer-table.ts"
+import type { AnchorRow, SizeTable, SizeTableOptions } from "../src/virtualizer-table.ts"
 
 /** Numbers from 0 to 1, the same ones in every run. */
 function random(seed: number): () => number {
@@ -155,55 +155,36 @@ test("rows without a size do not mount the whole list, and the viewport comes ah
 
 // ---- The anchor ----
 
-let rows = (from: number, to: number, seen: (index: number) => boolean) =>
-  Array.from({ length: to - from }, (_, i) => ({ index: from + i, seen: seen(from + i) }))
-
-test("the anchor is the first row past the offset that an earlier frame painted", () => {
-  let table = createSizeTable({ count: 100, size: 10 })
-  let window = { start: 15, end: 30 }
+test("the anchor is the first row past the offset that the last frame showed, or else had in its overscan", () => {
+  let table = createSizeTable({ count: 100, estimatedSize: 10 })
+  type Which = (index: number) => boolean
+  let rows = (from: number, to: number, seen: Which, painted: Which = seen): AnchorRow[] =>
+    Array.from({ length: to - from }, (_, i) => {
+      let on = from + i
+      return { on, seen: seen(on), painted: painted(on) }
+    })
+  let anchor = (rows: AnchorRow[], offset = 200) => anchorRow(table, 0, offset, rows)
+  let all = () => true
+  expect(anchor(rows(15, 35, all))).toBe(20)
+  // Rows 15 to 22 are of this frame, or come into view in it: they are past the
+  // offset, and the user looks at 23 and what follows.
+  expect(anchor(rows(15, 35, (i) => i >= 23))).toBe(23)
+  expect(anchor(rows(15, 35, (i) => i >= 23).reverse())).toBe(23)
+  expect(anchor(rows(15, 35, (i) => i >= 25, all))).toBe(25)
+  // What was in view is all ahead of the offset, or there is nothing.
   expect(
-    anchorRow(
-      table,
-      0,
-      200,
-      rows(15, 30, () => true),
-      window,
+    anchor(
+      rows(
+        15,
+        35,
+        (i) => i < 18,
+        (i) => i >= 22,
+      ),
     ),
-  ).toBe(20)
-  // Rows 15 to 22 are of this frame: they are past the offset, and the user
-  // looks at 23 and what follows.
-  expect(
-    anchorRow(
-      table,
-      0,
-      200,
-      rows(15, 30, (i) => i >= 23),
-      window,
-    ),
-  ).toBe(23)
-  // The rows of an earlier frame are all ahead of the offset, or there are none.
-  expect(
-    anchorRow(
-      table,
-      0,
-      200,
-      rows(15, 30, (i) => i < 18),
-      window,
-    ),
-  ).toBe(20)
-  expect(anchorRow(table, 0, 200, [], window)).toBe(20)
-  // A row that is mounted outside the window does not count.
-  let focused = [...rows(15, 30, () => false), { index: 70, seen: true }]
-  expect(anchorRow(table, 0, 200, focused, window)).toBe(20)
-  expect(
-    anchorRow(
-      table,
-      0,
-      1000,
-      rows(15, 30, () => true),
-      window,
-    ),
-  ).toBe(-1)
+  ).toBe(22)
+  expect(anchor(rows(15, 35, (i) => i < 18))).toBe(20)
+  expect(anchor([])).toBe(20)
+  expect(anchor(rows(15, 35, all), 1000)).toBe(-1)
 })
 
 /** The shift after the sizes of some rows changed under one table. */
@@ -228,7 +209,7 @@ test("a jump to the start of a row makes that row the anchor, whatever the sizes
     for (let i = 0; i < table.count; i += 7) {
       let y = f32(12.3 + sizeBefore(table, i))
       expect([estimatedSize, i, rowPast(table, 12.3, y)]).toEqual([estimatedSize, i, i])
-      expect(anchorRow(table, 12.3, y, [], { start: 0, end: 0 })).toBe(i)
+      expect(anchorRow(table, 12.3, y, [])).toBe(i)
     }
   }
 })
@@ -321,31 +302,41 @@ test("fillWindow goes on with rows like the measured ones beside them", () => {
   let had = { start: 500, end: 504 }
   let from = 50_000
   let all = () => true
-  let grow = (needs: IndexRange, to = from + 400) => fillWindow(table, 0, had, all, needs, from, to)
+  let fill = (from: number, to: number, batch = 1) =>
+    fillWindow(table, 0, had, all, from, to - from, 0, batch)
   // 320 px left: 4 rows by the estimate, 16 by their neighbours.
-  expect(grow({ start: 500, end: 508 })).toEqual({ start: 500, end: 520 })
+  expect(fill(from, from + 400)).toEqual({ start: 500, end: 520 })
+  // The next ones of a frame leave less to the guess.
+  expect(fill(from, from + 400, 2)).toEqual({ start: 500, end: 536 })
   // At both ends, and within the list.
-  expect(fillWindow(table, 0, had, all, { start: 498, end: 505 }, 49_800, 50_100)).toEqual({
-    start: 490,
-    end: 505,
-  })
-  expect(grow({ start: 500, end: 508 }, 1e6)).toEqual({ start: 500, end: 1000 })
+  expect(fill(from - 200, from + 100)).toEqual({ start: 490, end: 505 })
+  expect(fill(from, 1e6)).toEqual({ start: 500, end: 1000 })
   // Never fewer than the estimate says.
   for (let i = 500; i < 504; i++) measureRow(table, i, 300)
-  expect(fillWindow(table, 0, had, all, { start: 500, end: 508 }, from, from + 1500)).toEqual({
-    start: 500,
-    end: 508,
-  })
-  // A row whose size is known needs no guess, and other rows are no neighbours.
+  expect(fill(from, from + 1500)).toEqual({ start: 500, end: 507 })
+  // A row whose size is known needs no guess.
   for (let i = 500; i < 504; i++) measureRow(table, i, 20)
   measureRow(table, 504, 90)
-  expect(grow({ start: 500, end: 507 })).toEqual({ start: 500, end: 507 })
-  expect(grow({ start: 504, end: 507 })).toEqual({ start: 504, end: 507 })
+  expect(fill(from, from + 400)).toEqual({ start: 500, end: 517 })
   // Rows that measured nothing: one for each pixel.
-  for (let i = 500; i < 504; i++) measureRow(table, i, 0)
   let flat = createSizeTable({ count: 1000, estimatedSize: 100 })
   for (let i = 500; i < 504; i++) measureRow(flat, i, 0)
-  expect(fillWindow(flat, 0, had, all, { start: 500, end: 508 }, from, from + 400).end).toBe(904)
+  expect(fillWindow(flat, 0, had, all, from, 400, 0, 1).end).toBe(904)
+})
+
+test("fillWindow counts rows like the measured ones also where none of them is needed", () => {
+  // Rows of 10 px where 200 were guessed: they are all ahead of the offset, or
+  // behind the view.
+  for (let had of [
+    { start: 480, end: 483 },
+    { start: 503, end: 506 },
+  ]) {
+    let table = createSizeTable({ count: 1000, estimatedSize: 200 })
+    for (let i = had.start; i < had.end; i++) measureRow(table, i, 10)
+    let offset = sizeBefore(table, 500)
+    let { start, end } = fillWindow(table, 0, had, () => true, offset, 400, 100, 1)
+    expect({ had, start, end }).toEqual({ had, start: 490, end: 550 })
+  }
 })
 
 test("fillWindow goes by the rows that this frame measured at the open end", () => {
@@ -356,9 +347,8 @@ test("fillWindow goes by the rows that this frame measured at the open end", () 
   let fresh = (index: number) => index < 502 || index >= 508
   let top = sizeBefore(table, 500)
   let bottom = sizeBefore(table, 510)
-  let needs = { start: 499, end: 511 }
   let fill = (fresh: (index: number) => boolean) =>
-    fillWindow(table, 0, had, fresh, needs, top - 120, bottom + 240)
+    fillWindow(table, 0, had, fresh, top - 120, bottom - top + 360, 0, 1)
   expect(fill(fresh)).toEqual({ start: 490, end: 530 })
   // Without one of them the mean of all there are is the best guess.
   expect(fill(() => false)).toEqual({ start: 499, end: 511 })

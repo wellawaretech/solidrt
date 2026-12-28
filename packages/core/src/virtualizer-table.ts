@@ -75,6 +75,18 @@ function checked(size: number, name: string, index?: number): number {
   return Math.fround(size)
 }
 
+/** The sizes that the app gives, each checked. */
+export function sizesOf(
+  count: number,
+  size: RowSize | undefined,
+  name: "size" | "estimatedSize",
+): RowSize | undefined {
+  if (typeof size !== "function") return size === undefined ? size : checked(size, name)
+  let sizes = new Float32Array(count)
+  for (let i = 0; i < count; i++) sizes[i] = checked(size(i), name, i)
+  return (index) => sizes[index]!
+}
+
 export function createSizeTable(options: SizeTableOptions): SizeTable {
   return rebuildSizeTable(undefined, options).table
 }
@@ -340,53 +352,73 @@ export function neededRows(
 
 /**
  * The rows to go on with when those of `had` were measured and leave a part of
- * `from` to `to` open that `needs` fills by the estimate. Rows are like their
- * neighbours (the short ones of a section, the tall ones of the next), so an
- * open end takes as many as rows of the mean of those beside it fill it with:
- * the ones that this frame measured there (`fresh`), or all of `had` without
- * one. Never fewer than `needs`, and none for rows whose size is known.
+ * the viewport and its overscan open. Rows are like their neighbours (the short
+ * ones of a section, the tall ones of the next), so the ones that come in and
+ * have no size count as rows of the mean of those beside them: the ones that
+ * this frame measured at that end (`fresh`), or all of `had` without one. When
+ * none of `had` is needed any more, they count from the offset to both sides.
+ * `batch` says which one of the frame this is: rows that came out smaller than
+ * the mean before can do so again, and the rounds of a frame are few, so the
+ * second one counts them at half of it, the third one at a third.
  */
 export function fillWindow(
   table: SizeTable,
   lead: number,
   had: IndexRange,
   fresh: (index: number) => boolean,
-  needs: IndexRange,
-  from: number,
-  to: number,
+  offset: number,
+  viewport: number,
+  overscan: number,
+  batch: number,
 ): IndexRange {
-  let { count, source } = table
-  if (needs.start >= had.end || needs.end <= had.start) return needs
-  let mean = (from: number, to: number) => {
-    if (from === to) return mean(had.start, had.end)
-    let px = sizeBefore(table, to) - sizeBefore(table, from)
-    return Math.max(MIN_ESTIMATE, px / (to - from))
+  let needs = neededRows(table, lead, offset, viewport, overscan)
+  let { start, end } = had
+  let apart = needs.start >= end || needs.end <= start
+  if (apart) start = end = rowPast(table, lead, offset)
+  let mean = ({ start, end }: IndexRange) => {
+    let px = sizeBefore(table, end) - sizeBefore(table, start)
+    return end > start ? Math.max(MIN_ESTIMATE, px / (end - start)) : table.estimate
   }
-  let { start, end } = needs
-  if (start < had.start && source[had.start - 1] === SHARED) {
-    let beside = had.start
-    while (beside < had.end && fresh(beside)) beside++
-    let open = lead + sizeBefore(table, had.start) - from
-    start = Math.min(start, Math.max(0, had.start - Math.ceil(open / mean(had.start, beside))))
+  /** The mean of the fresh rows at the end of `had` where `index` is. */
+  let beside = (index: number, by: 1 | -1) => {
+    let to = index
+    while (!apart && to >= had.start && to < had.end && fresh(to)) to += by
+    if (to === index) return mean(had)
+    return mean(by > 0 ? { start: index, end: to } : { start: to + 1, end: index + 1 })
   }
-  if (end > had.end && source[had.end] === SHARED) {
-    let beside = had.end
-    while (beside > had.start && fresh(beside - 1)) beside--
-    let open = to - lead - sizeBefore(table, had.end)
-    end = Math.max(end, Math.min(count, had.end + Math.ceil(open / mean(beside, had.end))))
+  /** Behind the rows from `index` on that fill `open` px, one per pixel at most. */
+  let fill = (index: number, by: 1 | -1, open: number, size: number) => {
+    for (let left = Math.ceil(open); open > 0 && left > 0; left--) {
+      if (index < 0 || index >= table.count) break
+      open -= table.source[index] === SHARED ? size : table.sizes[index]!
+      index += by
+    }
+    return index
   }
-  return { start, end }
+  let ahead = lead + sizeBefore(table, start) - (offset - overscan)
+  let behind = offset + viewport + overscan - (lead + sizeBefore(table, end))
+  return {
+    start: Math.min(needs.start, fill(start - 1, -1, ahead, beside(had.start, 1) / batch) + 1),
+    end: Math.max(needs.end, fill(end, 1, behind, beside(had.end - 1, -1) / batch)),
+  }
 }
 
-/** A mounted row as the anchor rule sees it: `seen` once a frame has painted it. */
-export type AnchorRow = { index: number; seen: boolean }
+/** A mounted row as the anchor rule sees it: its index, and what the last frame
+ * had of it. */
+export type AnchorRow = {
+  on: number
+  /** It was in view. */
+  seen: boolean
+  /** It was laid out in the window, in view or in the overscan. */
+  painted: boolean
+}
 
 /**
- * The row that a correction keeps in place: the first one whose end is past
- * the offset among the rows of `window` that an earlier frame painted. A row
- * that this frame mounted stands between the offset and the rows that the user
- * looks at, and one that is mounted outside the window (it has the focus) says
- * nothing about them. With no such row, the first one past the offset. -1 when
+ * The row that a correction keeps in place: the first one past the offset that
+ * was in view in the last frame, or else in its overscan. A row that this frame
+ * mounted, or that it scrolls in, can stand ahead of it, and the user has not
+ * seen that one yet. With none of them nothing has a place to keep, and it is
+ * the first row past the offset, which the others are laid out from. -1 when
  * no row is past it.
  */
 export function anchorRow(
@@ -394,16 +426,18 @@ export function anchorRow(
   lead: number,
   offset: number,
   rows: Iterable<AnchorRow>,
-  window: IndexRange,
 ): number {
   let first = rowPast(table, lead, offset)
   if (first === table.count) return -1
-  let anchor = -1
-  for (let { index, seen } of rows) {
-    if (!seen || index < first || index < window.start || index >= window.end) continue
-    if (anchor < 0 || index < anchor) anchor = index
+  let shown = Infinity
+  let known = Infinity
+  for (let { on, seen, painted } of rows) {
+    if (on < first) continue
+    if (seen && on < shown) shown = on
+    if (painted && on < known) known = on
   }
-  return anchor < 0 ? first : anchor
+  if (shown < Infinity) return shown
+  return known < Infinity ? known : first
 }
 
 /**

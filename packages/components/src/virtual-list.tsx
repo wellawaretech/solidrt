@@ -1,5 +1,6 @@
 import {
   callRef,
+  createEffect,
   createMemo,
   createSignal,
   createVirtualizer,
@@ -143,6 +144,11 @@ function Rows<T>(props: {
     void (items as unknown as Record<symbol, unknown>)[$TRACK]
     return { items, count: untrack(() => items.length) }
   })
+  // The data as the last change that landed has it: what the rows are made
+  // from, also while the next one is loading.
+  let [latest, setLatest] = createSignal<Data<T>>()
+  let landed = () => latest() ?? data()
+  createEffect(data, (now) => void setLatest(now))
 
   // The row that holds the focus stays, wherever the list is scrolled, with the
   // rows beside it: the focus navigation finds the next control from it.
@@ -190,25 +196,22 @@ function Rows<T>(props: {
   callRef(() => list.virtualizerRef, virtualizer)
 
   // The item of a row, where the row function takes it as an accessor: the row
-  // can get another one, and one that is about to go keeps the last it had.
-  type Cell = (value: { item: T }) => void
-  let cells = new Map<VirtualRow, Cell>()
-  createMemo(() => {
-    let { items } = data()
-    if (cells.size === 0) return
-    for (let row of virtualizer.rows()) {
-      untrack(() => cells.get(row)?.({ item: items[row.index] as T }))
-    }
-  })
-  let cellOf = (row: VirtualRow, first: T) => {
+  // can get another one. While the rows wait, its index is still that of the
+  // data before, and a row that is about to go has none: both keep their item.
+  let itemOf = (row: VirtualRow, first: T) => {
+    let keyed = untrack(() => list.keyed) as false | ((item: T) => unknown)
     // In an object: an item can be a function.
-    let [cell, setCell] = createSignal(
-      { item: first },
-      { ownedWrite: true, equals: (a, b) => Object.is(a.item, b.item) },
-    )
-    cells.set(row, setCell)
-    onCleanup(() => cells.delete(row))
-    return () => cell().item
+    let item = createMemo((last: { item: T } = { item: first }) => {
+      let { items, count } = landed()
+      let { index } = row
+      return untrack(() => {
+        if (index >= count) return last
+        let item = items[index]!
+        if (Object.is(item, last.item)) return last
+        return keyed && !Object.is(keyed(item), keyed(last.item)) ? last : { item }
+      })
+    })
+    return () => item().item
   }
 
   let row = (row: VirtualRow) => {
@@ -216,10 +219,10 @@ function Rows<T>(props: {
     let child = untrack(() => list.children) as AnyRow
     let keyed = untrack(() => list.keyed)
     let index = () => row.index
-    let first = untrack(() => data().items[row.index] as T)
+    let first = untrack(() => landed().items[row.index] as T)
     // Made here, as in a <For>: what it throws is the boundary's.
     let content = child(
-      keyed === undefined || keyed === true ? first : cellOf(row, first),
+      keyed === undefined || keyed === true ? first : itemOf(row, first),
       keyed === false ? untrack(index) : index,
     )
     let itemSize = () => {
@@ -249,12 +252,17 @@ function Rows<T>(props: {
     )
   }
 
+  // Until the first rows are there, also when they wait.
+  let empty = createMemo(
+    (was?: boolean) => landed().count === 0 || (was === true && virtualizer.rows().length === 0),
+  )
+
   return (
     <>
       <view flexShrink={0} flexDirection={direction} onResize={(size) => setLeading(along(size))}>
         {list.header}
       </view>
-      <Show when={data().count === 0}>{list.fallback}</Show>
+      <Show when={empty()}>{list.fallback}</Show>
       <For each={virtualizer.rows()}>{row}</For>
       <view
         flexShrink={0}

@@ -4,19 +4,23 @@
 // renders the rows and reports two events; the sums are in
 // virtualizer-table.ts.
 //
-// The window follows the painted offset, by one of two ways. An offset that the
-// view takes at once (a finger, a jump) is the painted one as soon as it is
-// written: the rows that come in are mounted in the same step, ahead of the
-// frame's layout. Where the view glides to an offset (the wheel, a fling, a
-// smooth scroll), onScroll says in the first of the frame's post-layout rounds
-// (okf/design/frame-timing.md D11) where it is, and the flush of that round
-// mounts the rows.
+// The rows are not computed in the graph of the app's data. A change of the
+// data is taken in by an effect, when it has landed, and the list takes a step:
+// ahead of a frame's layout, in each of its post-layout rounds
+// (okf/design/frame-timing.md D11), and once it is at rest. A step reads what
+// there is as plain values, and gives the rows to the graph in a flush of their
+// own. So data that is loading does not keep the list from mounting the rows of
+// the data it has, and a new row that waits holds back the rows and nothing
+// else.
 //
-// The round behind the layout of new rows has their sizes, from onResize. The
-// rows in view stay where they are for them: when a size moves the anchor, the
-// row the user looks at, the offset is shifted by as much, and when the rows
-// come out so small that they leave the window open, more are mounted, with a
-// round of their own. Sizes that do neither change nothing in the frame.
+// The step ahead of the layout has the offset of a view that takes it at once
+// (a finger, a jump). Where the view glides to an offset (the wheel, a fling, a
+// smooth scroll), onScroll says in the first round where it is. The round
+// behind the layout of new rows has their sizes, from onResize. The rows in
+// view stay where they are for them: when a size moves the anchor, the row the
+// user looks at, the offset is shifted by as much, and when the rows come out so
+// small that they leave the window open, more are mounted, with a round of
+// their own. Sizes that do neither change nothing in the frame.
 
 import {
   createEffect,
@@ -29,10 +33,12 @@ import {
 } from "@solidjs/signals"
 import type { Scroll, ScrollBehavior } from "./scroll"
 import type { ScrollOffset } from "./types"
-import { onLayout } from "./window"
+import { warnOnce } from "./warn"
+import { onBeforeRender, onLayout, requestFrame } from "./window"
 import {
   anchorRow,
   anchorShift,
+  createSizeTable,
   estimateDrifted,
   fillWindow,
   learnEstimate,
@@ -44,9 +50,16 @@ import {
   rowSize,
   sizeBefore,
   sizeKnown,
+  sizesOf,
   visibleRows,
 } from "./virtualizer-table"
-import type { IndexRange, RowMoves, RowSize, SizeTable } from "./virtualizer-table"
+import type {
+  IndexRange,
+  RowMoves,
+  RowSize,
+  SizeTable,
+  SizeTableOptions,
+} from "./virtualizer-table"
 
 export type { IndexRange }
 
@@ -163,52 +176,64 @@ const REST_MS = 200
 
 const ALIGNS = ["start", "center", "end", "nearest"]
 
-/** The data the table was made for. */
-type Data = { count: number; keys: unknown[] | undefined }
+/** What the app says of the rows: its functions are called for all of them. */
+type Data = SizeTableOptions
 
-/** The table with where its rows start: what an offset and an index refer to. */
-type Basis = {
-  data: Data
-  size: RowSize | undefined
-  estimatedSize: RowSize | undefined
+/** The data with where row 0 starts. */
+type Input = { data: Data; lead: number }
+
+/** The mounted rows with what they were made for. The table is changed in place
+ * by a measurement, and is another one for other data. */
+type View = {
+  input: Input
   table: SizeTable
-  lead: number
-  /** What brings the offset from the last basis in use to this one. */
+  window: Window
+  /** The key of a row that is mounted wherever the window is. */
+  pinned: unknown
+  /** What the space of the rows that are not mounted rests on. */
+  estimate: number
+  rows: Row[]
+  tail: number
+  /** For another input: the way there from the view on the screen. */
+  change: Change | undefined
+}
+
+/** The rows from `start` to `end`; `short` when more are to come in, one in a
+ * frame. */
+type Window = IndexRange & { short?: boolean }
+
+type Change = {
+  /** Where the rows on the screen are in the table. */
+  moves: RowMoves
+  /** The number of measurements (`sized`) that the table has. */
+  sized: number
+  /** What keeps the rows on the screen in place. */
   shift: number
   /** The rows in view are gone, and the list ends before their place does. */
   pastEnd: boolean
-  /** The basis this one replaces, until it is in use, and where its rows went. */
-  from: Basis | undefined
-  moves: RowMoves
-  /** Where the rows of the last basis in use went, over all changes since. */
-  movesInUse: RowMoves
-  /** The frame of the first change that is not in use. */
-  since: number
 }
 
 const UNMOVED: RowMoves = { to: (index) => index, some: true }
 
-/** What is known of a row in the tree: its index in the basis in use, and
- * `seen` once a frame has painted it in the window: one that is only pinned
- * says nothing about what the user looks at. */
-type MountedRow = { index: number; size: number | undefined; seen: boolean }
-
-// Written by the memo that says which rows are mounted.
-const FROM_MEMO = { ownedWrite: true }
-
 class Row implements VirtualRow {
-  readonly tree: MountedRow
+  /** Its index in the table on the screen, -1 while it is not there. */
+  on = -1
+  size: number | undefined
+  /** What the last frame had of it (AnchorRow). */
+  seen = false
+  painted = false
   private readonly indexSignal
   private readonly gapSignal
 
+  /** `at` and `space` are the index and the gap ahead of the signals, which
+   * wait with the rows. */
   constructor(
-    index: number,
+    public at: number,
     readonly key: unknown,
-    gap: number,
+    private space: number,
   ) {
-    this.tree = { index, size: undefined, seen: false }
-    this.indexSignal = createSignal(index, FROM_MEMO)
-    this.gapSignal = createSignal(gap, FROM_MEMO)
+    this.indexSignal = createSignal(at)
+    this.gapSignal = createSignal(space)
   }
 
   get index() {
@@ -220,8 +245,8 @@ class Row implements VirtualRow {
   }
 
   move(index: number, gap: number) {
-    this.indexSignal[1](index)
-    this.gapSignal[1](gap)
+    if (index !== this.at) this.indexSignal[1]((this.at = index))
+    if (gap !== this.space) this.gapSignal[1]((this.space = gap))
   }
 }
 
@@ -236,7 +261,7 @@ type Target = {
   /** The offsets it asked for: another one in the scroller is not its own. */
   asked: number[]
   /** Asked for and not aimed at yet: the index is of the data that this step
-   * writes, which the basis in use may not have. */
+   * writes, which may not be on the screen. */
   fresh: boolean
 }
 
@@ -247,11 +272,24 @@ class RepeatedKey {
 
 let ownKey = (key: unknown) => (key instanceof RepeatedKey ? key.key : key)
 
-/** Where a row starts, as the runtime holds an offset. */
-let startOf = ({ table, lead }: Basis, index: number) =>
-  Math.fround(lead + sizeBefore(table, index))
-
 let sameRange = (a: IndexRange, b: IndexRange) => a.start === b.start && a.end === b.end
+
+/** Something that changed for whoever reads it reactively: written only while
+ * somebody does. */
+function createNews() {
+  let read = false
+  let [news, setNews] = createSignal(0, { unobserved: () => void (read = false) })
+  return {
+    track: () => {
+      if (!getObserver()) return
+      read = true
+      news()
+    },
+    tell: () => {
+      if (read) setNews((n) => n + 1)
+    },
+  }
+}
 
 /**
  * Mounts only the rows of a list that its scroller needs. `scroll` is the
@@ -268,73 +306,17 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   let horizontal = options.axis === "horizontal"
   let along = (at: ScrollOffset) => (horizontal ? at.x : at.y)
   let offsetOf = (at: number) => (horizontal ? { x: at } : { y: at })
+  let heading = () => along(untrack(scroll.offset))
+  let position = () => along(untrack(scroll.position))
   let viewport = () => {
-    let { width, height } = scroll.viewportSize()
+    let { width, height } = untrack(scroll.viewportSize)
     return horizontal ? width : height
   }
-  let leading = () => options.leading?.() ?? 0
-  let trailing = () => options.trailing?.() ?? 0
-  let overscan = () => {
-    let px = options.overscan?.() ?? DEFAULT_OVERSCAN
-    if (!(px >= 0 && Number.isFinite(px))) {
-      throw new RangeError(`overscan must be a finite number, zero or more, got ${px}`)
-    }
-    return px
-  }
+  let trailing = () => untrack(() => options.trailing?.() ?? 0)
 
-  let initial = options.initialState
-  // The offset the list is painted at and the basis it refers to. The signal
-  // is for the memos, the fields for code that wrote it in the same step.
-  let at = initial?.offset ?? 0
-  let inUse: Basis | undefined
-  // The last one that was made: not in use yet while a change of the data
-  // waits.
-  let made: Basis | undefined
-  let placedIn: Basis | undefined
-  let [place, setPlace] = createSignal<{ at: number; basis: Basis | undefined }>(
-    { at, basis: undefined },
-    { ownedWrite: true },
-  )
-  let moveTo = (offset: number) => {
-    if (offset === at && placedIn === inUse) return
-    moving ||= offset !== at
-    at = offset
-    placedIn = inUse
-    setPlace({ at, basis: inUse })
-  }
-  // The table is changed in place by a measurement: `measured` says so. The
-  // rows not mounted keep their sizes then, so the space that they take is
-  // another one only when the estimate is: `learned` says that.
-  let [measured, setMeasured] = createSignal(0, { ownedWrite: true })
-  let tableChanged = () => setMeasured((n) => n + 1)
-  // Asks for a window for the sizes of now: all of it, or what a frame in
-  // which the list moves takes.
-  let [asked, ask] = createSignal<{ whole: boolean }>({ whole: true }, { ownedWrite: true })
-  let [learned, setLearned] = createSignal(0, { ownedWrite: true })
-  let learn = (table: SizeTable) => {
-    learnEstimate(table)
-    setLearned((n) => n + 1)
-  }
+  // ---- What the app says ----
 
-  // The rows in the tree, by the key they go by.
-  let inTree = new Map<unknown, MountedRow>()
-  let inWindow: IndexRange = { start: 0, end: 0 }
-  // Whether a frame has painted the list: until then there is nothing to keep
-  // in place.
-  let painted = false
-  let frames = 0
-  // How many rounds of this frame measured rows.
-  let batches = 0
-  let round = 0
-  // The rows it measured, by the index in the basis in use.
-  let measuredNow = new Set<number>()
-  // Whether the offset moved in it.
-  let moving = false
-  let target: Target | undefined
-
-  // ---- What there is ----
-
-  let data = createMemo<Data>(() => {
+  let known = createMemo(() => {
     let count = options.count()
     if (!(Number.isInteger(count) && count >= 0)) {
       throw new RangeError(`count must be a whole number, zero or more, got ${count}`)
@@ -349,398 +331,475 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     }
     return { count, keys }
   })
+  let data = createMemo<Data>(() => {
+    let { count, keys } = known()
+    let { size, estimatedSize } = options
+    return untrack(() => ({
+      count,
+      keys,
+      size: sizesOf(count, size, "size"),
+      estimatedSize: sizesOf(count, estimatedSize, "estimatedSize"),
+    }))
+  })
+  let given = createMemo<Input>(() => ({ data: data(), lead: options.leading?.() ?? 0 }))
+  let overscan = createMemo(() => {
+    let px = options.overscan?.() ?? DEFAULT_OVERSCAN
+    if (!(px >= 0 && Number.isFinite(px))) {
+      throw new RangeError(`overscan must be a finite number, zero or more, got ${px}`)
+    }
+    return px
+  })
+  // Another object each time that the app says which row is pinned, the one it
+  // was too.
+  let pin = createMemo(() => ({ key: options.pinned?.() }))
+
+  // ---- What there is ----
+
+  let initial = options.initialState
+  let recalled = false
+  let restored = !initial || initial.offset <= 0
+  // As the last change that landed has them.
+  let input!: Input
+  let ahead = 0
+  let pinned: unknown
+  let pinnedNow = false
+  // The offset the list is painted at, in the content on the screen.
+  let at = initial?.offset ?? 0
+  // The offset the scroller was last seen to head for.
+  let headed = 0
+  // Whether the painted offset moved since the last frame.
+  let moving = false
+  let target: Target | undefined
+
+  // The rows that are on the screen, and the last ones that were made: others
+  // while one of them waits.
+  let shown: View | undefined
+  let made: View | undefined
+  let byKey = new Map<unknown, Row>()
+  let reported = new Map<Row, number>()
+  let sized = 0
+
+  // Whether a frame has painted the list: until then there is nothing to keep
+  // in place.
+  let painted = false
+  let round = 0
+  // How many rounds of this frame measured rows, and the rows they measured, by
+  // their index on the screen.
+  let batches = 0
+  let measuredNow = new Set<number>()
+  // Whether the row of a list that moves came in, one in a frame.
+  let cameIn = false
+
+  // For what only an app reads: the painted offset, and the rows with their
+  // sizes.
+  let place = createNews()
+  let sizes = createNews()
+  let toldAt = at
+
+  // ---- The table ----
 
   /** Gives the first rows the sizes they had when the state was taken. */
-  let recall = (table: SizeTable, keys: unknown[] | undefined) => {
-    if (!initial || initial.sizes.size === 0) return
+  let recall = (table: SizeTable) => {
+    if (recalled || !initial || initial.sizes.size === 0) return
     for (let i = 0; i < table.count; i++) {
-      let known = initial.sizes.get(keys ? keys[i] : i)
+      let known = initial.sizes.get(table.keys ? table.keys[i] : i)
       if (known !== undefined) measureRow(table, i, known)
     }
     learnEstimate(table)
   }
 
-  // Made anew for changed data and never changed by a memo, so that a change
-  // that is computed ahead and held back leaves the one in use alone.
-  let basis = createMemo<Basis>((from) => {
-    let now = data()
-    let lead = leading()
-    let { size, estimatedSize } = options
-    let { count, keys } = now
-    if (!from) {
-      let { table } = untrack(() =>
-        rebuildSizeTable(undefined, { count, keys, size, estimatedSize }),
-      )
-      recall(table, keys)
-      let still = {
-        shift: 0,
-        pastEnd: false,
-        from,
-        moves: UNMOVED,
-        movesInUse: UNMOVED,
-        since: frames,
+  /** The table for the input, from the one on the screen. */
+  let rebuild = ({ input: was, table: old, rows }: View): { table: SizeTable; moves: RowMoves } => {
+    let { data } = input
+    if (data === was.data) return { table: old, moves: UNMOVED }
+    let next = rebuildSizeTable(old, data)
+    let { table, moves } = next
+    // The sizes that the app gave are not measured ones; the rows that keep
+    // theirs do not report it again.
+    if (old.fixed && !table.fixed) {
+      for (let { on, size } of rows) {
+        let index = moves.to(on)
+        if (index >= 0 && size !== undefined) measureRow(table, index, size)
       }
-      return (made = { data: now, size, estimatedSize, table, lead, ...still })
+      learnEstimate(table)
     }
-    let { table, moves } = from
-    if (now !== from.data || size !== from.size || estimatedSize !== from.estimatedSize) {
-      let next = untrack(() => rebuildSizeTable(from.table, { count, keys, size, estimatedSize }))
-      table = next.table
-      moves = next.moves
-      if (from.table.count === 0) recall(table, keys)
-    } else moves = UNMOVED
-    let shift = 0
-    let movesInUse = moves
-    let since = frames
-    if (from !== inUse) {
-      since = from.since
-      let { movesInUse: before } = from
-      shift = from.shift
-      movesInUse = {
-        to: (index) => {
-          let then = before.to(index)
-          return then < 0 ? then : moves.to(then)
-        },
-        some: before.some && moves.some,
-      }
-    }
-    let next = { data: now, size, estimatedSize, table, lead, shift, pastEnd: false }
-    if (painted) keepInPlace(from, next, moves)
-    return (made = { ...next, from, moves, movesInUse, since })
-  })
-
-  /** Adds to the shift of a basis what keeps the rows in place. */
-  let keepInPlace = (
-    from: Basis,
-    to: Pick<Basis, "table" | "lead" | "shift" | "pastEnd">,
-    moves: RowMoves,
-  ) => {
-    let offset = at + to.shift
-    // What is ahead of the rows moves them only while it is out of view: a
-    // header that grows under the user's eyes is not pushed away.
-    let ahead = offset > 0 && offset >= from.lead ? to.lead - from.lead : 0
-    let replaced = to.table !== from.table
-    if (!replaced && ahead === 0) return
-    // The rows in the tree are those of the basis in use.
-    let known = from === inUse ? inTree.values() : []
-    let anchor = anchorRow(from.table, from.lead, offset, known, inWindow)
-    let was = anchor < 0 ? 0 : from.lead + sizeBefore(from.table, anchor)
-    let by = replaced ? ahead + anchorShift(from.table, to.table, moves, anchor) : ahead
-    to.shift += Math.fround(was + by) - Math.fround(was)
-    if (anchor < 0 || moves.to(anchor) >= 0) return
-    // The rows in view are gone, and nothing on the screen says where to stay.
-    let content = to.lead + sizeBefore(to.table, to.table.count) + untrack(trailing)
-    let end = Math.max(0, content - untrack(viewport))
-    to.pastEnd = at + to.shift > end
+    if (old.count === 0) recall(table)
+    return next
   }
 
-  // ---- What of it is mounted ----
+  /** Has a change bring the offset to where the rows on the screen stay in
+   * place. */
+  let keepInPlace = (change: Change, to: SizeTable) => {
+    change.shift = 0
+    change.pastEnd = false
+    if (!painted) return
+    let { table, input: was, rows } = shown!
+    // What is ahead of the rows moves them only while it is out of view: a
+    // header that grows under the user's eyes is not pushed away.
+    let before = at > 0 && at >= was.lead ? input.lead - was.lead : 0
+    if (to === table && before === 0) return
+    let anchor = anchorRow(table, was.lead, at, rows)
+    let from = anchor < 0 ? 0 : was.lead + sizeBefore(table, anchor)
+    let by = to === table ? before : before + anchorShift(table, to, change.moves, anchor)
+    change.shift = Math.fround(from + by) - Math.fround(from)
+    if (anchor < 0 || change.moves.to(anchor) >= 0) return
+    // The rows in view are gone, and nothing on the screen says where to stay.
+    let content = input.lead + sizeBefore(to, to.count) + trailing()
+    change.pastEnd = at + change.shift > Math.max(0, content - viewport())
+  }
+
+  // ---- The window ----
 
   /** Whether the rows of `had` are enough for this frame, once some of them
    * were measured. */
-  let covered = ({ table, lead }: Basis, had: IndexRange, offset: number) => {
+  let covered = ({ table, input: { lead } }: View, had: IndexRange, offset: number) => {
     let covers = (px: number) => {
       let least = neededRows(table, lead, offset, viewport(), px)
       return had.start <= least.start && had.end >= least.end
     }
-    return covers(overscan() * OVERSCAN_KEPT) || (batches > 1 && covers(0))
+    return covers(ahead * OVERSCAN_KEPT) || (batches > 1 && covers(0))
   }
 
-  /** The painted offset in the content of a basis. The signal can wait with a
-   * change of the data, where a read outside of tracking wants it as it is. */
-  let offsetIn = (now: Basis) => {
-    let { at: offset, basis } = getObserver() ? place() : { at, basis: placedIn }
-    return basis === now ? offset : offset + now.shift
-  }
-  /** The mounted rows; `short` when more are to come in, one in a frame. */
-  type Window = IndexRange & { short?: boolean }
-
-  /** The rows to mount for the offset; `old` says which ones are, and `whole`
-   * whether all that are missing come in at once. */
-  let nextWindow = (now: Basis, old: Rows | undefined, whole: boolean): Window => {
-    let { table, lead } = now
-    let offset = offsetIn(now)
+  /** The rows to mount for the offset, where those of `old` are. */
+  let nextWindow = (old: View, offset: number): Window => {
+    let {
+      table,
+      input: { lead },
+      window: had,
+    } = old
     let room = viewport()
-    let ahead = overscan()
-    let needs = neededRows(table, lead, offset, room, ahead)
-    if (old?.basis !== now) return needs
-    let had = old.window
     if (batches > 0) {
       // In a round that measured rows; the frame that follows does the rest.
-      if (covered(now, had, offset)) return had
+      if (covered(old, had, offset)) return had
       let fresh = (index: number) => measuredNow.has(index)
-      let next = fillWindow(table, lead, had, fresh, needs, offset - ahead, offset + room + ahead)
+      let next = fillWindow(table, lead, had, fresh, offset, room, ahead, batches)
       // A row of another size than its estimate would push the others away, and
       // no round is left to bring them back.
       if (round === LAST_ROUND) next.start = Math.max(next.start, had.start)
       return next
     }
+    let needs = neededRows(table, lead, offset, room, ahead)
     let apart = needs.start >= had.end || needs.end <= had.start
-    let few = needs.start >= had.start - 1 && needs.end <= had.end + 1
-    if (whole || apart || few) return needs
+    let more = cameIn ? 0 : 1
+    let few = needs.start >= had.start - more && needs.end <= had.end + more
+    if (!moving || apart || few) return needs
     let least = neededRows(table, lead, offset, room, ahead * OVERSCAN_KEPT)
     return {
-      start: Math.max(needs.start, Math.min(least.start, had.start - 1)),
-      end: Math.min(needs.end, Math.max(least.end, had.end + 1)),
+      start: Math.max(needs.start, Math.min(least.start, had.start - more)),
+      end: Math.min(needs.end, Math.max(least.end, had.end + more)),
       short: true,
     }
   }
 
-  // Looked up once for a key and the data: the rows change in every frame.
-  let pinnedIndex = createMemo(() => {
-    let key = ownKey(options.pinned?.())
-    let { count, keys } = data()
-    if (key === undefined) return -1
-    if (keys) return keys.indexOf(key)
-    let index = key as number
-    return Number.isInteger(index) && index >= 0 && index < count ? index : -1
-  })
-  type Rows = {
-    basis: Basis
-    window: Window
-    /** The key of a row that is mounted wherever the window is. */
-    pinned: unknown
-    /** Which estimate the space of the other rows rests on. */
-    learned: number
-    rows: Row[]
-    /** Of the rows, one for one; those of the window when it is left out. */
-    indexes: number[] | undefined
-    tail: number
-    asked: { whole: boolean }
-  }
+  // ---- The rows ----
 
-  /** Gives a row that comes in beside `rows` its key. */
-  let keyBeside = (rows: (Row | undefined)[], { data: { keys } }: Basis) => {
-    let taken: Set<unknown> | undefined
-    return (index: number): unknown => {
-      if (!keys) return index
-      taken ??= new Set(rows.map((row) => row?.key))
-      let key = keys[index]
-      if (taken.has(key)) key = new RepeatedKey(key)
-      taken.add(key)
-      return key
+  /** A row that comes in beside those of `kept`. One that is on the screen, or
+   * waits to be, is that row; a key that is taken is told apart. */
+  let enter = (index: number, gap: number, kept: (Row | undefined)[], came: Row[]): Row => {
+    let { keys } = input.data
+    let key = keys ? keys[index] : index
+    let row = byKey.get(key)
+    if (row && (kept.includes(row) || came.includes(row))) {
+      row = undefined
+      key = new RepeatedKey(key)
     }
+    if (row) row.move(index, gap)
+    else byKey.set(key, (row = new Row(index, key, gap)))
+    came.push(row)
+    return row
   }
 
   /** The rows of a window that overlaps the last one, the usual step of a
    * scroll: some come in at one end, and some go at the other. */
-  let slide = (old: Rows, now: Basis, { start, end }: IndexRange): Row[] => {
-    let was = old.window
+  let slide = (
+    table: SizeTable,
+    { window: was, rows }: View,
+    { start, end }: IndexRange,
+  ): Row[] => {
     let from = Math.max(start, was.start)
     let to = Math.min(end, was.end)
-    let kept = old.rows.slice(from - was.start, to - was.start)
-    let newKey = keyBeside(kept, now)
+    let kept = rows.slice(from - was.start, to - was.start)
+    let came: Row[] = []
     // Only the first row of all has a gap ahead of it.
-    let gap = sizeBefore(now.table, start)
+    let gap = sizeBefore(table, start)
     kept[0]!.move(from, from === start ? gap : 0)
-    for (let i = to; i < end; i++) kept.push(new Row(i, newKey(i), 0))
-    if (from === start) return kept
-    let ahead: Row[] = []
-    for (let i = start; i < from; i++) ahead.push(new Row(i, newKey(i), i === start ? gap : 0))
-    return ahead.concat(kept)
+    for (let i = start; i < from; i++) enter(i, i === start ? gap : 0, kept, came)
+    let first = came.length
+    for (let i = to; i < end; i++) enter(i, 0, kept, came)
+    return came.slice(0, first).concat(kept, came.slice(first))
   }
 
-  /** The rows that were mounted, by the index they have in `now`. */
-  let stayed = ({ basis: was, window, rows, indexes }: Rows, now: Basis): Map<number, Row> => {
-    let { count, keys } = now.data
-    let stay = new Map<number, Row>()
-    for (let i = 0; i < rows.length; i++) {
-      let index = indexes ? indexes[i]! : window.start + i
-      if (was === now.from) index = now.moves.to(index)
-      else if (was !== now && keys) index = keys.indexOf(ownKey(rows[i]!.key))
-      if (index >= 0 && index < count && !stay.has(index)) stay.set(index, rows[i]!)
+  let pinnedAt = { data: undefined as Data | undefined, key: undefined as unknown, index: -1 }
+  /** The index of the pinned row, looked up once for a key and the data. */
+  let pinnedIndex = (): number => {
+    let key = ownKey(pinned)
+    let { data } = input
+    if (pinnedAt.data !== data || pinnedAt.key !== key) {
+      let index = data.keys ? data.keys.indexOf(key) : (key as number)
+      if (!(Number.isInteger(index) && index >= 0 && index < data.count)) index = -1
+      pinnedAt = { data, key, index }
     }
-    return stay
+    return pinnedAt.index
   }
 
-  /** The rows of any window, for changed data and with a pinned row. */
-  let gather = (
-    old: Rows | undefined,
-    now: Basis,
-    window: IndexRange,
-    pinned: unknown,
-  ): { rows: Row[]; indexes: number[] } => {
-    let { table } = now
-    let { count } = now.data
-    let { start, end } = window
-    let stay = old ? stayed(old, now) : new Map<number, Row>()
-    let pin = pinned === undefined ? -1 : pinnedIndex()
-    if (pinned !== undefined) for (let [index, { key }] of stay) if (key === pinned) pin = index
-
+  /** The rows of any window, for changed data and with a pinned row. `there`
+   * has the ones that are mounted, by their index. */
+  let gather = (table: SizeTable, there: Map<number, Row>, { start, end }: IndexRange): Row[] => {
+    let index = pinned === undefined ? -1 : pinnedIndex()
+    if (pinned !== undefined) for (let [i, { key }] of there) if (key === pinned) index = i
     let indexes: number[] = []
     let pinnedRows = (from: number, to: number) => {
-      if (pin < 0) return
-      for (let i = Math.max(from, pin - 1); i < Math.min(to, pin + 2); i++) indexes.push(i)
+      if (index < 0) return
+      for (let i = Math.max(from, index - 1); i < Math.min(to, index + 2); i++) indexes.push(i)
     }
     pinnedRows(0, start)
     for (let i = start; i < end; i++) indexes.push(i)
-    pinnedRows(end, count)
-
-    let next = indexes.map((index) => stay.get(index))
-    let newKey = keyBeside(next, now)
+    pinnedRows(end, table.count)
+    let kept = indexes.map((i) => there.get(i))
+    let came: Row[] = []
     let last = 0
-    let rows = next.map((row, i) => {
-      let index = indexes[i]!
-      let gap = index === last ? 0 : sizeBefore(table, index) - sizeBefore(table, last)
-      last = index + 1
-      if (!row) return new Row(index, newKey(index), gap)
-      row.move(index, gap)
+    return kept.map((row, k) => {
+      let i = indexes[k]!
+      let gap = i === last ? 0 : sizeBefore(table, i) - sizeBefore(table, last)
+      last = i + 1
+      if (!row) return enter(i, gap, kept, came)
+      row.move(i, gap)
       return row
     })
-    return { rows, indexes }
   }
 
-  // One memo for the window and its rows, and nothing behind it runs for an
-  // offset that brings no row in: this is what a scroll costs in every frame.
-  let rows = createMemo<Rows>((old) => {
-    let wish = asked()
-    let estimate = learned()
-    let now = basis()
-    let { table } = now
-    // A scroll takes a part; another viewport or overscan takes all.
-    let window = nextWindow(now, old, wish === old?.asked ? !moving : wish.whole)
-    let pinned = options.pinned?.()
-    let same = old?.basis === now && old.pinned === pinned
-    if (same && old!.learned === estimate && sameRange(old!.window, window)) {
-      return wish === old!.asked ? old! : { ...old!, asked: wish }
-    }
-    let { start, end } = window
-    let slides = same && pinned === undefined && start < old!.window.end && end > old!.window.start
-    let { rows, indexes } = slides
-      ? { rows: slide(old!, now, window), indexes: undefined }
-      : gather(old, now, window, pinned)
-    let was = old?.rows
-    if (was?.length === rows.length && rows.every((row, i) => row === was[i])) rows = was
-    let last = indexes ? (indexes.at(-1) ?? -1) + 1 : end
-    let tail = last === table.count ? 0 : sizeBefore(table, table.count) - sizeBefore(table, last)
-    return { basis: now, window, pinned, learned: estimate, rows, indexes, tail, asked: wish }
+  let viewOf = (table: SizeTable, window: Window, rows: Row[], change?: Change): View => {
+    let last = rows.length === 0 ? 0 : rows.at(-1)!.at + 1
+    let { count, estimate } = table
+    let tail = last === count ? 0 : sizeBefore(table, count) - sizeBefore(table, last)
+    return { input, table, window, pinned, estimate, rows, tail, change }
+  }
+
+  /** The first rows: with the scope that the list is made in, as a `<For>` has
+   * them, so that what waits or throws in them is the boundary's. */
+  let first = (): View => {
+    input = given()
+    ahead = overscan()
+    pinned = untrack(pin).key
+    let table = createSizeTable(input.data)
+    recall(table)
+    let window = neededRows(table, input.lead, at, viewport(), ahead)
+    return (made = viewOf(table, window, gather(table, new Map(), window)))
+  }
+  let start = createMemo((was?: View) => (was && shown ? was : first()))
+  // Once they are on the screen, nothing that the app writes makes them wait.
+  let [latest, setView] = createSignal<View>()
+  let view = () => latest() ?? start()
+  let rowList = createMemo(() => view().rows)
+
+  // What throws in them is the boundary's too.
+  let error = (error: unknown) => {
+    throw error
+  }
+  createEffect(given, {
+    effect: (now) => {
+      if (now === input) return
+      input = now
+      requestFrame()
+    },
+    error,
   })
-  let rowList = createMemo(() => rows().rows)
-  // What only an app reads: a memo once something tracks it. A read outside of
-  // that computes, as a memo without a value has none to give while a change of
-  // the data waits.
-  let whenRead = <T>(compute: () => T, equals?: (a: T, b: T) => boolean) => {
-    let memo = createMemo(compute, equals ? { equals, lazy: true } : { lazy: true })
-    return () => (getObserver() ? memo() : untrack(compute))
-  }
-  let mounted = whenRead<IndexRange>(() => {
-    let { start, end } = rows().window
-    return { start, end }
-  }, sameRange)
-  let visible = whenRead<IndexRange>(() => {
-    measured()
-    let { basis: now, window } = rows()
-    let { start, end } = visibleRows(now.table, now.lead, offsetIn(now), viewport())
-    return { start, end: Math.max(start, Math.min(end, window.end)) }
-  }, sameRange)
-  let size = whenRead(() => {
-    measured()
-    let { table } = basis()
-    return sizeBefore(table, table.count)
+  createEffect(overscan, {
+    effect: (now) => {
+      if (now === ahead) return
+      ahead = now
+      requestFrame()
+    },
+    error,
   })
+  createEffect(
+    pin,
+    (now) => {
+      pinned = now.key
+      pinnedNow = true
+      requestFrame()
+    },
+    { defer: true },
+  )
 
-  // ---- Taking it into use ----
-
-  /** Brings a basis up to date that takes the place of the one in use. The rows
-   * can have been measured since it was made: a change of the data waits while
-   * a new row does, and sizes that the app gives are not measured ones. Answers
-   * whether that changes which rows are to be mounted. */
-  let bringUp = (next: Basis, rows: Row[], indexOf: (at: number) => number): boolean => {
-    let { table } = next
-    let late = false
-    for (let i = 0; i < rows.length; i++) {
-      let { size } = rows[i]!.tree
-      if (size !== undefined && measureRow(table, indexOf(i), size)) late = true
+  /** Makes the rows for what there is now, where they are other ones. */
+  let compose = () => {
+    let old = made!
+    let { table, change } = old
+    if (old === shown) change = undefined
+    let other = input !== old.input || (change !== undefined && change.sized !== sized)
+    if (other) {
+      let next = rebuild(shown!)
+      table = next.table
+      // Rows that go by their index are others than those that go by a key.
+      if (!table.keys !== !old.table.keys) byKey = new Map()
+      change = { moves: next.moves, sized, shift: 0, pastEnd: false }
     }
-    if (late && table.learns && !table.learned) learn(table)
-    // Else the shift is right: it goes by the offset ahead of a scroll that
-    // the step of the change made too.
-    let waited = next.since !== frames
-    if (!inUse || !painted || !(late || waited)) return late
-    next.shift = 0
-    next.pastEnd = false
-    keepInPlace(inUse, next, next.movesInUse)
-    return true
-  }
-
-  let listed: Row[] | undefined
-  createEffect(rows, ({ basis: next, window, rows, indexes }) => {
-    if (window.short) atRest()
-    let indexOf = (i: number) => (indexes ? indexes[i]! : window.start + i)
-    // Ahead of the new indexes: it goes by where the rows are on the screen.
-    let stale = next !== inUse && bringUp(next, rows, indexOf)
-    inWindow = window
-    if (rows !== listed || next !== inUse) {
-      listed = rows
-      inTree = new Map()
-      for (let i = 0; i < rows.length; i++) {
-        let { key, tree } = rows[i]!
-        tree.index = indexOf(i)
-        inTree.set(key, tree)
+    if (change) keepInPlace(change, table)
+    let offset = at + (change?.shift ?? 0)
+    let window: Window = other
+      ? neededRows(table, input.lead, offset, viewport(), ahead)
+      : nextWindow(old, offset)
+    let same = !other && pinned === old.pinned
+    if (same && table.estimate === old.estimate && sameRange(window, old.window)) return
+    let rows: Row[]
+    let { start, end } = old.window
+    if (same && pinned === undefined && window.start < end && window.end > start) {
+      rows = slide(table, old, window)
+    } else {
+      let there = new Map<number, Row>()
+      for (let row of other ? shown!.rows : old.rows) {
+        let index = other ? change!.moves.to(row.on) : row.at
+        if (index >= 0) there.set(index, row)
       }
+      rows = gather(table, there, window)
     }
-    if (next === inUse) return
+    // Rows that waited, and are not wanted any more.
+    if (old !== shown) for (let row of old.rows) if (row.on < 0 && !rows.includes(row)) drop(row)
+    if (rows.length === old.rows.length && rows.every((row, i) => row === old.rows[i])) {
+      rows = old.rows
+    }
+    made = viewOf(table, window, rows, change)
+    if (window.short) {
+      cameIn = true
+      atRest()
+    }
+    setView(made)
+    flush()
+  }
+
+  let drop = (row: Row) => {
+    if (byKey.get(row.key) === row) byKey.delete(row.key)
+  }
+
+  // The rows are on the screen: at once, or when the last one that waited has
+  // what it waited for.
+  createEffect(view, (now) => {
+    let was = shown
+    if (!was) setView(now)
+    // For what is in view by now.
+    if (was && now.input !== was.input) keepInPlace(now.change!, now.table)
+    shown = now
+    if (was?.rows !== now.rows || was.table !== now.table) {
+      for (let row of was?.rows ?? []) row.on = -1
+      for (let row of now.rows) row.on = row.at
+      for (let row of was?.rows ?? []) if (row.on < 0) drop(row)
+    }
+    sizes.tell()
+    recalled ||= now.table.count > 0
+    if (!was || now.input === was.input) return
     measuredNow.clear()
-    let rowsBefore = inUse?.table.count ?? 0
-    let heading = along(untrack(scroll.offset))
-    inUse = next
-    if (next.shift !== 0) {
-      scroll.shiftBy(offsetOf(next.shift))
-      moveTo(along(untrack(scroll.position)))
-    } else moveTo(at)
-    if (stale) {
-      tableChanged()
-      ask({ whole: true })
+    let { shift, pastEnd, moves } = now.change!
+    let to = heading()
+    if (shift !== 0) {
+      scroll.shiftBy(offsetOf(shift))
+      placeAt(position())
     }
     if (target && !target.fresh && target.index < Infinity) {
-      let row = Math.min(target.index, rowsBefore - 1)
-      target.index = row < 0 ? row : next.movesInUse.to(row)
+      let row = Math.min(target.index, was.table.count - 1)
+      target.index = row < 0 ? row : moves.to(row)
       if (target.index < 0) target = undefined
     }
     // As the scroller clamps to a shorter range, and until the rows at the end
     // have their sizes.
-    if (next.pastEnd && !target && next.table.count > 0) target = atEnd()
-    next.from = undefined
+    if (pastEnd && !target && now.table.count > 0) target = atEnd()
     // The shift is in the scroller, and not in what it tells before the flush.
-    aim(heading + next.shift)
+    aim(to + shift)
   })
 
-  // The offset a list starts from can be set once a layout has put its rows
-  // in the scroller, which knows its range from then on.
-  let [laidOut, setLaidOut] = createSignal(false, { ownedWrite: true })
-  let restored = !initial || initial.offset <= 0
-  createEffect(
-    () => laidOut() && viewport() > 0,
-    (ready) => {
-      if (!ready || restored) return
-      restored = true
-      scroll.scrollTo({ ...offsetOf(initial!.offset), behavior: "instant" })
-    },
-  )
+  // ---- The offset ----
+
+  /** The offset that the list is painted at from now on. */
+  let placeAt = (offset: number) => {
+    at = offset
+    if (!shown) return
+    let { table, input, window, rows } = shown
+    let start = input.lead + sizeBefore(table, window.start)
+    let end = input.lead + sizeBefore(table, window.end)
+    if (start < at + viewport() + ahead && end > at - ahead) return
+    // Away from all that was there: no row in view has a place to keep, and the
+    // window is made anew around the offset.
+    for (let row of rows) row.seen = row.painted = false
+  }
+
+  let moveTo = (offset: number): boolean => {
+    if (offset === at) return false
+    moving = true
+    placeAt(offset)
+    return true
+  }
+
+  /** Takes in where the scroller heads. Answers whether the list is painted at
+   * another offset for it. */
+  let follow = (): boolean => {
+    let offset = heading()
+    let focused = pinnedNow
+    pinnedNow = false
+    if (offset === headed) return false
+    let forward = offset > headed
+    headed = offset
+    // Another scroll than the target's own, a finger's or the app's, takes
+    // over.
+    if (target && target.asked.length > 0 && !ownOffset(target, offset)) target = undefined
+    // An offset that the view glides to is painted somewhere else in this
+    // frame, and the scroll event says where.
+    if (position() !== offset) {
+      if (focused) target ??= toPinned(offset)
+      return false
+    }
+    let moved = moveTo(offset)
+    // The end is another offset once the rows there are measured. A clamp to a
+    // shorter range comes from behind it, and a finger stays on its row.
+    if (
+      !target &&
+      forward &&
+      untrack(scroll.behavior) === "instant" &&
+      offset === along(untrack(scroll.range))
+    ) {
+      target = atEnd()
+      target.asked.push(offset)
+    }
+    return moved
+  }
+
+  let warnOfWait = warnOnce()
+  /** Says why a list goes blank whose rows cannot come in. */
+  let warnWaiting = ({ table, input, window }: View) => {
+    let { start, end } = visibleRows(table, input.lead, at, viewport())
+    if (start >= window.start && end <= window.end) return
+    warnOfWait(
+      "A virtualized list scrolled past its mounted rows while a new row waits for asynchronous data: " +
+        "the list mounts no row until that one is ready, and shows a blank band. " +
+        "Put a <Loading> in the row, around what reads the data.",
+    )
+  }
+
+  /** Brings the list to what the app, the scroller and the sizes say now. */
+  let step = () => {
+    if (!shown) return
+    // What was written up to here is not held back by a new row that waits.
+    flush()
+    follow()
+    compose()
+    // The index is of the data that the app wrote with it.
+    if (target?.fresh && shown.input === input) {
+      aim()
+      // Nothing to do: there may be no frame that would say so.
+      if (arrived(target)) target = undefined
+      flush()
+    }
+    if (follow()) compose()
+    if (made !== shown) warnWaiting(shown)
+    if (at !== toldAt) place.tell()
+    toldAt = at
+  }
 
   // ---- The sizes ----
-
-  let reported = new Map<MountedRow, number>()
-
-  /** The basis of a change of the data that waits for a new row. */
-  let waiting = () => (made === inUse ? undefined : made)
-
-  /** Writes the offset in a layout round. While a change of the data waits,
-   * what is written together with something that the rows depend on waits too,
-   * and the list would not scroll: it is a flush of its own then, and the
-   * window is told behind it. */
-  let writeOffset = (write: () => void) => {
-    if (!waiting()) return write()
-    // What this round wrote is of the sizes as they were.
-    flush()
-    write()
-    flush()
-  }
 
   /** The target of an instant scroll that has reached it. */
   let targetInPlace = (): Target | undefined => {
     if (target?.behavior !== "instant" || target.asked.length === 0) return undefined
-    return along(untrack(scroll.offset)) === goalOf(target) ? target : undefined
+    return heading() === goalOf(target) ? target : undefined
   }
 
   /** Runs a change of the sizes in the table, and has what is on the screen
@@ -748,59 +807,54 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
    * is still to be reached is aimed at again. Answers whether the offset had to
    * move for what stays. */
   let stayWhile = (change: () => void): boolean => {
-    let to: number | undefined
-    writeOffset(() => {
-      let { table, lead } = inUse!
-      let goal = targetInPlace()
-      let offset = along(untrack(scroll.position))
-      let anchor = goal ? -1 : anchorRow(table, lead, offset, inTree.values(), inWindow)
-      let place = () => (goal ? goalOf(goal) : anchor < 0 ? 0 : startOf(inUse!, anchor))
-      let was = place()
-      change()
-      let shift = place() - was
-      if (shift !== 0) {
-        if (goal) goal.asked.push(place())
-        scroll.shiftBy(offsetOf(shift))
-        to = along(untrack(scroll.position))
-      }
-      // A scroll is held to the range of this layout, which does not have the
-      // spacers that come of the sizes. A shift is not.
-      if (!goal) aim()
-    })
-    if (to === undefined) return false
-    moveTo(to)
-    return true
+    let {
+      table,
+      input: { lead },
+      rows,
+    } = shown!
+    let goal = targetInPlace()
+    let anchor = goal ? -1 : anchorRow(table, lead, at, rows)
+    // As the runtime holds an offset.
+    let from = () =>
+      goal ? goalOf(goal) : anchor < 0 ? 0 : Math.fround(lead + sizeBefore(table, anchor))
+    let was = from()
+    change()
+    let shift = from() - was
+    if (shift !== 0) {
+      if (goal) goal.asked.push(from())
+      scroll.shiftBy(offsetOf(shift))
+      placeAt(position())
+    }
+    // A scroll is held to the range of this layout, which does not have the
+    // spacers that come of the sizes. A shift is not.
+    if (!goal) aim()
+    return shift !== 0
   }
 
   /** Takes the sizes of a round. */
   let measure = () => {
-    let { table } = inUse!
+    let { table } = shown!
     let news = false
     let first = false
-    let next = waiting()
     let moved = stayWhile(() => {
       for (let [row, size] of reported) {
         row.size = size
-        measuredNow.add(row.index)
-        if (measureRow(table, row.index, size)) news = true
-        let then = next ? next.movesInUse.to(row.index) : -1
-        if (then >= 0) measureRow(next!.table, then, size)
+        measuredNow.add(row.on)
+        if (measureRow(table, row.on, size)) news = true
       }
       reported.clear()
       // The first sizes that there are. From then on the estimate stands while
       // the list moves: a new one lays out the space of the rows that are not
       // mounted, and moves every row and a far target with it.
       first = news && table.learns && !table.learned
-      if (first) learn(table)
+      if (first) learnEstimate(table)
     })
     if (!news) return
+    sized++
     batches++
-    // Rows that moved nothing in view and are enough leave the layout as it
-    // is; the window takes their sizes behind the frame (`afterFrame`).
-    if (moved || first || !untrack(() => covered(inUse!, inWindow, at))) {
-      tableChanged()
-      ask({ whole: true })
-    }
+    // Sizes that moved nothing in view are told behind the frame, which is not
+    // laid out again for whoever shows them.
+    if (moved || first) sizes.tell()
   }
 
   let resting: ReturnType<typeof setTimeout> | undefined
@@ -812,12 +866,13 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     resting = setTimeout(() => {
       resting = undefined
       if (at !== since) return atRest()
-      let { table } = inUse!
+      let { table } = shown!
       if (estimateDrifted(table, ESTIMATE_DRIFT)) {
-        stayWhile(() => learn(table))
-        tableChanged()
+        stayWhile(() => learnEstimate(table))
+        sized++
+        sizes.tell()
       }
-      ask({ whole: true })
+      step()
     }, REST_MS)
   }
   onCleanup(() => clearTimeout(resting))
@@ -835,9 +890,12 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
 
   /** The offset that puts the target in its place, as the table has it now. */
   let goalOf = ({ index, edge }: Target): number => {
-    let { table, lead } = inUse!
-    let room = untrack(viewport)
-    let end = lead + sizeBefore(table, table.count) + untrack(trailing) - room
+    let {
+      table,
+      input: { lead },
+    } = shown!
+    let room = viewport()
+    let end = lead + sizeBefore(table, table.count) + trailing() - room
     let to = end
     if (index < Infinity) {
       let row = Math.min(index, table.count - 1)
@@ -850,36 +908,30 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   }
 
   /** Has the scroller head for the target. `from` is where it heads now. */
-  let aim = (from = along(untrack(scroll.offset))) => {
-    let count = inUse?.table.count ?? 0
-    let room = untrack(viewport)
-    if (target) target.fresh = false
-    if (!target || count === 0 || room === 0) return
+  let aim = (from = heading()) => {
+    if (!target) return
+    target.fresh = false
+    let {
+      table,
+      input: { lead },
+    } = shown!
+    let room = viewport()
+    if (table.count === 0 || room === 0) return
     if (target.edge === undefined && target.align !== "nearest") target.edge = target.align
     if (target.edge === undefined) {
-      let row = Math.min(target.index, count - 1)
-      let start = startOf(inUse!, row)
-      let size = rowSize(inUse!.table, row)
-      let ahead = start < from
+      let row = Math.min(target.index, table.count - 1)
+      let start = Math.fround(lead + sizeBefore(table, row))
+      let size = rowSize(table, row)
+      let before = start < from
       let behind = Math.fround(start + size) > Math.fround(from + room)
       // Both or neither: the row fills the viewport, or it is all in view.
-      if (ahead === behind) return
-      target.edge = ahead === size <= room ? "start" : "end"
+      if (before === behind) return
+      target.edge = before === size <= room ? "start" : "end"
     }
     let to = goalOf(target)
     if (!target.asked.includes(to)) target.asked.push(to)
     scroll.scrollTo({ ...offsetOf(to), behavior: target.behavior })
   }
-
-  // Behind the change of the data that the same step can make.
-  let [wanted, want] = createSignal<Target | undefined>(undefined, { ownedWrite: true })
-  createEffect(wanted, (asked) => {
-    if (!asked || target !== asked) return
-    // The new basis aims when it is taken into use, in this flush too.
-    if (asked.fresh && untrack(basis) === inUse) aim()
-    // Nothing to do: there may be no frame that would say so.
-    if (!asked.fresh && arrived(asked)) target = undefined
-  })
 
   /** Whether the scroller is where the target sent it, its clamp included. */
   let ownOffset = ({ asked }: Target, offset: number) => {
@@ -891,120 +943,119 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
    * is in view: the focus went there from a place far away, and the rows
    * between are not measured. */
   let toPinned = (offset: number): Target | undefined => {
-    let index = untrack(pinnedIndex)
-    let { table } = inUse!
+    let index = pinnedIndex()
+    let {
+      table,
+      input: { lead },
+      window,
+    } = shown!
     if (index < 0 || index >= table.count) return undefined
-    if (index >= inWindow.start && index < inWindow.end) return undefined
-    let edge = startOf(inUse!, index) - offset
-    if (edge >= untrack(viewport) || edge + rowSize(table, index) <= 0) return undefined
+    if (index >= window.start && index < window.end) return undefined
+    let edge = Math.fround(lead + sizeBefore(table, index)) - offset
+    if (edge >= viewport() || edge + rowSize(table, index) <= 0) return undefined
     let behavior = untrack(scroll.behavior)
     return { index, align: "nearest", edge, behavior, asked: [offset], fresh: false }
   }
 
-  // Another object each time that the app says which row is pinned, the one it
-  // was too.
-  let pin = createMemo(() => ({ key: options.pinned?.() }))
-  let lastPin = untrack(pin)
-  let lastOffset = 0
-  createEffect(
-    () => ({ offset: along(scroll.offset()), pin: pin() }),
-    ({ offset, pin }) => {
-      let pinnedNow = pin !== lastPin
-      lastPin = pin
-      if (offset === lastOffset) return
-      let forward = offset > lastOffset
-      lastOffset = offset
-      // Another scroll than the target's own, a finger's or the app's, takes
-      // over.
-      if (target && target.asked.length > 0 && !ownOffset(target, offset)) target = undefined
-      if (!inUse) return
-      // The view has the write already. One that it glides to is painted
-      // somewhere else in this frame, and the scroll event says where.
-      if (along(untrack(scroll.position)) !== offset) {
-        if (pinnedNow) target ??= toPinned(offset)
-        return
-      }
-      // The rows are there by the first layout of the frame then, with a round
-      // more for their sizes than the scroll event leaves them.
-      moveTo(offset)
-      // The end is another offset once the rows there are measured. A clamp to
-      // a shorter range comes from behind it, and a finger stays on its row.
-      if (
-        !target &&
-        forward &&
-        untrack(scroll.behavior) === "instant" &&
-        offset === along(untrack(scroll.range))
-      ) {
-        target = atEnd()
-        target.asked.push(offset)
-      }
-    },
-  )
-
   /** Whether the scroll to the target is over. */
   let arrived = (target: Target) => {
-    if (untrack(viewport) === 0) return false
+    if (viewport() === 0) return false
     if (target.asked.length === 0) return true
-    let offset = along(untrack(scroll.offset))
-    if (along(untrack(scroll.position)) !== offset) return false
-    return ownOffset(target, offset)
+    let offset = heading()
+    return position() === offset && ownOffset(target, offset)
   }
 
   // ---- The rounds and the end of a frame ----
 
-  let disposed = false
   let expected = false
   // The microtasks of a frame run behind its paint, and ahead of any other
   // code of the app that an event starts.
   let afterFrame = () => {
     expected = false
-    if (disposed) return
+    let view = shown!
     painted = true
-    frames++
     round = 0
     measuredNow.clear()
-    let { start, end } = inWindow
-    for (let row of inTree.values()) row.seen = row.index >= start && row.index < end
-    if (batches > 0) {
-      batches = 0
-      tableChanged()
-      // The next step of a scroll fills the window anyway.
-      if (!moving || !untrack(() => covered(inUse!, inWindow, at))) ask({ whole: !moving })
-      atRest()
+    let { start, end } = view.window
+    let inView = visibleRows(view.table, view.input.lead, at, viewport())
+    for (let row of view.rows) {
+      row.painted = row.on >= start && row.on < end
+      row.seen = row.on >= inView.start && row.on < inView.end
     }
+    let measured = batches > 0
+    batches = 0
+    cameIn = false
+    // The next step of a scroll fills the window anyway.
+    let fill = measured && (!moving || !covered(view, view.window, at))
     moving = false
     if (target && arrived(target)) target = undefined
-  }
-  let expectPaint = () => {
-    if (expected) return
-    expected = true
-    queueMicrotask(afterFrame)
+    if (!measured) return
+    sizes.tell()
+    atRest()
+    if (fill) step()
   }
   onLayout(() => {
-    if (!inUse) return
+    if (!shown) return
     round++
     if (reported.size > 0) measure()
     else aim()
-    if (!restored && inUse.table.count > 0) setLaidOut(true)
-    expectPaint()
+    step()
+    // The offset a list starts from can be set once a layout has put its rows
+    // in the scroller, which knows its range from then on.
+    if (!restored && shown.table.count > 0 && viewport() > 0) {
+      restored = true
+      scroll.scrollTo({ ...offsetOf(initial!.offset), behavior: "instant" })
+    }
+    if (expected) return
+    expected = true
+    queueMicrotask(afterFrame)
   })
-  onCleanup(() => void (disposed = true))
+  onBeforeRender(step)
+  // Data that a handler of the round wrote behind this list's.
+  onBeforeRender(
+    () => {
+      if (made && input !== made.input) step()
+    },
+    { publish: true },
+  )
 
+  // ---- What an app reads ----
+
+  /** The view on the screen; before there is one, the first. */
+  let current = () => shown ?? untrack(view)
+  let range = (compute: () => IndexRange) => {
+    let memo = createMemo(compute, { equals: sameRange, lazy: true })
+    return () => (getObserver() ? memo() : compute())
+  }
   return {
     rows: rowList,
-    tail: () => rows().tail,
-    mounted,
-    visible,
-    size,
+    tail: () => view().tail,
+    mounted: range(() => {
+      sizes.track()
+      let { start, end } = current().window
+      return { start, end }
+    }),
+    visible: range(() => {
+      sizes.track()
+      place.track()
+      void scroll.viewportSize()
+      let { table, input, window } = current()
+      let { start, end } = visibleRows(table, input.lead, at, viewport())
+      return { start, end: Math.max(start, Math.min(end, window.end)) }
+    }),
+    size: () => {
+      sizes.track()
+      let { table } = current()
+      return sizeBefore(table, table.count)
+    },
     rowBox: (index) => {
-      measured()
-      let now = basis()
-      let { table } = now
+      sizes.track()
+      let { table, input } = current()
       if (!(Number.isInteger(index) && index >= 0 && index < table.count)) {
         throw new RangeError(`rowBox: no row ${index} in ${table.count} rows`)
       }
       return {
-        start: startOf(now, index),
+        start: Math.fround(input.lead + sizeBefore(table, index)),
         size: rowSize(table, index),
         measured: sizeKnown(table, index),
       }
@@ -1019,35 +1070,32 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
         let names = ALIGNS.map((name) => `"${name}"`).join(", ")
         throw new TypeError(`scrollToIndex: align must be one of ${names}, got ${String(align)}`)
       }
-      let asked: Target = { index, align, edge: undefined, behavior, asked: [], fresh: true }
-      target = asked
-      want(asked)
+      target = { index, align, edge: undefined, behavior, asked: [], fresh: true }
+      requestFrame()
     },
     state: () => {
-      let sizes = new Map<unknown, number>()
-      let { table } = inUse ?? untrack(basis)
+      let known = new Map<unknown, number>()
+      let { table, input } = current()
       for (let i = 0; i < table.count && !table.fixed; i++) {
-        if (sizeKnown(table, i)) sizes.set(table.keys ? table.keys[i] : i, rowSize(table, i))
+        if (sizeKnown(table, i)) known.set(table.keys ? table.keys[i] : i, rowSize(table, i))
       }
       // The next list has the mean of these sizes for its estimate, where this
       // one may still have an earlier one: the offset is that of the same row.
       let offset = at
-      if (table.learns && sizes.size > 0) {
-        let row = rowPast(table, inUse?.lead ?? 0, at)
+      if (table.learns && known.size > 0) {
+        let row = rowPast(table, input.lead, at)
         offset += sizeBefore(table, row, measuredMean(table)) - sizeBefore(table, row)
       }
-      return { offset, sizes }
+      return { offset, sizes: known }
     },
-    scrolled: (offset) => moveTo(along(offset)),
+    scrolled: (offset) => void moveTo(along(offset)),
     resized: (key, size) => {
       if (!(size >= 0 && Number.isFinite(size))) {
         throw new RangeError(`resized: the size must be a finite number, zero or more, got ${size}`)
       }
-      let row = inTree.get(key)
-      if (!row || !inUse) return
-      // For the day that the app takes its sizes away: the rows that keep the
-      // size they have do not report it again.
-      if (inUse.table.fixed) row.size = size
+      let row = byKey.get(key)
+      if (!row || !shown) return
+      if (shown.table.fixed) row.size = size
       else reported.set(row, size)
     },
   }

@@ -1373,6 +1373,52 @@ test("changes of the data that wait for a row: what is measured and scrolled mea
   })
 })
 
+for (let boundary of [true, false]) {
+  for (let keyed of [undefined, false, (item: number) => `row ${item}`] as const) {
+    let how = `${boundary ? "in" : "without"} a <Loading>, keyed ${typeof keyed}`
+    test(`data that loads more, ${how}: the list scrolls on meanwhile`, async (app) => {
+      let gates = [gate(), gate()]
+      let [page, setPage] = createSignal(0)
+      let items = createMemo(async () => {
+        let at = page()
+        await gates[at]!.opened
+        return numbers(1000 * (at + 1))
+      })
+      let probe = { nodes: new Map(), mounted: [], gone: [] } as unknown as ListProbe
+      let list = () => NumberList({ items: () => items(), keyed, probe } as never)
+      await app.mount(() =>
+        boundary ? <Loading fallback={<view label="loading" />}>{list()}</Loading> : list(),
+      )
+      await app.settle()
+      expect(app.find({ label: "loading" }).exists).toBe(boundary)
+      gates[0]!.open()
+      await app.settle()
+      probe.list.scrollToIndex(500, { align: "start", behavior: "instant" })
+      await app.settle()
+      setPage(1)
+      await app.frame()
+      // Far past the rows that were there when the load began.
+      for (let i = 0; i < 40; i++) {
+        let { start } = probe.list.visible()
+        let at = placeOf(probe, start + 1)
+        probe.scroll.scrollBy({ y: 40, behavior: "instant" })
+        await steps(app, probe, 1)
+        expect({ i, by: Math.round(placeOf(probe, start + 1) - at) }).toEqual({ i, by: -40 })
+      }
+      expect(probe.list.visible().start > 520).toBe(true)
+      let { start } = probe.list.visible()
+      let at = placeOf(probe, start)
+      gates[1]!.open()
+      await app.settle()
+      await steps(app, probe, 2)
+      expect(Math.abs(placeOf(probe, start) - at) < ROUNDING).toBe(true)
+      probe.list.scrollToIndex(1500, { align: "start", behavior: "instant" })
+      await steps(app, probe, 2)
+      expect(Math.abs(placeOf(probe, 1500)) < ROUNDING).toBe(true)
+    })
+  }
+}
+
 /** A list whose data changed, with a new row that waits: what it shows is from
  * before the change until `open()`. */
 async function waitingList(app: TestApp, more = 0) {
