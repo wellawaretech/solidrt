@@ -72,7 +72,13 @@ swipes for each recording, the clock and the painted offset taken in each frame.
    without it.
 3. **Which threads.** `sol-ui` alone gave nearly all of it.
 4. **The policy.** It is a runtime policy by the convention (reader with
-   `source`, setter, env override).
+   `source`, setter, env override). The maintainer's idea: the app says whether it
+   needs speed or low power, and can switch while it runs. Proposal, not decided:
+   the names of the web's `powerPreference` (`"high-performance"`, `"low-power"`),
+   and `null` for the runtime's choice, which is the fast cores only while
+   something moves or a finger is down. The default has to be right without a
+   hint, as most apps will not give one. Decide if the same choice sets the
+   cadence hold, or if the two stay apart.
 5. **The cadence hold in a short motion.** 20 frames per second for the rest of a
    fling is worse to look at than a skipped frame. Read what the hold does once
    the placement is right, then decide if it may act in a motion of a second.
