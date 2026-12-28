@@ -268,12 +268,11 @@ pub(crate) fn gui_active() -> bool {
 }
 
 /// What a wake runs while the GUI host holds the process: the app's
-/// background entry, the capabilities its project left out, and the
-/// program's modules (shared with the GUI host's engines).
+/// background entry, what its project declares, and the program's modules (shared with the GUI host's engines).
 #[cfg_attr(not(any(target_os = "android", feature = "go", feature = "test")), allow(dead_code))]
 pub(crate) struct Background {
   pub entry: AppSource,
-  pub excluded_capabilities: Vec<&'static str>,
+  pub declared: crate::manifest::Declared,
   pub modules: Arc<Mutex<Modules>>,
 }
 
@@ -612,7 +611,7 @@ fn work_off(background: Arc<Background>, generation: u64) {
       entry: background.entry.clone(),
       wake,
       deadline: windowless_host::DEFAULT_DEADLINE,
-      excluded_capabilities: background.excluded_capabilities.clone(),
+      declared: background.declared.clone(),
       args: Vec::new(),
       own_platform: false,
     };

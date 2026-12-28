@@ -37,6 +37,7 @@ pub use logger::{report_uncaught, CtxLogger, LogKind, LogLevel, Logger};
 pub use ore_plugins::availability;
 #[cfg(feature = "gui")]
 pub use ore_plugins::dialog;
+pub use ore_plugins::discovery;
 pub use ore_plugins::haptics;
 pub use ore_plugins::link;
 pub use ore_plugins::notify;

@@ -401,10 +401,10 @@ struct RunOptions {
   // The app's own fonts (a packed payload's, a `--assets` manifest's; none
   // for bare source), registered over the program's set (see merge_fonts).
   fonts: manifest::AppFonts,
-  // The build capabilities the startup app's project declared it does not
-  // use (a packed payload's manifest, a `--assets` manifest's; none for
-  // bare source), left out of its engines (see Manifest::excluded_capabilities).
-  excluded_capabilities: Vec<&'static str>,
+  // What the startup app's project declares (a packed payload's manifest, a
+  // `--assets` manifest's; nothing for bare source), which its engines hold
+  // it to (see Manifest::declared).
+  declared: crate::manifest::Declared,
   // Data-root resolution inputs (see storage::resolve).
   storage: storage::StorageSpec,
   // The app's argument vector (everything after the source path or a bare
@@ -639,7 +639,7 @@ fn ui_thread(
     stats,
     dev_server,
     fonts,
-    excluded_capabilities,
+    declared,
     storage: storage_spec,
     args,
     errors,
@@ -688,11 +688,11 @@ fn ui_thread(
   // from the installed version's manifest on every app switch (like its
   // fonts); the player declares nothing.
   #[cfg_attr(not(feature = "go"), allow(unused_mut))]
-  let mut app_excluded = excluded_capabilities;
+  let mut app_declared = declared;
   // What a wake runs while this host holds the process.
   wake::set_gui_background(background.map(|entry| wake::Background {
     entry,
-    excluded_capabilities: app_excluded.clone(),
+    declared: app_declared.clone(),
     modules: modules.clone(),
   }));
   // The launch's own trigger (a notification tap that started the app):
@@ -1518,15 +1518,11 @@ fn ui_thread(
       // so a module's init finds the gui state, before the hosts' stepping
       // setup below, so a test or render engine carries them too.
       let builder = modules.lock().expect("modules lock poisoned").install(builder);
-      // What the app's project declared it does not use leaves
-      // Flux.capabilities, and the module calls behind it refuse.
+      // What the app's project does not declare leaves Flux.capabilities,
+      // and the module calls behind it refuse.
       let builder = {
-        let excluded = app_excluded.clone();
-        builder.plugin(move |ctx| {
-          for name in &excluded {
-            flux::exclude_capability(&ctx, name);
-          }
-        })
+        let declared = app_declared.clone();
+        builder.plugin(move |ctx| declared.install(&ctx))
       };
       // The player's app-management surface over the version store; the
       // launch closure feeds the same reload path a dev push uses.
@@ -1761,7 +1757,7 @@ fn ui_thread(
                   current_app_id = Some(default_app_id.clone());
                   release_to_default(&default_app_id);
                   reset_fonts(&platform, base_fonts.clone());
-                  app_excluded = Vec::new();
+                  app_declared = manifest::Declared::default();
                 }
                 EngineCmd::Quit => quit = true,
               }
@@ -1788,7 +1784,7 @@ fn ui_thread(
           apply_app_fonts(app_id, &platform, &base_fonts);
           #[cfg(feature = "go")]
           {
-            app_excluded = go::store::app_excluded_capabilities(app_id);
+            app_declared = go::store::app_declared(app_id);
           }
         }
         current_app = app;
@@ -1830,7 +1826,7 @@ fn ui_thread(
               apply_app_fonts(app_id, &platform, &base_fonts);
               #[cfg(feature = "go")]
               {
-                app_excluded = go::store::app_excluded_capabilities(app_id);
+                app_declared = go::store::app_declared(app_id);
               }
             }
             current_app = AppSource::Text(code);
@@ -1850,7 +1846,7 @@ fn ui_thread(
             current_app_id = Some(default_app_id.clone());
             release_to_default(&default_app_id);
             reset_fonts(&platform, base_fonts.clone());
-            app_excluded = Vec::new();
+            app_declared = manifest::Declared::default();
           }
           Some(EngineCmd::Quit) | None => break,
         }
@@ -1912,7 +1908,7 @@ pub(crate) fn start(
   stats: bool,
   dev_server: Option<String>,
   fonts: manifest::AppFonts,
-  excluded_capabilities: Vec<&'static str>,
+  declared: crate::manifest::Declared,
   storage: storage::StorageSpec,
   args: Vec<String>,
   program: Program,
@@ -1929,7 +1925,7 @@ pub(crate) fn start(
     stats,
     dev_server,
     fonts,
-    excluded_capabilities,
+    declared,
     storage,
     args,
     hosts,
@@ -1953,7 +1949,7 @@ pub(crate) fn start_render(
   size: (u32, u32),
   stats: bool,
   fonts: manifest::AppFonts,
-  excluded_capabilities: Vec<&'static str>,
+  declared: crate::manifest::Declared,
   storage: storage::StorageSpec,
   args: Vec<String>,
   program: Program,
@@ -1973,7 +1969,7 @@ pub(crate) fn start_render(
     stats,
     None,
     fonts,
-    excluded_capabilities,
+    declared,
     storage,
     args,
     hosts,
@@ -1994,7 +1990,7 @@ pub(crate) fn start_tests(
   run: TestRun,
   size: (u32, u32),
   fonts: manifest::AppFonts,
-  excluded_capabilities: Vec<&'static str>,
+  declared: crate::manifest::Declared,
   storage: storage::StorageSpec,
   args: Vec<String>,
   program: Program,
@@ -2002,23 +1998,7 @@ pub(crate) fn start_tests(
   let mode = alloy::Mode::Stepped(alloy::SteppedConfig { fps: stepped::DEFAULT_FPS });
   let launch = Launch::default();
   let hosts = Hosts { test: Some(run), render: None, errors: None };
-  start_with(
-    rt,
-    Some(app),
-    None,
-    launch,
-    None,
-    mode,
-    size,
-    false,
-    None,
-    fonts,
-    excluded_capabilities,
-    storage,
-    args,
-    hosts,
-    program,
-  )
+  start_with(rt, Some(app), None, launch, None, mode, size, false, None, fonts, declared, storage, args, hosts, program)
 }
 
 /// The headless hosts a run may carry, and the error tally of `--strict`.
@@ -2040,7 +2020,7 @@ fn start_with(
   stats: bool,
   dev_server: Option<String>,
   fonts: manifest::AppFonts,
-  excluded_capabilities: Vec<&'static str>,
+  declared: crate::manifest::Declared,
   storage: storage::StorageSpec,
   args: Vec<String>,
   hosts: Hosts,
@@ -2077,7 +2057,7 @@ fn start_with(
     stats,
     dev_server,
     fonts,
-    excluded_capabilities,
+    declared,
     storage,
     args,
     errors: errors.clone(),
@@ -2121,7 +2101,8 @@ fn note_window(platform: &PlatformContext, geometry: alloy::WindowGeometry) {
 /// host waits on, the wall taken out (performance.now() reads 0, the
 /// calendar is the fixed epoch plus frame time), links, shares, haptic
 /// feedback, wakes and notifications recorded instead of opened, shown,
-/// played, armed or posted, and the clipboard the engine's own instead of
+/// played, armed or posted, services announced to the engine itself
+/// instead of the network, and the clipboard the engine's own instead of
 /// the OS's. Registered after `flux::gui::install`, so the
 /// clipboard session the gui seam stores is there.
 #[cfg(any(feature = "go", feature = "test"))]
@@ -2132,6 +2113,7 @@ fn stepped_engine(ctx: &flux::rquickjs::Ctx<'_>) {
   flux::haptics::set_record_only(ctx);
   flux::wake::set_record_only(ctx);
   flux::notify::set_record_only(ctx);
+  flux::discovery::set_record_only(ctx);
   flux::clipboard::set_record_only(ctx);
   if let Err(e) = flux::freeze_wall(ctx, stepped::EPOCH_MS) {
     log::error!("[sol] stepped engine: failed to freeze the wall clock: {e}");

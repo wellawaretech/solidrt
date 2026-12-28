@@ -33,7 +33,7 @@ mod arm;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -209,7 +209,9 @@ struct AdvertisementState {
   name: String,
 }
 
-/// The side of an advertisement its arm reports to. Any thread.
+/// The side of an advertisement its arm reports to. Any thread. The arm
+/// drops it when the service is withdrawn, and not before: `close` waits
+/// for that.
 pub(crate) struct AdvertisementFacts {
   state: watch::Sender<AdvertisementState>,
 }
@@ -232,6 +234,9 @@ impl AdvertisementFacts {
   pub(crate) fn failed(&self, error: DiscoveryError) {
     self.state.send_if_modified(|state| {
       let running = !state.phase.ended();
+      if state.phase == Phase::Live {
+        log::warn!("[ore] The service \"{}\" is no longer announced: {error}", state.name);
+      }
       if running {
         state.phase = Phase::Failed(error);
       }
@@ -243,76 +248,70 @@ impl AdvertisementFacts {
 /// A service announced by this app. It is withdrawn by `close`, or when its
 /// session ends.
 pub struct Advertisement {
-  facts: Arc<AdvertisementFacts>,
+  state: watch::Receiver<AdvertisementState>,
+  closing: watch::Sender<bool>,
   running: Mutex<Option<Running>>,
 }
 
 impl Advertisement {
   /// The name it has now.
   pub fn name(&self) -> String {
-    self.facts.state.borrow().name.clone()
+    self.state.borrow().name.clone()
   }
 
-  /// Withdraw it. A second call does nothing.
-  pub fn close(&self) {
-    self.facts.state.send_if_modified(|state| {
-      let running = !state.phase.ended();
-      if running {
-        state.phase = Phase::Closed;
-      }
-      running
-    });
+  fn ended(&self) -> bool {
+    *self.closing.borrow() || self.state.borrow().phase.ended()
+  }
+
+  /// Withdraw it, answered when the OS has the withdrawal. It starts at the
+  /// call; a second call waits for the same.
+  pub fn close(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+    self.closing.send_replace(true);
     let running = lock(&self.running).take();
     drop(running);
+    withdrawn(self.state.clone())
   }
 
-  /// A watch of its name and its end.
-  pub fn watch(&self) -> AdvertisementWatch {
-    let receiver = self.facts.state.subscribe();
-    let name = receiver.borrow().name.clone();
-    AdvertisementWatch { receiver, name }
-  }
-}
-
-/// What a watched advertisement did next.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AdvertisementChange {
-  /// The OS gave it this name.
-  Renamed(String),
-  /// `close` was called, or its session ended.
-  Closed,
-  /// The OS ended it for good.
-  Failed(DiscoveryError),
-}
-
-/// See `Advertisement::watch`.
-pub struct AdvertisementWatch {
-  receiver: watch::Receiver<AdvertisementState>,
-  name: String,
-}
-
-impl AdvertisementWatch {
-  /// Wait for the next change. After `Closed` or `Failed` it answers the
-  /// same again.
-  pub async fn next(&mut self) -> AdvertisementChange {
-    loop {
-      {
-        let state = self.receiver.borrow_and_update();
-        match &state.phase {
-          Phase::Closed => return AdvertisementChange::Closed,
-          Phase::Failed(e) => return AdvertisementChange::Failed(e.clone()),
-          Phase::Starting | Phase::Live => {}
-        }
-        if state.name != self.name {
-          self.name = state.name.clone();
-          return AdvertisementChange::Renamed(self.name.clone());
-        }
-      }
-      if self.receiver.changed().await.is_err() {
-        return AdvertisementChange::Closed;
+  /// Wait until its name is another than `known`, and give it; None once it
+  /// ended. Asked with the last name each time, a caller misses no rename
+  /// that lasts.
+  pub fn renamed(&self, known: String) -> impl std::future::Future<Output = Option<String>> + Send + 'static {
+    let (mut state, mut closing) = (self.state.clone(), self.closing.subscribe());
+    async move {
+      let renamed = state.wait_for(|state| state.phase.ended() || state.name != known);
+      tokio::select! {
+        biased;
+        _ = closing.wait_for(|closing| *closing) => None,
+        state = renamed => state.ok().filter(|state| !state.phase.ended()).map(|state| state.name.clone()),
       }
     }
   }
+
+  /// Wait for its end: `Ok` after `close` (or the end of its session) and
+  /// the withdrawal, an error when the OS ended it for good.
+  pub fn closed(&self) -> impl std::future::Future<Output = Result<(), DiscoveryError>> + Send + 'static {
+    let (mut state, mut closing) = (self.state.clone(), self.closing.subscribe());
+    let withdrawn = withdrawn(self.state.clone());
+    async move {
+      let ended = tokio::select! {
+        biased;
+        _ = closing.wait_for(|closing| *closing) => None,
+        state = state.wait_for(|state| state.phase.ended()) => state.ok().map(|state| state.phase.clone()),
+      };
+      match ended {
+        Some(Phase::Failed(e)) => Err(e),
+        _ => {
+          withdrawn.await;
+          Ok(())
+        }
+      }
+    }
+  }
+}
+
+/// Until the arm has dropped its side.
+async fn withdrawn(mut state: watch::Receiver<AdvertisementState>) {
+  while state.changed().await.is_ok() {}
 }
 
 // ---- browse -----------------------------------------------------------------
@@ -385,6 +384,10 @@ impl Browser {
     Events { receiver: self.facts.state.subscribe(), reported: BTreeMap::new() }
   }
 
+  fn ended(&self) -> bool {
+    self.facts.state.borrow().phase.ended()
+  }
+
   /// Stop listening: the services are forgotten and every reader ends. A
   /// second call does nothing.
   pub fn close(&self) {
@@ -436,24 +439,50 @@ impl Events {
 pub struct Session {
   local: AtomicBool,
   network: Arc<local::Network>,
-  // What to withdraw at the end. Weak: one the app dropped is gone already.
-  advertisements: Mutex<Vec<Weak<Advertisement>>>,
-  browsers: Mutex<Vec<Weak<Browser>>>,
+  owned: Arc<Mutex<Owned>>,
+}
+
+/// What a session keeps running, whether or not the app still holds it: an
+/// app that announces its service and drops the handle still announces it.
+#[derive(Default)]
+struct Owned {
+  ended: bool,
+  advertisements: Vec<Arc<Advertisement>>,
+  browsers: Vec<Arc<Browser>>,
+}
+
+impl Owned {
+  /// Take one that started; what has ended since is let go. False when the
+  /// session is over.
+  fn advertisement(&mut self, started: &Arc<Advertisement>) -> bool {
+    self.advertisements.retain(|one| !one.ended());
+    if !self.ended {
+      self.advertisements.push(started.clone());
+    }
+    !self.ended
+  }
+
+  fn browser(&mut self, started: &Arc<Browser>) -> bool {
+    self.browsers.retain(|one| !one.ended());
+    if !self.ended {
+      self.browsers.push(started.clone());
+    }
+    !self.ended
+  }
 }
 
 impl Session {
   pub fn new() -> Arc<Session> {
-    Arc::new(Session {
-      local: AtomicBool::new(false),
-      network: Arc::default(),
-      advertisements: Mutex::default(),
-      browsers: Mutex::default(),
-    })
+    Arc::new(Session { local: AtomicBool::new(false), network: Arc::default(), owned: Arc::default() })
   }
 
   /// Never reach the network in this session (see the module doc).
   pub fn set_local(&self) {
     self.local.store(true, Ordering::Relaxed);
+  }
+
+  pub fn is_local(&self) -> bool {
+    self.local.load(Ordering::Relaxed)
   }
 
   /// Announce `offer`, answered once the OS has registered it, or with why
@@ -468,20 +497,21 @@ impl Session {
       let name = offer.name.clone().unwrap_or_default();
       let (state, receiver) = watch::channel(AdvertisementState { phase: Phase::Starting, name });
       let facts = Arc::new(AdvertisementFacts { state });
-      let running = if self.local.load(Ordering::Relaxed) {
-        self.network.advertise(offer, facts.clone())
-      } else {
-        arm::advertise(offer, facts.clone())?
-      };
-      let advertisement = Arc::new(Advertisement { facts, running: Mutex::new(Some(running)) });
-      let mut kept = lock(&self.advertisements);
-      kept.retain(|weak| weak.strong_count() > 0);
-      kept.push(Arc::downgrade(&advertisement));
+      let running = if self.is_local() { self.network.advertise(offer, facts) } else { arm::advertise(offer, facts)? };
+      let advertisement = Arc::new(Advertisement {
+        state: receiver.clone(),
+        closing: watch::Sender::new(false),
+        running: Mutex::new(Some(running)),
+      });
       Ok((advertisement, receiver))
     });
+    let owned = self.owned.clone();
     async move {
       let (advertisement, mut receiver) = asked?;
       started(&mut receiver, |state| &state.phase, timeout).await?;
+      if !lock(&owned).advertisement(&advertisement) {
+        drop(advertisement.close());
+      }
       Ok(advertisement)
     }
   }
@@ -498,36 +528,38 @@ impl Session {
       let table = Table::new(service_type.to_string(), max_services);
       let (state, receiver) = watch::channel(BrowserState { phase: Phase::Starting, table });
       let facts = Arc::new(BrowserFacts { state });
-      let running = if self.local.load(Ordering::Relaxed) {
+      let running = if self.is_local() {
         self.network.browse(service_type, facts.clone())
       } else {
         arm::browse(service_type, facts.clone())?
       };
       let browser = Arc::new(Browser { facts, running: Mutex::new(Some(running)) });
-      let mut kept = lock(&self.browsers);
-      kept.retain(|weak| weak.strong_count() > 0);
-      kept.push(Arc::downgrade(&browser));
       Ok((browser, receiver))
     });
+    let owned = self.owned.clone();
     async move {
       let (browser, mut receiver) = asked?;
       started(&mut receiver, |state| &state.phase, timeout).await?;
+      if !lock(&owned).browser(&browser) {
+        browser.close();
+      }
       Ok(browser)
     }
   }
 
-  /// Withdraw every advertisement and end every browser. `Drop` does it
-  /// too.
+  /// Withdraw every advertisement and end every browser, for good: one that
+  /// starts later ends at once. `Drop` does it too.
   pub fn close(&self) {
-    for advertisement in std::mem::take(&mut *lock(&self.advertisements)) {
-      if let Some(advertisement) = advertisement.upgrade() {
-        advertisement.close();
-      }
+    let (advertisements, browsers) = {
+      let mut owned = lock(&self.owned);
+      owned.ended = true;
+      (std::mem::take(&mut owned.advertisements), std::mem::take(&mut owned.browsers))
+    };
+    for advertisement in advertisements {
+      drop(advertisement.close());
     }
-    for browser in std::mem::take(&mut *lock(&self.browsers)) {
-      if let Some(browser) = browser.upgrade() {
-        browser.close();
-      }
+    for browser in browsers {
+      browser.close();
     }
   }
 }

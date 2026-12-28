@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use crate::discovery::table::{next_event, txt_entries, Record, Scope, Table};
 use crate::discovery::{
-  validate, validate_type, Address, AdvertisementChange, DiscoveryError, Event, Offer, Service, Session,
-  DEFAULT_MAX_SERVICES,
+  validate, validate_type, Address, DiscoveryError, Event, Offer, Service, Session, DEFAULT_MAX_SERVICES,
 };
 
 const TYPE: &str = "_test._tcp";
@@ -233,16 +232,17 @@ fn a_local_session_sees_its_own_and_withdraws_it() {
     let second = session.advertise(offer(Some("Game")), TIMEOUT).await.expect("advertise");
     assert_eq!((first.name(), second.name()), ("Game".to_string(), "Game (2)".to_string()));
     assert!(matches!(events.next().await, Ok(Some(Event::Found(service))) if service.name == "Game (2)"));
-    first.close();
-    first.close();
+    first.close().await;
+    first.close().await;
     assert!(matches!(events.next().await, Ok(Some(Event::Lost(service))) if service.name == "Game"));
-    assert_eq!(first.watch().next().await, AdvertisementChange::Closed);
+    assert_eq!((first.closed().await, first.renamed(String::new()).await), (Ok(()), None));
     assert_eq!((browser.services().len(), other.services().len()), (1, 0));
     // A second reader starts with what is there, and takes nothing from
     // the first.
     assert!(matches!(browser.events().next().await, Ok(Some(Event::Found(service))) if service.name == "Game (2)"));
-    drop(second);
-    assert!(matches!(events.next().await, Ok(Some(Event::Lost(_)))), "dropped is withdrawn");
+    drop((second, first, session.advertise(offer(Some("Last")), TIMEOUT).await));
+    assert!(matches!(events.next().await, Ok(Some(Event::Found(service))) if service.name == "Last"));
+    assert_eq!(browser.services().len(), 2, "announced until closed, whoever holds it");
     browser.close();
     assert_eq!(events.next().await, Ok(None));
     assert!(browser.services().is_empty());
@@ -258,7 +258,7 @@ fn a_session_that_ends_withdraws_what_the_app_still_holds() {
     let browser = session.browse(TYPE, DEFAULT_MAX_SERVICES, TIMEOUT).await.expect("browse");
     let mut events = browser.events();
     drop(session);
-    assert_eq!(advertisement.watch().next().await, AdvertisementChange::Closed);
+    assert_eq!(advertisement.closed().await, Ok(()));
     assert_eq!(events.next().await, Ok(None));
   });
 }

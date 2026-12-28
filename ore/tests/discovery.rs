@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use ore::availability::{self, Availability, Facility};
 use ore::discovery::{
-  Advertisement, AdvertisementChange, Browser, DiscoveryError, Event, Events, Offer, Service, Session,
-  DEFAULT_MAX_SERVICES,
+  Advertisement, Browser, DiscoveryError, Event, Events, Offer, Service, Session, DEFAULT_MAX_SERVICES,
 };
 
 /// How long the OS may take for one step: past the probing of a name after
@@ -92,7 +91,7 @@ fn a_service_is_found_whole_and_lost_when_it_closes() {
     let mut txt = service.txt.clone();
     txt.sort();
     assert_eq!(txt, [("flag".to_string(), String::new()), ("path".to_string(), "/a=b".to_string())]);
-    advertisement.close();
+    advertisement.close().await;
     lost(&mut events, &service.name).await;
     assert!(browser.services().is_empty());
   });
@@ -157,9 +156,9 @@ fn a_session_that_ends_withdraws_and_its_name_is_free_again() {
       let advertisement = advertise(&session, offer(&service_type, Some("Again"), PORT)).await;
       assert_eq!(advertisement.name(), "Again");
       found(&mut events, "Again").await;
-      let mut watch = advertisement.watch();
+      let closed = advertisement.closed();
       drop(session);
-      assert_eq!(watch.next().await, AdvertisementChange::Closed);
+      assert_eq!(closed.await, Ok(()));
       lost(&mut events, "Again").await;
     }
   });

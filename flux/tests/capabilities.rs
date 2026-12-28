@@ -154,3 +154,59 @@ async fn a_build_with_ssh_lists_it() {
   engine(&sink, Arc::new(Mutex::new(Vec::new()))).eval_source(HAS_SSH).await;
   assert_eq!(sink.captured().log(), "function\ntrue");
 }
+
+/// What an isolate says of the app's declarations: whether an excluded
+/// capability is listed and a module behind one refuses, and what a call
+/// for a service type gives.
+const ASKS: &str = r#"
+  import { browse } from "flux:discovery"
+  import { notify } from "flux:notify"
+  let named = async (call) => {
+    try {
+      await call()
+      return "ok"
+    } catch (error) {
+      return error.name
+    }
+  }
+  export async function ask() {
+    return [
+      Flux.capabilities.includes("sqlite"),
+      await named(() => notify("id", { title: "t" })),
+      await named(() => browse("_declared._tcp")),
+      await named(() => browse("_other._tcp")),
+    ].join()
+  }
+"#;
+
+// The declarations of the app's project hold in its isolates, and so does a
+// session that never reaches the platform.
+#[tokio::test]
+async fn an_isolate_follows_the_declarations_of_its_app() {
+  let sink = LogSink::new();
+  let engine = FluxEngine::builder()
+    .logger(sink.logger())
+    .plugin(|ctx| exclude_capability(&ctx, EXCLUDED))
+    .plugin(|ctx| exclude_capability(&ctx, "notify"))
+    .plugin(|ctx| flux::discovery::set_record_only(&ctx))
+    .plugin(|ctx| flux::discovery::set_declared_types(&ctx, vec!["_declared._tcp".to_string()]))
+    .isolate_resolver(|_| Ok(flux::ModuleCode::Source(ASKS.to_string())))
+    .build();
+  engine
+    .eval_source(
+      r#"
+      import { isolate } from "flux:isolate"
+      let asks = isolate("asks")
+      console.log(await asks.ask())
+      asks.terminate()
+      "#,
+    )
+    .await;
+  let out = sink.captured();
+  assert_eq!(
+    out.log(),
+    "false,NotSupportedError,ok,NotSupportedError",
+    "errors: {:?}",
+    out.lines_at(flux::LogLevel::Error)
+  );
+}

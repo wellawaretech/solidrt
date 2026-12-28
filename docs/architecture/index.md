@@ -16,13 +16,14 @@ ore       OS layer: window, input, GL surface, devices, notifications, ...
 
 - **ore** is the platform boundary. It gives one contract for each OS
   facility: the window, input, the GL surface, the audio devices, the
-  camera, the clipboard, dialogs, links, and notifications. It uses SDL
+  camera, the clipboard, dialogs, links, notifications, and services on the
+  local network. It uses SDL
   where possible, and native code for the rest. No other crate uses SDL.
 - **anvil** draws 2D content with OpenGL ES, through glow. It does not use
   the other crates.
 - **forge** contains the capabilities that have the same code on all
   platforms. It has no scripting engine in it. It has the filesystem, HTTP
-  and fetch, SQLite, subprocesses, peer-to-peer, mDNS, sockets, image and
+  and fetch, SQLite, subprocesses, peer-to-peer, sockets, image and
   SVG decoding, the audio mixer, video decoding, WebAssembly, and isolates.
   It calls ore when a capability must use the OS.
 - **alloy** controls the scene of the window and its pixels. It contains

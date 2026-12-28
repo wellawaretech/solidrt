@@ -136,7 +136,7 @@ serve({
 | `flux:net` | TCP and UDP sockets, and TLS sockets with the `tls` capability. |
 | `flux:p2p` | Direct peer-to-peer connections, with no server between the peers. |
 | `flux:ssh` | Log in to a different computer: run programs there, with their input and output as streams, open a terminal, and connect through it. Refer to [SSH](/runtime/ssh/). |
-| `flux:mdns` | Service discovery on the local network. |
+| `flux:discovery` | Announce a service on the local network, and find the services that are there. `Flux.availability("discovery")` tells if this device can do it. Refer to [Services on the local network](#services-on-the-local-network). |
 | `flux:sqlite` | SQLite. It runs on its own thread. |
 | `flux:subprocess` | Start and control processes. |
 | `flux:process` | Arguments, environment, platform, executable path, memory usage, signal handlers, a check if a process runs, and `exit`. |
@@ -683,8 +683,8 @@ call to the module succeeds.
 
 To find if this platform has a facility, use `Flux.availability(name)`.
 The names are `link`, `dialog`, `share`, `clipboard-image`, `haptics`,
-`camera`, `microphone`, `audio`, `video-encode`, `wake` and `notify`. A different
-name causes a `TypeError`. The value is one of three states:
+`camera`, `microphone`, `audio`, `video-encode`, `wake`, `notify` and
+`discovery`. A different name causes a `TypeError`. The value is one of three states:
 
 - `"available"`: the platform has the facility. A call usually
   works.
@@ -900,6 +900,67 @@ default. If the user did not give the `alarm` permission, `notify` shows a
 usual notification and opens the settings of the device. The record that
 `notify` gives back has `kind: "notification"` when the platform does not
 show an alarm. The desktop has no alarms.
+
+#### Services on the local network
+
+An app can announce a service on the local network, and find the services
+that other devices announce. This is DNS-SD, also called Bonjour. The
+runtime uses the service that the platform has for this. `flux:discovery`
+has the functions.
+
+First, name the types of your services in `package.json`:
+
+```json
+"solidrt": { "discovery": ["_mygame._tcp"] }
+```
+
+A type is an underscore, a name of 1 to 15 letters, digits and hyphens, and
+`._tcp` or `._udp`. iOS and macOS show an app only the types that it names.
+Thus, the runtime rejects a different type on all platforms, with a
+`NotSupportedError`. Without the key, `Flux.availability("discovery")` is
+`"unavailable"`.
+
+Announce a service when its server listens:
+
+```ts
+import { advertise } from "flux:discovery"
+let advertisement = await advertise({ type: "_mygame._tcp", port, txt: { level: "3" } })
+```
+
+- Without `name`, the service has the name of the device.
+- When a different service has the name, the platform changes the name of
+  your service. Read `advertisement.name` to get the name that it has. The
+  name can also change later: `advertisement.onRename(callback)` tells you.
+- `advertisement.close()` removes the service. The runtime also removes it
+  when the app stops or reloads.
+
+Find the services of a type:
+
+```ts
+import { browse } from "flux:discovery"
+let browser = await browse("_mygame._tcp")
+for await (let { kind, service } of browser) {
+  console.log(kind, service.name, service.addresses[0], service.port)
+}
+```
+
+- `kind` is `"found"`, `"changed"` or `"lost"`. The loop starts with a
+  `"found"` for each service that is there.
+- `browser.services` is the list of the services that are there now.
+- `browser.close()` stops the browser and ends the loop.
+- The browser also finds the service of the app itself. To ignore it,
+  compare `service.name` with `advertisement.name`.
+- A device that loses its power or its network does not tell the other
+  devices. Its services can stay in the list for more than an hour. Thus,
+  an app must accept that a connection fails.
+- Any device can announce any name. Do not trust the name or the `txt` of a
+  service, and let the user select the service.
+
+On Linux, the app needs the Avahi daemon. When the daemon does not run, a
+call rejects with a `NotSupportedError`. On Android 13 and earlier, a
+service has one address, and a change of a service can take 15 seconds to
+get to the app. In `sol test`, nothing goes to the network: a browser finds
+the services of the same test only.
 
 ## Reference
 

@@ -16,7 +16,7 @@
 // USE_FULL_SCREEN_INTENT by default to alarm and call apps only, which
 // Play reviews) is on only when the project sets it. The scaffold lists them all so switching one is a
 // one-line edit. `false` drops a name: no packer declares it, and the
-// manifest carries the declared set (manifestUses in project.ts), so the
+// manifest carries the declared set (manifestDeclarations in project.ts), so the
 // runtime leaves the name out of `Flux.capabilities` and the app sees the
 // same on every platform. Pure: the rules, with no file system, so they are
 // testable on flux (tests/project-uses.test.ts).

@@ -321,6 +321,8 @@ impl Session {
       .plugin(|ctx| crate::wake::set_record_only(&ctx))
       // A test's notifications are recorded, never posted.
       .plugin(|ctx| crate::notify::set_record_only(&ctx))
+      // A test's services are seen in its engine only, never announced.
+      .plugin(|ctx| crate::discovery::set_record_only(&ctx))
   }
 
   /// Evaluate the file in `engine` (built from a builder `install` went

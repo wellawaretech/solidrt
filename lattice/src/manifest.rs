@@ -38,6 +38,11 @@ pub struct Manifest {
   // an older CLI, or a file served on its own.
   #[serde(default)]
   pub uses: Option<Vec<String>>,
+  // The service types the app advertises and browses, as the project
+  // declared them (the `discovery` key, checked by the CLI). Read beside
+  // `uses`: absent with it means none.
+  #[serde(default)]
+  pub discovery: Vec<String>,
   // Provenance: the CLI release (or git describe of the checkout) that built
   // this version; "unknown" only for manifests from CLIs that predate the
   // field. The packed runner warns when it differs from its own version
@@ -112,6 +117,36 @@ pub struct AppFonts {
   pub aliases: Vec<String>,
 }
 
+/// What an app's project declares, as its engines hold it to. The default is
+/// for source with no project: it can use everything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declared {
+  /// Of `DECLARED_CAPABILITIES`, and "discovery", the ones the project does
+  /// not use.
+  pub excluded: Vec<&'static str>,
+  /// The service types it advertises and browses (`flux:discovery`); None
+  /// where nothing says, which allows every type.
+  pub discovery: Option<Vec<String>>,
+}
+
+impl Declared {
+  /// Hold an engine to it, as a plugin: what is excluded leaves
+  /// `Flux.capabilities` and the calls behind it refuse, and so does a
+  /// service type that is not named.
+  pub fn install(&self, ctx: &flux::rquickjs::Ctx<'_>) {
+    for name in &self.excluded {
+      flux::exclude_capability(ctx, name);
+    }
+    if let Some(types) = &self.discovery {
+      flux::discovery::set_declared_types(ctx, types.clone());
+    }
+  }
+}
+
+/// The name flux reads the exclusion of `flux:discovery` by. It is no name
+/// of `uses`: the project declares it with its service types.
+const DISCOVERY: &str = "discovery";
+
 /// The names that are both a declaration (the project's `uses`) and a
 /// build capability (`Flux.capabilities`): a name the project leaves out of
 /// `uses` is excluded from the engine. `internet` is a declaration with no
@@ -152,14 +187,20 @@ impl Manifest {
     self.window_size.map(|size| (size.width, size.height))
   }
 
-  /// The build capabilities the project declared it does not use: of
-  /// `DECLARED_CAPABILITIES`, the ones absent from `uses`. Empty when the
-  /// manifest has no `uses` (everything is used).
-  pub fn excluded_capabilities(&self) -> Vec<&'static str> {
+  /// What the project declares: of `DECLARED_CAPABILITIES`, the ones absent
+  /// from `uses` are excluded, and discovery is when `discovery` names no
+  /// type. A manifest with no `uses` is of no project, and declares
+  /// nothing.
+  pub fn declared(&self) -> Declared {
     let Some(uses) = &self.uses else {
-      return Vec::new();
+      return Declared::default();
     };
-    DECLARED_CAPABILITIES.iter().copied().filter(|name| !uses.iter().any(|used| used == name)).collect()
+    let unused = |name: &&'static str| !uses.iter().any(|used| used == name);
+    let mut excluded: Vec<&'static str> = DECLARED_CAPABILITIES.iter().copied().filter(unused).collect();
+    if self.discovery.is_empty() {
+      excluded.push(DISCOVERY);
+    }
+    Declared { excluded, discovery: Some(self.discovery.clone()) }
   }
 
   /// Parse `manifest.json` inside a version dir (or a pack folder). None when

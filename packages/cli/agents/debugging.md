@@ -651,7 +651,7 @@ when exactly one client is connected.
 - `/availability` - the live engine's platform facts (`Flux.availability`,
   what core's `availability(name)` reads): `{ link, dialog, share,
   "clipboard-image", haptics, camera, microphone, audio, "video-encode",
-  wake, notify }`, each
+  wake, notify, discovery }`, each
   `"available"`, `"unavailable"` (a call rejects with `NotSupportedError`)
   or `"unknown"` (a probe not settled, or only a call can tell), the test
   host's overrides applied. A failed call corrects the fact, so read it

@@ -30,6 +30,8 @@ struct Members {
 struct Member {
   id: u64,
   network: Weak<Network>,
+  // Of an advertisement: dropped after it left, as an arm does.
+  _facts: Option<Arc<AdvertisementFacts>>,
 }
 
 impl Drop for Member {
@@ -51,15 +53,18 @@ fn show(browser: &BrowserFacts, name: &str, offer: &Offer) {
 }
 
 impl Network {
-  fn member(self: &Arc<Self>, id: u64) -> Running {
-    Box::new(Member { id, network: Arc::downgrade(self) })
+  fn member(self: &Arc<Self>, id: u64, facts: Option<Arc<AdvertisementFacts>>) -> Running {
+    Box::new(Member { id, network: Arc::downgrade(self), _facts: facts })
   }
 
   pub(super) fn advertise(self: &Arc<Self>, offer: Offer, facts: Arc<AdvertisementFacts>) -> Running {
     let mut members = lock(&self.members);
     let asked = offer.name.clone().unwrap_or_else(|| HOST.to_string());
     let taken = |name: &str| {
-      members.offers.iter().any(|(_, other, before)| other == name && before.service_type == offer.service_type)
+      members
+        .offers
+        .iter()
+        .any(|(_, other, before)| other == name && before.service_type.eq_ignore_ascii_case(&offer.service_type))
     };
     let mut name = asked.clone();
     let mut copy = 1;
@@ -70,14 +75,14 @@ impl Network {
     let id = members.next_id;
     members.next_id += 1;
     for (_, service_type, browser) in &members.browsers {
-      if *service_type == offer.service_type {
+      if service_type.eq_ignore_ascii_case(&offer.service_type) {
         show(browser, &name, &offer);
       }
     }
     facts.registered(&name);
     members.offers.push((id, name, offer));
     drop(members);
-    self.member(id)
+    self.member(id, Some(facts))
   }
 
   pub(super) fn browse(self: &Arc<Self>, service_type: &str, facts: Arc<BrowserFacts>) -> Running {
@@ -86,13 +91,13 @@ impl Network {
     members.next_id += 1;
     facts.listening();
     for (_, name, offer) in &members.offers {
-      if offer.service_type == service_type {
+      if offer.service_type.eq_ignore_ascii_case(service_type) {
         show(&facts, name, offer);
       }
     }
     members.browsers.push((id, service_type.to_string(), facts));
     drop(members);
-    self.member(id)
+    self.member(id, None)
   }
 
   fn leave(&self, id: u64) {
@@ -103,7 +108,7 @@ impl Network {
     };
     let (_, name, offer) = members.offers.remove(at);
     for (_, service_type, browser) in &members.browsers {
-      if *service_type == offer.service_type {
+      if service_type.eq_ignore_ascii_case(&offer.service_type) {
         browser.report(|table| table.gone(&name, SCOPE));
       }
     }

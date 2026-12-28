@@ -15,6 +15,11 @@
 //! `Start`: its signals are subscribed in between, so none is missed.
 //! `Object` frees it when dropped, so a task can be aborted anywhere.
 //!
+//! An open resolver follows a new port, new attributes and a new address of
+//! the host. When the name moves to another host it reports that host with
+//! the address of the old one, and stays so (seen with Avahi 0.9-rc5). So a
+//! new host ends the resolver, and a new one gives the record.
+//!
 //! Two things zbus does not do for us:
 //! - It does not check the sender of a signal matched by a well-known name,
 //!   so `Signals` compares it with the daemon's unique name.
@@ -344,6 +349,9 @@ struct Object {
   connection: Connection,
   path: OwnedObjectPath,
   interface: &'static str,
+  // Of an entry group: dropped once the daemon has freed it, which tells
+  // the owner of the advertisement that it is withdrawn.
+  facts: Option<Arc<AdvertisementFacts>>,
 }
 
 impl Object {
@@ -358,6 +366,7 @@ impl Object {
 impl Drop for Object {
   fn drop(&mut self) {
     let (connection, path, interface) = (self.connection.clone(), self.path.clone(), self.interface);
+    let facts = self.facts.take();
     // Only this thread's tasks hold one, so a runtime is there; at its end
     // the daemon frees what the connection had.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -365,6 +374,7 @@ impl Drop for Object {
         if let Err(e) = call(&connection, path.as_str(), interface, "Free", &()).await {
           log::debug!("[ore] Avahi did not free {}: {e}", path.as_str());
         }
+        drop(facts);
       });
     }
   }
@@ -399,6 +409,7 @@ async fn object<B>(
   method: &'static str,
   body: B,
   queue: Option<usize>,
+  facts: Option<Arc<AdvertisementFacts>>,
 ) -> Result<(Object, Signals), CallError>
 where
   B: serde::ser::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
@@ -411,7 +422,7 @@ where
       let reply = call(&connection, SERVER_PATH, SERVER, method, &body).await?;
       let path =
         reply.body().deserialize::<OwnedObjectPath>().map_err(|e| CallError::Other(format!("{method}: {e}")))?;
-      Ok(Object { connection, path, interface })
+      Ok(Object { connection, path, interface, facts })
     })
   };
   let object: Object = made.await.map_err(|e| CallError::Other(e.to_string()))??;
@@ -463,13 +474,14 @@ async fn keep_advertised(
   facts.failed(DiscoveryError::Unavailable);
 }
 
-async fn advertise_once(connection: &Connection, owner: &str, offer: &Offer, facts: &AdvertisementFacts) -> Ended {
+async fn advertise_once(connection: &Connection, owner: &str, offer: &Offer, facts: &Arc<AdvertisementFacts>) -> Ended {
   let run = async {
     let mut name = match &offer.name {
       Some(name) => name.clone(),
       None => text(call(connection, SERVER_PATH, SERVER, "GetHostName", &()).await?)?,
     };
-    let (group, mut signals) = object(connection, owner, ENTRY_GROUP, "EntryGroupNew", (), None).await?;
+    let (group, mut signals) =
+      object(connection, owner, ENTRY_GROUP, "EntryGroupNew", (), None, Some(facts.clone())).await?;
     let txt: Vec<Vec<u8>> = offer.txt.iter().map(|(key, value)| format!("{key}={value}").into_bytes()).collect();
     let mut renames = 0;
     let mut add = true;
@@ -572,7 +584,7 @@ async fn browse_once(
 ) -> Result<(), CallError> {
   let asked = (ANY, ANY, service_type.to_string(), DEFAULT, NO_FLAGS);
   let (browser, mut signals) =
-    object(connection, owner, SERVICE_BROWSER, "ServiceBrowserPrepare", asked, Some(BROWSER_QUEUE)).await?;
+    object(connection, owner, SERVICE_BROWSER, "ServiceBrowserPrepare", asked, Some(BROWSER_QUEUE), None).await?;
   // Beside the signals, which come before its reply too.
   let start = browser.call("Start", &());
   let mut start = std::pin::pin!(start);
@@ -622,8 +634,11 @@ fn scope_of(interface: i32, family: i32) -> Scope {
 async fn resolve(connection: Connection, owner: String, item: Item, facts: Arc<BrowserFacts>) {
   let (name, scope) = (item.2.clone(), scope_of(item.0, item.1));
   loop {
-    if let Err(e) = resolve_once(&connection, &owner, &item, scope, &facts).await {
-      log::debug!("[ore] \"{name}\" did not resolve: {e}");
+    match resolve_once(&connection, &owner, &item, scope, &facts).await {
+      // The old record stands until the new one is there, a moment later.
+      Ok(Resolved::OtherHost) => continue,
+      Ok(Resolved::ConnectionGone) => return,
+      Err(e) => log::debug!("[ore] \"{name}\" did not resolve: {e}"),
     }
     facts.report(|table| table.record_gone(&name, scope));
     tokio::time::sleep(RETRY).await;
@@ -634,22 +649,33 @@ async fn resolve(connection: Connection, owner: String, item: Item, facts: Arc<B
 /// address family, address, port, TXT strings, flags.
 type Found = (i32, i32, String, String, String, String, i32, String, u16, Vec<Vec<u8>>, u32);
 
+/// Why a resolver was given up without a failure.
+enum Resolved {
+  /// The name moved to another host (see the module doc).
+  OtherHost,
+  ConnectionGone,
+}
+
 async fn resolve_once(
   connection: &Connection,
   owner: &str,
   item: &Item,
   scope: Scope,
   facts: &BrowserFacts,
-) -> Result<(), CallError> {
+) -> Result<Resolved, CallError> {
   let (interface, family, name, service_type, domain, _) = item.clone();
   let asked = (interface, family, name, service_type, domain, family, NO_FLAGS);
   let (resolver, mut signals) =
-    object(connection, owner, SERVICE_RESOLVER, "ServiceResolverPrepare", asked, None).await?;
+    object(connection, owner, SERVICE_RESOLVER, "ServiceResolverPrepare", asked, None, None).await?;
   resolver.call("Start", &()).await?;
+  let mut host: Option<String> = None;
   while let Some((member, body)) = signals.next().await {
     match member.as_str() {
       "Found" => {
         let found = body.deserialize::<Found>().map_err(|e| CallError::Other(e.to_string()))?;
+        if host.get_or_insert_with(|| found.5.clone()) != &found.5 {
+          return Ok(Resolved::OtherHost);
+        }
         let address = found.7.parse::<IpAddr>().ok().and_then(|ip| Address::seen_on(ip, Some(scope.interface)));
         let record = Record {
           host: found.5.trim_end_matches('.').to_string(),
@@ -663,5 +689,5 @@ async fn resolve_once(
       _ => {}
     }
   }
-  Ok(())
+  Ok(Resolved::ConnectionGone)
 }

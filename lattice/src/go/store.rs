@@ -20,7 +20,7 @@
 // manifest types live in crate::manifest, shared with the packed runner's
 // folder boot (serde_json is in every build since stage 3b).
 
-use crate::manifest::{safe_asset_path, unknown_version, AppFonts, AssetEntry, Manifest};
+use crate::manifest::{safe_asset_path, unknown_version, AppFonts, AssetEntry, Declared, Manifest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -124,13 +124,12 @@ pub fn app_fonts(app_id: &str) -> AppFonts {
   manifest.load_fonts(&version_dir)
 }
 
-/// The build capabilities the current installed version's project
-/// declared it does not use (`Manifest::excluded_capabilities`). Empty
-/// when nothing is installed or the manifest declares no `uses`.
-pub fn app_excluded_capabilities(app_id: &str) -> Vec<&'static str> {
-  let Some(version_dir) = current_version_dir(app_id) else { return Vec::new() };
-  let Some(manifest) = Manifest::load(&version_dir) else { return Vec::new() };
-  manifest.excluded_capabilities()
+/// What the project of the current installed version declares
+/// (`Manifest::declared`). Nothing when none is installed.
+pub fn app_declared(app_id: &str) -> Declared {
+  let Some(version_dir) = current_version_dir(app_id) else { return Declared::default() };
+  let Some(manifest) = Manifest::load(&version_dir) else { return Declared::default() };
+  manifest.declared()
 }
 
 /// The current installed version's manifest displayName, if declared.

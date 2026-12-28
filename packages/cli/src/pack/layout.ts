@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import { collectAssets, loadAppIdentity, manifestUses, manifestWindowSize, RUNTIME_VERSION, SOLIDRT_VERSION, type ManifestFont } from "../lib/project"
+import { collectAssets, loadAppIdentity, manifestDeclarations, manifestWindowSize, RUNTIME_VERSION, SOLIDRT_VERSION, type ManifestFont } from "../lib/project"
 import type { BuiltAsset } from "../types/assets"
 import type { Mode } from "../lib/mode"
 import { runnerGlLibs } from "../lib/artifacts"
@@ -72,7 +72,7 @@ export function buildPackFolder(
     org: identity.org,
     displayName: identity.displayName,
     ...manifestWindowSize(mode.projectDir),
-    ...manifestUses(mode.projectDir),
+    ...manifestDeclarations(mode.projectDir),
     ...(icon ? { icon } : {}),
     runtimeVersion: RUNTIME_VERSION,
     solidrtVersion: SOLIDRT_VERSION,

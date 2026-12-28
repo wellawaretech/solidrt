@@ -43,7 +43,7 @@ fn run_stopped_by(source: &str, wake: Wake, own_platform: bool, stop: Arc<RunSto
     entry: AppSource::Text(source.to_string()),
     wake,
     deadline: TEST_DEADLINE,
-    excluded_capabilities: Vec::new(),
+    declared: crate::manifest::Declared::default(),
     args: Vec::new(),
     own_platform,
   };
@@ -73,7 +73,7 @@ fn start(source: &str, stop: RunStop) -> Going {
     entry: AppSource::Text(source.to_string()),
     wake: wake(),
     deadline: TEST_DEADLINE,
-    excluded_capabilities: Vec::new(),
+    declared: crate::manifest::Declared::default(),
     args: Vec::new(),
     own_platform: false,
   };
@@ -353,7 +353,7 @@ fn a_run_stopped_before_its_engine_leaves_its_fires_pending() {
     entry: AppSource::Text(String::new()),
     wake: Wake::scheduled(vec![fire("yielded", 1000)]),
     deadline: TEST_DEADLINE,
-    excluded_capabilities: Vec::new(),
+    declared: crate::manifest::Declared::default(),
     args: Vec::new(),
     own_platform: false,
   };
