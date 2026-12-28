@@ -11,8 +11,12 @@
 //! while the daemon does and starts again with the next one.
 //!
 //! An object of the daemon (a browser, a resolver, an entry group) is made
-//! with `Server2`'s Prepare calls (Avahi 0.8), which start no signal before
-//! `Start`: its signals are subscribed in between, so none is missed.
+//! with `Server2`'s Prepare calls (Avahi 0.8). A browser and an entry group
+//! send no signal before `Start` or `Commit`: theirs are subscribed in
+//! between, so none is missed. A resolver of Avahi 0.8 does: its answer
+//! follows the reply of the Prepare call when the daemon knows it already
+//! (fixed in 0.9), and is not sent again. So the signals of every resolver
+//! come through one subscription that is there first (`super::routes`).
 //! `Object` frees it when dropped, so a task can be aborted anywhere.
 //!
 //! An open resolver follows a new port, new attributes and a new address of
@@ -22,10 +26,12 @@
 //!
 //! Two things zbus does not do for us:
 //! - It does not check the sender of a signal matched by a well-known name,
-//!   so `Signals` compares it with the daemon's unique name.
+//!   so `Signals`, and `Routes` for a resolver, compare it with the daemon's
+//!   unique name.
 //! - A signal queue that is full holds up the whole connection, the replies
 //!   included. So no task waits for a reply while its own queue can fill:
-//!   a browse resolves each name in a task of its own.
+//!   a browse resolves each name in a task of its own, and the task that
+//!   sorts the resolvers' signals waits for nothing else.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -40,6 +46,7 @@ use zbus::message::{Body, Message, Type};
 use zbus::zvariant::OwnedObjectPath;
 use zbus::{Connection, MatchRule, MessageStream};
 
+use super::routes::{Route, Routes};
 use super::table::{txt_entries, Address, Record, Scope};
 use super::{AdvertisementFacts, BrowserFacts, DiscoveryError, Offer, Running};
 use crate::availability::{self, Availability, Facility};
@@ -59,9 +66,9 @@ const RETRY: Duration = Duration::from_secs(10);
 /// name would go on for ever.
 const MAX_RENAMES: usize = 32;
 
-/// The signals a browser may have waiting: a burst of the names of a large
-/// network, on every interface.
-const BROWSER_QUEUE: usize = 1024;
+/// The signals a browser, or all resolvers together, may have waiting: a
+/// burst of the names of a large network, on every interface.
+const BURST_QUEUE: usize = 1024;
 
 const BUS_NAME: &str = "org.freedesktop.Avahi";
 const SERVER_PATH: &str = "/";
@@ -159,6 +166,12 @@ fn run(mut commands: UnboundedReceiver<Command>) {
       Ok(Err(e)) => return refuse(commands, &format!("no system bus: {e}")),
       Err(_) => return refuse(commands, "the system bus does not answer"),
     };
+    let routes = Routes::new();
+    match tokio::time::timeout(CALL_DEADLINE, resolver_signals(&connection)).await {
+      Ok(Ok(signals)) => drop(tokio::spawn(route(signals, routes.clone()))),
+      Ok(Err(e)) => return refuse(commands, &e.to_string()),
+      Err(_) => return refuse(commands, "the system bus does not answer"),
+    }
     let (daemon, watched) = watch::channel(Daemon::Asking);
     tokio::spawn(watch_daemon(connection.clone(), daemon));
     while let Some(command) = commands.recv().await {
@@ -170,12 +183,15 @@ fn run(mut commands: UnboundedReceiver<Command>) {
             () = keep_advertised(connection, watched, offer, facts) => {}
           }
         }),
-        Command::Browse(service_type, facts, stop) => tokio::spawn(async move {
-          tokio::select! {
-            _ = stop => {}
-            () = keep_browsing(connection, watched, service_type, facts) => {}
-          }
-        }),
+        Command::Browse(service_type, facts, stop) => {
+          let routes = routes.clone();
+          tokio::spawn(async move {
+            tokio::select! {
+              _ = stop => {}
+              () = keep_browsing(connection, routes, watched, service_type, facts) => {}
+            }
+          })
+        }
       };
     }
   });
@@ -421,16 +437,14 @@ impl Signals {
   }
 }
 
-/// Make an object with the server's `method`, and hear its signals.
-async fn object<B>(
+/// Make an object with the server's `method`.
+async fn make<B>(
   connection: &Connection,
-  owner: &str,
   interface: &'static str,
   method: &'static str,
   body: B,
-  queue: Option<usize>,
   facts: Option<Arc<AdvertisementFacts>>,
-) -> Result<(Object, Signals), CallError>
+) -> Result<Object, CallError>
 where
   B: serde::ser::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
 {
@@ -445,7 +459,24 @@ where
       Ok(Object { connection, path, interface, facts })
     })
   };
-  let object: Object = made.await.map_err(|e| CallError::Other(e.to_string()))??;
+  made.await.map_err(|e| CallError::Other(e.to_string()))?
+}
+
+/// Make an object with the server's `method`, and hear its signals. Not for
+/// a resolver (see the module doc).
+async fn object<B>(
+  connection: &Connection,
+  owner: &str,
+  interface: &'static str,
+  method: &'static str,
+  body: B,
+  queue: Option<usize>,
+  facts: Option<Arc<AdvertisementFacts>>,
+) -> Result<(Object, Signals), CallError>
+where
+  B: serde::ser::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
+{
+  let object = make(connection, interface, method, body, facts).await?;
   let rule = signals_of(object.path.as_str()).map(|rule| rule.build());
   let stream = match rule {
     Ok(rule) => MessageStream::for_match_rule(rule, connection, queue).await,
@@ -453,6 +484,40 @@ where
   };
   let stream = stream.map_err(|e| CallError::Other(e.to_string()))?;
   Ok((object, Signals { stream, owner: owner.to_string() }))
+}
+
+/// The signals of every resolver of this connection, those still to be made
+/// included.
+async fn resolver_signals(connection: &Connection) -> zbus::Result<MessageStream> {
+  let rule = MatchRule::builder().msg_type(Type::Signal).sender(BUS_NAME)?.interface(SERVICE_RESOLVER)?.build();
+  MessageStream::for_match_rule(rule, connection, Some(BURST_QUEUE)).await
+}
+
+/// Hand each of `signals` to the resolver it is of, for the life of the
+/// connection.
+async fn route(mut signals: MessageStream, routes: Arc<Routes<Message>>) {
+  while let Some(message) = next_message(&mut signals).await {
+    let header = message.header();
+    if let (Some(sender), Some(path)) = (header.sender(), header.path()) {
+      routes.deliver(sender.as_str(), path.as_str(), message.clone());
+    }
+  }
+}
+
+/// Make a resolver, and hear its signals from the first one on.
+async fn resolver<B>(
+  connection: &Connection,
+  routes: &Arc<Routes<Message>>,
+  owner: &str,
+  body: B,
+) -> Result<(Object, Route<Message>), CallError>
+where
+  B: serde::ser::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
+{
+  let making = routes.making(owner);
+  let object = make(connection, SERVICE_RESOLVER, "ServiceResolverPrepare", body, None).await?;
+  let signals = making.claim(object.path.as_str());
+  Ok((object, signals))
 }
 
 /// A spawned task, aborted when dropped.
@@ -567,6 +632,7 @@ fn text(reply: Message) -> Result<String, CallError> {
 
 async fn keep_browsing(
   connection: Connection,
+  routes: Arc<Routes<Message>>,
   mut daemon: watch::Receiver<Daemon>,
   service_type: String,
   facts: Arc<BrowserFacts>,
@@ -575,7 +641,7 @@ async fn keep_browsing(
   while let Some(owner) = serving(&mut daemon, wait).await {
     let ended = tokio::select! {
       _ = daemon.changed() => Ok(()),
-      ended = browse_once(&connection, &owner, &service_type, &facts) => ended,
+      ended = browse_once(&connection, &routes, &owner, &service_type, &facts) => ended,
     };
     facts.report(|table| table.clear());
     if let Err(e) = ended {
@@ -598,13 +664,14 @@ type Item = (i32, i32, String, String, String, u32);
 
 async fn browse_once(
   connection: &Connection,
+  routes: &Arc<Routes<Message>>,
   owner: &str,
   service_type: &str,
   facts: &Arc<BrowserFacts>,
 ) -> Result<(), CallError> {
   let asked = (ANY, ANY, service_type.to_string(), DEFAULT, NO_FLAGS);
   let (browser, mut signals) =
-    object(connection, owner, SERVICE_BROWSER, "ServiceBrowserPrepare", asked, Some(BROWSER_QUEUE), None).await?;
+    object(connection, owner, SERVICE_BROWSER, "ServiceBrowserPrepare", asked, Some(BURST_QUEUE), None).await?;
   // Beside the signals, which come before its reply too.
   let start = browser.call("Start", &());
   let mut start = std::pin::pin!(start);
@@ -639,11 +706,11 @@ async fn browse_once(
           for (name, scope) in admitted {
             let (interface, family) = (scope.interface as i32, i32::from(scope.family));
             let waited = (interface, family, name.clone(), item.3.clone(), item.4.clone(), item.5);
-            let resolving = resolve(connection.clone(), owner.to_string(), waited, facts.clone());
+            let resolving = resolve(connection.clone(), routes.clone(), owner.to_string(), waited, facts.clone());
             resolvers.insert((name, scope), Task(tokio::spawn(resolving)));
           }
         } else if facts.report(|table| table.seen(&item.2, scope)) {
-          let resolving = resolve(connection.clone(), owner.to_string(), item, facts.clone());
+          let resolving = resolve(connection.clone(), routes.clone(), owner.to_string(), item, facts.clone());
           resolvers.insert(key, Task(tokio::spawn(resolving)));
         }
       }
@@ -660,13 +727,18 @@ fn scope_of(interface: i32, family: i32) -> Scope {
 
 /// Keep `item` resolved: its record, again when it changes, for as long as
 /// this runs.
-async fn resolve(connection: Connection, owner: String, item: Item, facts: Arc<BrowserFacts>) {
+async fn resolve(
+  connection: Connection,
+  routes: Arc<Routes<Message>>,
+  owner: String,
+  item: Item,
+  facts: Arc<BrowserFacts>,
+) {
   let (name, scope) = (item.2.clone(), scope_of(item.0, item.1));
   loop {
-    match resolve_once(&connection, &owner, &item, scope, &facts).await {
+    match resolve_once(&connection, &routes, &owner, &item, scope, &facts).await {
       // The old record stands until the new one is there, a moment later.
-      Ok(Resolved::OtherHost) => continue,
-      Ok(Resolved::ConnectionGone) => return,
+      Ok(Resolved::OtherHost | Resolved::Behind) => continue,
       Err(e) => log::debug!("[ore] \"{name}\" did not resolve: {e}"),
     }
     facts.report(|table| table.record_gone(&name, scope));
@@ -682,11 +754,13 @@ type Found = (i32, i32, String, String, String, String, i32, String, u16, Vec<Ve
 enum Resolved {
   /// The name moved to another host (see the module doc).
   OtherHost,
-  ConnectionGone,
+  /// More changes came than its queue holds.
+  Behind,
 }
 
 async fn resolve_once(
   connection: &Connection,
+  routes: &Arc<Routes<Message>>,
   owner: &str,
   item: &Item,
   scope: Scope,
@@ -694,12 +768,12 @@ async fn resolve_once(
 ) -> Result<Resolved, CallError> {
   let (interface, family, name, service_type, domain, _) = item.clone();
   let asked = (interface, family, name, service_type, domain, family, NO_FLAGS);
-  let (resolver, mut signals) =
-    object(connection, owner, SERVICE_RESOLVER, "ServiceResolverPrepare", asked, None, None).await?;
+  let (resolver, mut signals) = resolver(connection, routes, owner, asked).await?;
   resolver.call("Start", &()).await?;
   let mut host: Option<String> = None;
-  while let Some((member, body)) = signals.next().await {
-    match member.as_str() {
+  while let Some(message) = signals.next().await {
+    let (header, body) = (message.header(), message.body());
+    match header.member().map_or("", |member| member.as_str()) {
       "Found" => {
         let found = body.deserialize::<Found>().map_err(|e| CallError::Other(e.to_string()))?;
         if host.get_or_insert_with(|| found.5.clone()) != &found.5 {
@@ -719,5 +793,5 @@ async fn resolve_once(
       _ => {}
     }
   }
-  Ok(Resolved::ConnectionGone)
+  Ok(Resolved::Behind)
 }

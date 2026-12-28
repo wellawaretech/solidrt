@@ -28,6 +28,8 @@
 mod local;
 #[cfg(any(test, target_os = "windows", target_os = "android"))]
 pub(crate) mod names;
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos", target_os = "android", target_os = "ios"))))]
+pub(crate) mod routes;
 pub(crate) mod table;
 #[cfg(all(not(test), any(target_os = "windows", target_os = "android", target_os = "macos", target_os = "ios")))]
 mod worker;

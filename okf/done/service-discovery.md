@@ -362,6 +362,18 @@ output was not kept, so it is run again with the Apple arm.
 What the build showed that the plan did not know. Each one was seen on a
 machine, not only read.
 
+**Linux**
+
+- Avahi 0.8 sends the answer of a resolver directly after the reply of
+  `ServiceResolverPrepare`, before `Start`, when it knows the answer already,
+  and does not send it again. A subscription to the path of the resolver
+  misses it, so a service that was there before the browse was never found.
+  Avahi 0.9 fixes it (its commit 9f8780384, "Emit the ServiceResolver
+  Found/Failure signals at the correct time"). Ubuntu 24.04 has 0.8; a
+  machine with 0.9 does not show the fault. One subscription for all
+  resolvers is made before the first of them, and `ore/src/discovery/routes.rs`
+  sorts the signals by path.
+
 **Windows**
 
 - A dot in a service name splits the name into DNS labels, on the wire, so

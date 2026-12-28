@@ -12,6 +12,7 @@ mod density;
 mod dialog;
 mod discovery;
 mod discovery_names;
+mod discovery_routes;
 mod file_id;
 mod file_private;
 mod file_replace;
