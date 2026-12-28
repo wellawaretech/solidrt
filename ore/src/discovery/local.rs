@@ -7,7 +7,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::table::{Address, Record, Scope};
-use super::{lock, AdvertisementFacts, BrowserFacts, Offer, Running};
+use super::{lock, AdvertisementFacts, BrowserFacts, DiscoveryError, Offer, Running};
 
 /// The host name and the name of an offer without one.
 const HOST: &str = "localhost";
@@ -22,8 +22,42 @@ pub(super) struct Network {
 #[derive(Default)]
 struct Members {
   next_id: u64,
-  offers: Vec<(u64, String, Offer)>,
+  offers: Vec<Announced>,
   browsers: Vec<(u64, String, Arc<BrowserFacts>)>,
+}
+
+struct Announced {
+  id: u64,
+  name: String,
+  offer: Offer,
+  // Its member holds them, and drops them to say that it is withdrawn.
+  facts: Weak<AdvertisementFacts>,
+}
+
+impl Members {
+  /// The browsers for the type of `offer`.
+  fn browsers_for<'a>(&'a self, offer: &'a Offer) -> impl Iterator<Item = &'a Arc<BrowserFacts>> {
+    let of_type = |service_type: &str| service_type.eq_ignore_ascii_case(&offer.service_type);
+    self.browsers.iter().filter(move |(_, service_type, _)| of_type(service_type)).map(|(_, _, browser)| browser)
+  }
+
+  /// Take `name` from the browsers for the type of `offer`, and show what
+  /// waited for the room.
+  fn hide(&self, name: &str, offer: &Offer) {
+    for browser in self.browsers_for(offer) {
+      let admitted = browser.report(|table| {
+        table.gone(name, SCOPE);
+        table.admit()
+      });
+      for (name, _) in admitted {
+        let same =
+          |one: &&Announced| one.name == name && one.offer.service_type.eq_ignore_ascii_case(&offer.service_type);
+        if let Some(one) = self.offers.iter().find(same) {
+          show(browser, &one.name, &one.offer);
+        }
+      }
+    }
+  }
 }
 
 /// Leaves the network when dropped.
@@ -64,7 +98,7 @@ impl Network {
       members
         .offers
         .iter()
-        .any(|(_, other, before)| other == name && before.service_type.eq_ignore_ascii_case(&offer.service_type))
+        .any(|one| one.name == name && one.offer.service_type.eq_ignore_ascii_case(&offer.service_type))
     };
     let mut name = asked.clone();
     let mut copy = 1;
@@ -74,13 +108,9 @@ impl Network {
     }
     let id = members.next_id;
     members.next_id += 1;
-    for (_, service_type, browser) in &members.browsers {
-      if service_type.eq_ignore_ascii_case(&offer.service_type) {
-        show(browser, &name, &offer);
-      }
-    }
+    members.browsers_for(&offer).for_each(|browser| show(browser, &name, &offer));
     facts.registered(&name);
-    members.offers.push((id, name, offer));
+    members.offers.push(Announced { id, name, offer, facts: Arc::downgrade(&facts) });
     drop(members);
     self.member(id, Some(facts))
   }
@@ -90,7 +120,7 @@ impl Network {
     let id = members.next_id;
     members.next_id += 1;
     facts.listening();
-    for (_, name, offer) in &members.offers {
+    for Announced { name, offer, .. } in &members.offers {
       if offer.service_type.eq_ignore_ascii_case(service_type) {
         show(&facts, name, offer);
       }
@@ -103,14 +133,32 @@ impl Network {
   fn leave(&self, id: u64) {
     let mut members = lock(&self.members);
     members.browsers.retain(|(member, _, _)| *member != id);
-    let Some(at) = members.offers.iter().position(|(member, _, _)| *member == id) else {
+    let Some(at) = members.offers.iter().position(|one| one.id == id) else {
       return;
     };
-    let (_, name, offer) = members.offers.remove(at);
-    for (_, service_type, browser) in &members.browsers {
-      if service_type.eq_ignore_ascii_case(&offer.service_type) {
-        browser.report(|table| table.gone(&name, SCOPE));
-      }
+    let left = members.offers.remove(at);
+    members.hide(&left.name, &left.offer);
+  }
+
+  /// See `Session::rename_local`.
+  pub(super) fn rename(&self, from: &str, to: &str) {
+    let mut members = lock(&self.members);
+    let Some(at) = members.offers.iter().position(|one| one.name == from) else {
+      return;
+    };
+    members.offers[at].name = to.to_string();
+    let renamed = &members.offers[at];
+    members.hide(from, &renamed.offer);
+    members.browsers_for(&renamed.offer).for_each(|browser| show(browser, to, &renamed.offer));
+    if let Some(facts) = renamed.facts.upgrade() {
+      facts.registered(to);
     }
+  }
+
+  /// See `Session::fail_local`.
+  pub(super) fn fail(&self, error: DiscoveryError) {
+    let members = lock(&self.members);
+    members.offers.iter().filter_map(|one| one.facts.upgrade()).for_each(|facts| facts.failed(error.clone()));
+    members.browsers.iter().for_each(|(_, _, browser)| browser.failed(error.clone()));
   }
 }

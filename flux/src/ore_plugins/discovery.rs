@@ -1,9 +1,8 @@
 //! `flux:discovery`: `advertise` and `browse`, a thin marshalling layer over
 //! `ore::discovery`'s `Session`, the session this engine keeps. ore owns the
 //! platform arms, the state of the services and the events made of it, and
-//! the rules for a type, a name and a TXT; this reads the arguments, checks
-//! the type against the ones the app's project declares, and turns a
-//! service into an object.
+//! the rules for a type, a name, a TXT and what the app's project declares;
+//! this reads the arguments, and turns a service into an object.
 //!
 //! What holds the engine: a call until its answer and a `close` until the
 //! withdrawal are work in flight; a loop over a browser, a read of `closed`
@@ -44,8 +43,6 @@ struct DiscoveryState(#[qjs(skip_trace)] Rc<Inner>);
 
 struct Inner {
   session: Arc<Session>,
-  // The types the app's project declares; None where no project says.
-  declared: RefCell<Option<Vec<String>>>,
   // Tells the listeners of one advertisement from another's.
   next_advertisement: Cell<u64>,
 }
@@ -53,7 +50,7 @@ struct Inner {
 /// Store the discovery session in userdata. Runs at engine init, before any
 /// module import.
 pub(crate) fn store_state(ctx: &Ctx<'_>) {
-  let inner = Inner { session: Session::new(), declared: RefCell::default(), next_advertisement: Cell::default() };
+  let inner = Inner { session: Session::new(), next_advertisement: Cell::default() };
   ctx.store_userdata(DiscoveryState(Rc::new(inner))).expect("store discovery state");
 }
 
@@ -61,13 +58,18 @@ fn state(ctx: &Ctx<'_>) -> Option<DiscoveryState> {
   ctx.userdata::<DiscoveryState>().map(|state| (*state).clone())
 }
 
+/// This engine's discovery session, for the embedder's test.
+pub fn session(ctx: &Ctx<'_>) -> Option<Arc<Session>> {
+  state(ctx).map(|state| state.0.session.clone())
+}
+
 /// Never reach the network in this engine: its advertisements are seen by
 /// its own browsers only (a test host's engine, a render). Every call then
 /// works, so the engine reports the facility available whatever the
 /// platform has.
 pub fn set_record_only(ctx: &Ctx<'_>) {
-  if let Some(state) = state(ctx) {
-    state.0.session.set_local();
+  if let Some(session) = session(ctx) {
+    session.set_local();
     crate::availability::set_override(ctx, Facility::Discovery, Availability::Available);
   }
 }
@@ -77,17 +79,17 @@ pub fn set_record_only(ctx: &Ctx<'_>) {
 /// that check the declaration themselves (iOS). Without this call every
 /// type is allowed (a file with no project).
 pub fn set_declared_types(ctx: &Ctx<'_>, types: Vec<String>) {
-  if let Some(state) = state(ctx) {
-    *state.0.declared.borrow_mut() = Some(types);
+  if let Some(session) = session(ctx) {
+    session.set_declared(types);
   }
 }
 
 /// What an isolate takes over from `ctx`'s engine: the declared types, and
 /// whether the session stays local.
 pub(crate) fn inherited(ctx: &Ctx<'_>) -> impl FnOnce(&Ctx<'_>) + Send + 'static {
-  let state = state(ctx);
-  let local = state.as_ref().is_some_and(|state| state.0.session.is_local());
-  let declared = state.and_then(|state| state.0.declared.borrow().clone());
+  let session = session(ctx);
+  let local = session.as_ref().is_some_and(|session| session.is_local());
+  let declared = session.and_then(|session| session.declared());
   move |ctx| {
     if local {
       set_record_only(ctx);
@@ -126,6 +128,10 @@ impl ThrowJs for Refused {
     let Refused(api, error) = self;
     let message = format!("{api}: {error}");
     match error {
+      // What to do about it, too.
+      DiscoveryError::Undeclared(_) => {
+        throw_dom_exception(ctx, "NotSupportedError", &format!("{message} in {DECLARATION} (package.json)"))
+      }
       DiscoveryError::Unavailable => throw_dom_exception(ctx, "NotSupportedError", &message),
       DiscoveryError::NotAllowed => throw_dom_exception(ctx, "NotAllowedError", &message),
       DiscoveryError::TimedOut => throw_dom_exception(ctx, "TimeoutError", &message),
@@ -135,33 +141,12 @@ impl ThrowJs for Refused {
   }
 }
 
-/// A call the app's project does not allow: the message says what to do.
-struct Undeclared(String);
-
-/// Why a call has no answer of ore's.
-enum CallError {
-  Undeclared(Undeclared),
-  Refused(Refused),
-}
-
-impl ThrowJs for CallError {
-  fn throw(self, ctx: &Ctx<'_>) -> rquickjs::Error {
-    match self {
-      CallError::Undeclared(Undeclared(message)) => throw_dom_exception(ctx, "NotSupportedError", &message),
-      CallError::Refused(refused) => refused.throw(ctx),
-    }
+/// Refuse `service_type` where the project left the whole facility out.
+fn allowed(ctx: &Ctx<'_>, service_type: &str) -> Result<(), DiscoveryError> {
+  if crate::capability_excluded(ctx, Facility::Discovery.name()) {
+    return Err(DiscoveryError::Undeclared(service_type.to_string()));
   }
-}
-
-/// Whether the app's project allows `api` for `service_type`.
-fn allowed(ctx: &Ctx<'_>, inner: &Inner, api: &str, service_type: &str) -> Result<(), Undeclared> {
-  let types = inner.declared.borrow();
-  // Types are DNS labels: their case does not tell them apart.
-  let declared = types.as_ref().is_none_or(|types| types.iter().any(|one| one.eq_ignore_ascii_case(service_type)));
-  if declared && !crate::capability_excluded(ctx, Facility::Discovery.name()) {
-    return Ok(());
-  }
-  Err(Undeclared(format!("{api}: the project does not declare \"{service_type}\" in {DECLARATION} (package.json)")))
+  Ok(())
 }
 
 /// The state, or the throw of an engine without one.
@@ -178,7 +163,7 @@ fn valid(ctx: &Ctx<'_>, api: &'static str, checked: Result<(), DiscoveryError>) 
 fn advertise<'js>(
   ctx: Ctx<'js>,
   options: OptArg<Value<'js>>,
-) -> rquickjs::Result<Promised<impl Future<Output = JsResult<Advertised, CallError>>>> {
+) -> rquickjs::Result<Promised<impl Future<Output = JsResult<Advertised, Refused>>>> {
   const API: &str = "advertise";
   let fields = Fields::of(&ctx, API, options)?;
   let port = fields.whole::<u16>("port", "a whole number from 1 to 65535")?;
@@ -198,10 +183,10 @@ fn advertise<'js>(
   let timeout = fields.time("timeoutMs")?.unwrap_or(DEFAULT_START_TIMEOUT);
   valid(&ctx, API, ore::discovery::validate(&offer))?;
   let state = usable_state(&ctx, API)?;
-  let asked = allowed(&ctx, &state.0, API, &offer.service_type).map(|()| state.0.session.advertise(offer, timeout));
+  let asked = allowed(&ctx, &offer.service_type).map(|()| state.0.session.advertise(offer, timeout));
   Ok(with_hold(PendingOps::of(&ctx).in_flight(API), async move {
-    let advertisement = asked.map_err(CallError::Undeclared)?.await;
-    advertisement.map(Advertised).map_err(|error| CallError::Refused(Refused(API, error)))
+    let refused = |error| Refused(API, error);
+    asked.map_err(refused)?.await.map(Advertised).map_err(refused)
   }))
 }
 
@@ -210,7 +195,7 @@ fn browse<'js>(
   ctx: Ctx<'js>,
   service_type: Value<'js>,
   options: OptArg<Value<'js>>,
-) -> rquickjs::Result<Promised<impl Future<Output = JsResult<Browsed, CallError>>>> {
+) -> rquickjs::Result<Promised<impl Future<Output = JsResult<Browsed, Refused>>>> {
   const API: &str = "browse";
   let Some(service_type) = text(&service_type) else {
     return Err(Exception::throw_type(&ctx, &format!("{API}: the type must be a string, like \"_mygame._tcp\"")));
@@ -220,11 +205,10 @@ fn browse<'js>(
   let timeout = fields.time("timeoutMs")?.unwrap_or(DEFAULT_START_TIMEOUT);
   valid(&ctx, API, ore::discovery::validate_type(&service_type))?;
   let state = usable_state(&ctx, API)?;
-  let asked =
-    allowed(&ctx, &state.0, API, &service_type).map(|()| state.0.session.browse(&service_type, max_services, timeout));
+  let asked = allowed(&ctx, &service_type).map(|()| state.0.session.browse(&service_type, max_services, timeout));
   Ok(with_hold(PendingOps::of(&ctx).in_flight(API), async move {
-    let browser = asked.map_err(CallError::Undeclared)?.await;
-    browser.map(Browsed).map_err(|error| CallError::Refused(Refused(API, error)))
+    let refused = |error| Refused(API, error);
+    asked.map_err(refused)?.await.map(Browsed).map_err(refused)
   }))
 }
 
@@ -279,6 +263,10 @@ impl<'js> JsAdvertisement<'js> {
       return Err(Exception::throw_type(&ctx, "onRename: the callback must be a function"));
     };
     let advertisement = this.borrow();
+    if advertisement.inner.ended() {
+      // No name comes any more, and a listener would hold the engine.
+      return Function::new(ctx.clone(), || {});
+    }
     let event = rename_event(advertisement.id);
     let remove = register_listener(&ctx, event.clone(), callback, false)?;
     if !advertisement.watched.replace(true) {

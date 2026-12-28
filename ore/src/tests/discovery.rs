@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use crate::discovery::table::{next_event, txt_entries, Record, Scope, Table};
+use crate::discovery::table::{next_event, txt_entries, Record, Scope, Table, MAX_ADDRESSES};
 use crate::discovery::{
   validate, validate_type, Address, DiscoveryError, Event, Offer, Service, Session, DEFAULT_MAX_SERVICES,
 };
@@ -159,6 +159,32 @@ fn a_full_table_leaves_the_rest_out_and_has_room_again() {
 }
 
 #[test]
+fn a_name_that_found_no_room_waits_for_it() {
+  let mut table = Table::new(TYPE.to_string(), 1);
+  table.seen("a", LAN);
+  for (name, scope) in [("b", LAN), ("b", LAN_V6), ("c", LAN), ("d", LAN)] {
+    assert!(!table.seen(name, scope));
+  }
+  assert!(table.admit().is_empty(), "no room");
+  table.gone("c", LAN);
+  table.gone("a", LAN);
+  let b = |scope| ("b".to_string(), scope);
+  assert_eq!(table.admit(), [b(LAN), b(LAN_V6)]);
+  table.gone("b", LAN);
+  table.gone("b", LAN_V6);
+  assert_eq!(table.admit(), [("d".to_string(), LAN)], "c went while it waited");
+}
+
+#[test]
+fn a_peer_with_any_number_of_addresses_gives_a_few() {
+  let mut table = table();
+  table.seen("a", LAN);
+  let addresses: Vec<String> = (0..200).map(|last| format!("192.0.2.{last}")).collect();
+  table.record("a", LAN, record("h", 1, &addresses.iter().map(String::as_str).collect::<Vec<_>>()));
+  assert_eq!(table.services()[0].addresses.len(), MAX_ADDRESSES);
+}
+
+#[test]
 fn a_reader_that_was_away_gets_the_latest_state_once() {
   let (mut table, mut reader) = (table(), Reader::default());
   table.seen("a", LAN);
@@ -286,5 +312,58 @@ fn a_session_answers_invalid_arguments_and_no_service() {
     // The unit tests have no arm.
     assert!(matches!(session.browse(TYPE, 1, TIMEOUT).await, Err(DiscoveryError::Unavailable)));
     assert!(matches!(session.advertise(offer(None), TIMEOUT).await, Err(DiscoveryError::Unavailable)));
+  });
+}
+
+#[test]
+fn a_rename_reaches_the_app_and_the_browsers() {
+  block_on(async {
+    let session = Session::new();
+    session.set_local();
+    let browser = session.browse(TYPE, DEFAULT_MAX_SERVICES, TIMEOUT).await.expect("browse");
+    let advertisement = session.advertise(offer(Some("Desk")), TIMEOUT).await.expect("advertise");
+    let renamed = advertisement.renamed("Desk".to_string());
+    session.rename_local("Desk", "Desk (2)");
+    assert_eq!(renamed.await.as_deref(), Some("Desk (2)"));
+    assert_eq!(advertisement.name(), "Desk (2)");
+    let names: Vec<String> = browser.services().into_iter().map(|service| service.name).collect();
+    assert_eq!(names, ["Desk (2)"]);
+    advertisement.close().await;
+    assert!(browser.services().is_empty());
+    assert_eq!(advertisement.renamed("Desk (2)".to_string()).await, None);
+  });
+}
+
+#[test]
+fn what_the_os_ends_tells_why_whenever_it_is_asked() {
+  block_on(async {
+    let session = Session::new();
+    session.set_local();
+    let browser = session.browse(TYPE, DEFAULT_MAX_SERVICES, TIMEOUT).await.expect("browse");
+    let mut events = browser.events();
+    let ended = session.advertise(offer(Some("A")), TIMEOUT).await.expect("advertise");
+    let left = session.advertise(offer(Some("B")), TIMEOUT).await.expect("advertise");
+    let (before, closed) = (ended.closed(), left.closed());
+    left.close().await;
+    session.fail_local(DiscoveryError::NotAllowed);
+    assert_eq!(before.await, Err(DiscoveryError::NotAllowed));
+    ended.close().await;
+    assert_eq!(ended.closed().await, Err(DiscoveryError::NotAllowed), "also after a close");
+    assert_eq!((closed.await, left.closed().await), (Ok(()), Ok(())), "closed before");
+    assert_eq!(events.next().await, Err(DiscoveryError::NotAllowed));
+    assert!(browser.services().is_empty());
+  });
+}
+
+#[test]
+fn a_session_takes_the_declared_types_only() {
+  block_on(async {
+    let session = Session::new();
+    session.set_local();
+    session.set_declared(vec!["_other._tcp".to_string()]);
+    let undeclared = DiscoveryError::Undeclared(TYPE.to_string());
+    assert_eq!(session.advertise(offer(None), TIMEOUT).await.err(), Some(undeclared.clone()));
+    assert_eq!(session.browse(TYPE, DEFAULT_MAX_SERVICES, TIMEOUT).await.err(), Some(undeclared));
+    assert!(session.browse("_OTHER._tcp", DEFAULT_MAX_SERVICES, TIMEOUT).await.is_ok());
   });
 }

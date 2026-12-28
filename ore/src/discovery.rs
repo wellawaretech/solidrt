@@ -2,7 +2,7 @@
 //! and a live view of the ones that are there, through the service the OS
 //! runs for it. The runtime speaks no mDNS of its own: a second responder
 //! beside the OS's shares its port badly, answers for the same host name,
-//! and is not allowed on iOS (okf/plans/service-discovery.md).
+//! and is not allowed on iOS (okf/done/service-discovery.md).
 //!
 //! The arms: Avahi over D-Bus (`linux`, Linux and the BSDs), the
 //! DNS-SD calls of Windows (`windows`), `NsdManager` (`android`) and `dns_sd`
@@ -82,6 +82,9 @@ pub enum DiscoveryError {
   Unavailable,
   /// The person or the platform denied the app the local network.
   NotAllowed,
+  /// The project of the app does not name this service type
+  /// (`Session::set_declared`).
+  Undeclared(String),
   /// The arguments break the contract; the message says how.
   Invalid(String),
   /// The OS did not answer in the time given.
@@ -96,6 +99,7 @@ impl std::fmt::Display for DiscoveryError {
       DiscoveryError::Unavailable => f.write_str("service discovery is not available here"),
       DiscoveryError::NotAllowed => f.write_str("the app may not use the local network"),
       DiscoveryError::TimedOut => f.write_str("the service discovery of the system did not answer in time"),
+      DiscoveryError::Undeclared(service_type) => write!(f, "the project does not declare \"{service_type}\""),
       DiscoveryError::Invalid(message) | DiscoveryError::Failed(message) => f.write_str(message),
     }
   }
@@ -263,6 +267,8 @@ impl AdvertisementFacts {
 /// session ends.
 pub struct Advertisement {
   state: watch::Receiver<AdvertisementState>,
+  // Whether `close` came while it ran: one the OS had ended stays ended by
+  // the OS.
   closing: watch::Sender<bool>,
   running: Mutex<Option<Running>>,
 }
@@ -273,14 +279,17 @@ impl Advertisement {
     self.state.borrow().name.clone()
   }
 
-  fn ended(&self) -> bool {
+  /// Whether it is over: no rename comes any more.
+  pub fn ended(&self) -> bool {
     *self.closing.borrow() || self.state.borrow().phase.ended()
   }
 
   /// Withdraw it, answered when the OS has the withdrawal. It starts at the
   /// call; a second call waits for the same.
   pub fn close(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
-    self.closing.send_replace(true);
+    if !self.state.borrow().phase.ended() {
+      self.closing.send_replace(true);
+    }
     let running = lock(&self.running).take();
     drop(running);
     withdrawn(self.state.clone())
@@ -452,6 +461,9 @@ impl Events {
 /// The discovery session of one engine (see the module doc).
 pub struct Session {
   local: AtomicBool,
+  // The service types the app's project declares; None where no project
+  // says, and every type is allowed.
+  declared: Mutex<Option<Vec<String>>>,
   network: Arc<local::Network>,
   owned: Arc<Mutex<Owned>>,
 }
@@ -487,7 +499,12 @@ impl Owned {
 
 impl Session {
   pub fn new() -> Arc<Session> {
-    Arc::new(Session { local: AtomicBool::new(false), network: Arc::default(), owned: Arc::default() })
+    Arc::new(Session {
+      local: AtomicBool::new(false),
+      declared: Mutex::default(),
+      network: Arc::default(),
+      owned: Arc::default(),
+    })
   }
 
   /// Never reach the network in this session (see the module doc).
@@ -499,6 +516,41 @@ impl Session {
     self.local.load(Ordering::Relaxed)
   }
 
+  /// In a local session: another host takes the name `from`, so the service
+  /// of that name gets `to`. For the tests of an embedder.
+  pub fn rename_local(&self, from: &str, to: &str) {
+    self.network.rename(from, to);
+  }
+
+  /// In a local session: the OS ends everything that runs, with `error`.
+  /// For the tests of an embedder.
+  pub fn fail_local(&self, error: DiscoveryError) {
+    self.network.fail(error);
+  }
+
+  /// Allow only `types` in this session: the ones the app's project
+  /// declares. A call for another answers `Undeclared` on every platform, as
+  /// it would on the ones that check the declaration themselves (iOS).
+  pub fn set_declared(&self, types: Vec<String>) {
+    *lock(&self.declared) = Some(types);
+  }
+
+  /// What `set_declared` was told.
+  pub fn declared(&self) -> Option<Vec<String>> {
+    lock(&self.declared).clone()
+  }
+
+  fn check_declared(&self, service_type: &str) -> Result<(), DiscoveryError> {
+    // Types are DNS labels: their case does not tell them apart.
+    let declared =
+      lock(&self.declared).as_ref().is_none_or(|types| types.iter().any(|one| one.eq_ignore_ascii_case(service_type)));
+    if declared {
+      Ok(())
+    } else {
+      Err(DiscoveryError::Undeclared(service_type.to_string()))
+    }
+  }
+
   /// Announce `offer`, answered once the OS has registered it, or with why
   /// not within `timeout`. The registration starts at the call, and is
   /// withdrawn when the future is dropped before its answer.
@@ -507,7 +559,7 @@ impl Session {
     offer: Offer,
     timeout: Duration,
   ) -> impl std::future::Future<Output = Result<Arc<Advertisement>, DiscoveryError>> + Send + 'static {
-    let asked = validate(&offer).and_then(|()| {
+    let asked = validate(&offer).and_then(|()| self.check_declared(&offer.service_type)).and_then(|()| {
       let name = offer.name.clone().unwrap_or_default();
       let (state, receiver) = watch::channel(AdvertisementState { phase: Phase::Starting, name });
       let facts = Arc::new(AdvertisementFacts { state });
@@ -538,7 +590,7 @@ impl Session {
     max_services: usize,
     timeout: Duration,
   ) -> impl std::future::Future<Output = Result<Arc<Browser>, DiscoveryError>> + Send + 'static {
-    let asked = validate_type(service_type).and_then(|()| {
+    let asked = validate_type(service_type).and_then(|()| self.check_declared(service_type)).and_then(|()| {
       let table = Table::new(service_type.to_string(), max_services);
       let (state, receiver) = watch::channel(BrowserState { phase: Phase::Starting, table });
       let facts = Arc::new(BrowserFacts { state });

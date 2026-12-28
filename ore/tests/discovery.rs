@@ -180,6 +180,23 @@ fn a_session_that_ends_withdraws_and_its_name_is_free_again() {
   });
 }
 
+#[test]
+fn a_session_that_follows_at_once_gets_the_name() {
+  block_on(async {
+    let service_type = unique_type();
+    let mut before = Session::new();
+    advertise(&before, offer(&service_type, Some("Reload"), PORT)).await;
+    for _ in 0..3 {
+      // As a dev reload: nobody waits for the withdrawal.
+      let next = Session::new();
+      drop(std::mem::replace(&mut before, next));
+      let advertisement = advertise(&before, offer(&service_type, Some("Reload"), PORT)).await;
+      tokio::time::sleep(QUIET).await;
+      assert_eq!(advertisement.name(), "Reload");
+    }
+  });
+}
+
 /// Advertises until it is killed when `HELPER_TYPE` is set; nothing in a
 /// normal run.
 #[test]

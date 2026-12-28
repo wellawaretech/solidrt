@@ -74,8 +74,12 @@ const COLLISION_ERROR: &str = "org.freedesktop.Avahi.CollisionError";
 
 /// AVAHI_IF_UNSPEC and AVAHI_PROTO_UNSPEC: every interface, both families.
 const ANY: i32 = -1;
-/// AVAHI_SERVER_RUNNING: the host name is settled, services can be added.
+/// AvahiServerState. Running: the host name is settled, services can be
+/// added. Registering and collision come before it: the daemon settles the
+/// name, after its start or when another host has it.
+const SERVER_REGISTERING: i32 = 1;
 const SERVER_RUNNING: i32 = 2;
+const SERVER_COLLISION: i32 = 3;
 /// AvahiEntryGroupState.
 const GROUP_ESTABLISHED: i32 = 2;
 const GROUP_COLLISION: i32 = 3;
@@ -94,7 +98,7 @@ enum Command {
 /// The daemon as the watch task sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Daemon {
-  /// Not asked yet.
+  /// Not asked yet, or about to serve: a call waits.
   Asking,
   /// Not there, or not able to serve.
   Down,
@@ -219,9 +223,10 @@ async fn watch_daemon(connection: Connection, daemon: watch::Sender<Daemon>) {
   loop {
     let now = look(&connection).await;
     let next = match (now, &*daemon.borrow()) {
-      (None, _) => Daemon::Down,
-      (Some(owner), Daemon::Up { owner: before, run }) if owner == *before => Daemon::Up { owner, run: *run },
-      (Some(owner), _) => {
+      (Seen::Down, _) => Daemon::Down,
+      (Seen::Settling, _) => Daemon::Asking,
+      (Seen::Serving(owner), Daemon::Up { owner: before, run }) if owner == *before => Daemon::Up { owner, run: *run },
+      (Seen::Serving(owner), _) => {
         run += 1;
         Daemon::Up { owner, run }
       }
@@ -245,27 +250,42 @@ async fn watch_daemon(connection: Connection, daemon: watch::Sender<Daemon>) {
   }
 }
 
-/// The unique name of a daemon whose server runs now.
-async fn look(connection: &Connection) -> Option<String> {
+/// What one look at the daemon gives.
+enum Seen {
+  Down,
+  /// It settles its host name.
+  Settling,
+  /// Its server runs, under this unique name.
+  Serving(String),
+}
+
+async fn look(connection: &Connection) -> Seen {
   let state = match call(connection, SERVER_PATH, SERVER, "GetState", &()).await {
     Ok(state) => state,
     Err(e) => {
       log::debug!("[ore] Avahi does not answer: {e}");
-      return None;
+      return Seen::Down;
     }
   };
-  let owner = state.header().sender()?.to_string();
-  (state.body().deserialize::<i32>().ok()? == SERVER_RUNNING).then_some(owner)
+  match (state.body().deserialize::<i32>(), state.header().sender()) {
+    (Ok(SERVER_RUNNING), Some(owner)) => Seen::Serving(owner.to_string()),
+    (Ok(SERVER_REGISTERING | SERVER_COLLISION), _) => Seen::Settling,
+    _ => Seen::Down,
+  }
 }
 
 fn settle(daemon: &watch::Sender<Daemon>, now: Daemon) {
-  let up = matches!(now, Daemon::Up { .. });
+  let there = match now {
+    Daemon::Asking => Availability::Unknown,
+    Daemon::Down => Availability::Unavailable,
+    Daemon::Up { .. } => Availability::Available,
+  };
   daemon.send_if_modified(|before| {
     let changed = *before != now;
     *before = now;
     changed
   });
-  availability::set(Facility::Discovery, if up { Availability::Available } else { Availability::Unavailable });
+  availability::set(Facility::Discovery, there);
 }
 
 /// Wait until the daemon serves, and give its unique name. None when it is
@@ -612,7 +632,16 @@ async fn browse_once(
         let key = (item.2.clone(), scope);
         if member == "ItemRemove" {
           resolvers.remove(&key);
-          facts.report(|table| table.gone(&item.2, scope));
+          let admitted = facts.report(|table| {
+            table.gone(&item.2, scope);
+            table.admit()
+          });
+          for (name, scope) in admitted {
+            let (interface, family) = (scope.interface as i32, i32::from(scope.family));
+            let waited = (interface, family, name.clone(), item.3.clone(), item.4.clone(), item.5);
+            let resolving = resolve(connection.clone(), owner.to_string(), waited, facts.clone());
+            resolvers.insert((name, scope), Task(tokio::spawn(resolving)));
+          }
         } else if facts.report(|table| table.seen(&item.2, scope)) {
           let resolving = resolve(connection.clone(), owner.to_string(), item, facts.clone());
           resolvers.insert(key, Task(tokio::spawn(resolving)));

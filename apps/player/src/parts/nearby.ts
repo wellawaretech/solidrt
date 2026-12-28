@@ -10,7 +10,14 @@ export const SERVICE_TYPE = "_solidrt._tcp"
 /** The most characters of a text from the network: one line of a row. */
 const MAX_TEXT = 48
 
-/** The most servers the list holds: past this it is noise, or an attack. */
+/** What ends a text that is cut. */
+const ELLIPSIS = "..."
+
+/** Accents that stack past the most that any script puts on one letter: they
+ * would draw over the rows above and below. The first two stay. */
+const STACKED_MARKS = /(\p{M}{2})\p{M}+/gu
+
+/** The most servers the list shows: past this it is noise, or an attack. */
 const MAX_SERVERS = 32
 
 export type NearbyServer = {
@@ -23,11 +30,16 @@ export type NearbyServer = {
 }
 
 /** A text from the network as one short line: without control characters,
- * the marks that turn the text direction among them, and cut to `MAX_TEXT`. */
+ * the marks that turn the text direction among them, without stacks of
+ * accents, and cut to `MAX_TEXT`. */
 export function cleanText(text: string): string {
-  let clean = text.replace(/[\p{C}\p{Z}]+/gu, " ").trim()
+  let clean = text
+    .replace(/[\p{C}\p{Z}]+/gu, " ")
+    .replace(STACKED_MARKS, "$1")
+    .trim()
   let letters = [...clean]
-  return letters.length > MAX_TEXT ? letters.slice(0, MAX_TEXT - 3).join("") + "..." : clean
+  if (letters.length <= MAX_TEXT) return clean
+  return letters.slice(0, MAX_TEXT - ELLIPSIS.length).join("") + ELLIPSIS
 }
 
 /** What the list shows for `service`; null when it has no address to dial:
@@ -44,22 +56,28 @@ export function serverOf(service: Service): NearbyServer | null {
 }
 
 /** Follow the servers on the network: `onChange` gets the whole list at each
- * change, by project. Returns the call that ends it. */
+ * change, by project, and an empty one when the OS ends the search. Returns
+ * the call that ends it. */
 export function followServers(onChange: (servers: NearbyServer[]) => void): () => void {
   let stopped = false
   let browser: Browser | null = null
   let follow = async () => {
-    browser = await browse(SERVICE_TYPE, { maxServices: MAX_SERVERS })
+    // Not `MAX_SERVERS` for the browser: a name that never answers counts
+    // there, and would take the place of a server.
+    browser = await browse(SERVICE_TYPE)
     if (stopped) return browser.close()
     let show = () => {
       let servers = browser!.services.map(serverOf).filter((server) => server !== null)
       servers.sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name))
-      onChange(servers)
+      onChange(servers.slice(0, MAX_SERVERS))
     }
     for await (let _ of browser) show()
   }
   follow().catch((e) => {
-    if (!stopped) console.warn(`The dev servers on this network cannot be listed: ${e}`)
+    if (stopped) return
+    // Nobody tells any more when one of them stops.
+    onChange([])
+    console.warn(`The dev servers on this network cannot be listed: ${e}`)
   })
   return () => {
     stopped = true

@@ -378,6 +378,13 @@ machine, not only read.
 - A registration that is still probing is stopped with
   `DnsServiceRegisterCancel`; a deregistration needs an instance that is
   built again with the name of now.
+- A registration that follows a withdrawal of the same name at once got the
+  name with a number, in two ways: while the withdrawal ran, and, less often,
+  just after it, because Windows heard its own last announcement come back
+  and took it for another host's. So a registration waits for the withdrawal
+  and for one probe interval (250 ms) more. This is what a dev reload does.
+- The last callback of a standing query (status 1223) comes before the call
+  that stops it returns; a second stop gives status 87.
 
 **Android**
 
@@ -385,7 +392,13 @@ machine, not only read.
   next one fails for as long. Resolves run on an `NsdManager` of their own
   that is replaced after the timeout.
 - A silent name is asked again less often each time, so a network full of
-  stale names does not hold up the live ones.
+  stale names does not hold up the live ones. After about two hours it is
+  not asked for again until it is seen again.
+- Android 12 takes 10 requests for each `NsdManager` and refuses the next
+  (error 4); Android 15 took 221 at once. Before 15 the arm opens another
+  one for each 10.
+- Each `NsdManager` that was left kept a thread for the life of the process.
+  One more request, refused on that thread, now ends it.
 - Android 12 reports a rename late: after it said that the first name was
   registered.
 - `NsdServiceInfo.getHostname` exists from API 36 only; the call ended the
@@ -400,6 +413,15 @@ machine, not only read.
   host claims later is renamed the same way.
 - When the connection to mDNSResponder ends, the arm registers and browses
   again after 1 s: lost at once, found again, and no loop ends.
+
+**All platforms**
+
+- Limits on what a peer can fill: 256 names a browser (`maxServices`), 1024
+  names that wait for room, 16 addresses, 64 TXT entries and 8 KiB of TXT a
+  service. A name past the 256 is not dropped: most platforms report a name
+  once, so it waits and is taken in when another goes.
+- `Session::rename_local` and `fail_local` let a test do what only the OS
+  does. `flux/tests/discovery.rs` uses them.
 
 **The dev server and the player**
 

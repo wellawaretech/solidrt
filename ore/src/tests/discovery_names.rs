@@ -145,21 +145,30 @@ fn a_service_that_stays_silent_is_asked_ever_less_until_it_is_seen_again() {
   let (mut names, mut table, start) = start();
   let mut now = start;
   names.seen("C", now, &mut table);
-  let mut waits = Vec::new();
-  for _ in 0..12 {
+  let expected = [15, 30, 60, 120, 240, 480, 960, 1920, 3840];
+  for wait in expected {
     names.due(now);
     names.resolved("C", None, now, &mut table);
     let next = names.next_due().expect("asked again");
-    waits.push((next - now).as_secs());
+    assert_eq!((next - now).as_secs(), wait);
     now = next;
   }
-  assert_eq!(waits[..4], [15, 30, 60, 120]);
-  assert_eq!(waits[9..], [3840, 3840, 3840]);
-  now += Duration::from_secs(1);
   names.due(now);
   names.resolved("C", None, now, &mut table);
+  assert_eq!(names.next_due(), None);
   names.seen("C", now, &mut table);
   assert_eq!(names.next_due(), Some(now));
+}
+
+#[test]
+fn a_name_that_waited_for_room_is_resolved_when_there_is() {
+  let (mut names, _, now) = start();
+  let mut table = Table::new("_test._tcp".to_string(), 1);
+  names.seen("A", now, &mut table);
+  names.seen("B", now, &mut table);
+  assert_eq!((names.due(now).as_deref(), names.due(now)), (Some("A"), None));
+  names.gone("A", now, &mut table);
+  assert_eq!(names.due(now).as_deref(), Some("B"));
 }
 
 #[test]
@@ -167,7 +176,7 @@ fn an_answer_for_a_name_that_went_and_came_back_is_not_taken() {
   let (mut names, mut table, now) = start();
   names.seen("C", now, &mut table);
   names.due(now);
-  names.gone("C", &mut table);
+  names.gone("C", now, &mut table);
   names.seen("C", now, &mut table);
   names.resolved("C", Some(resolved(HOST, 1, "old", &["192.0.2.2"])), now, &mut table);
   assert!(shown(&table).is_empty());

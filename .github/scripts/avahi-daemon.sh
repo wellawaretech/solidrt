@@ -15,8 +15,14 @@ START_STEPS=100
 
 . "$(dirname "$0")/snapshot-apt.sh"
 
-snapshot_install "avahi-daemon=$AVAHI_VERSION" "libavahi-core7=$AVAHI_VERSION" \
-  "libavahi-common3=$AVAHI_VERSION" "libavahi-common-data=$AVAHI_VERSION"
+# Every Avahi library on the image too (its desktop packages bring some): each
+# asks for the others at its own version, so one that stays behind makes the
+# installation fail.
+packages=(avahi-daemon libavahi-core7 libavahi-common3 libavahi-common-data)
+installed=$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'libavahi*' 2>/dev/null |
+  sed -n 's/^ii *//p' || true)
+mapfile -t packages < <(printf '%s\n' "${packages[@]}" $installed | sort -u)
+snapshot_install "${packages[@]/%/=$AVAHI_VERSION}"
 
 if [ -d /run/systemd/system ]; then
   sudo systemctl restart avahi-daemon

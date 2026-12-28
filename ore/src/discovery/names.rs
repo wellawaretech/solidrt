@@ -2,8 +2,8 @@
 //! their records: Windows, and Android before API 34. Such a platform
 //! reports that a name is there, but its record in parts, or not at all, and
 //! a change of it perhaps never. So each name is resolved when it is seen,
-//! while something of it is not known, and again every `RESOLVE_AGAIN`. Pure: the arm carries out
-//! what `due` asks, and passes on what came back.
+//! while something of it is not known, and again every `RESOLVE_AGAIN`. Pure:
+//! the arm carries out what `due` asks, and passes on what came back.
 //!
 //! Every fact ends in the table, in one scope: these platforms do not say
 //! on which interface they saw a name.
@@ -19,9 +19,10 @@ use super::table::{Address, Record, Scope, Table};
 /// service at that rate.
 const RESOLVE_AGAIN: Duration = Duration::from_secs(15);
 
-/// How often the wait of a silent service doubles: from `RESOLVE_AGAIN` to
-/// about an hour. A device that sleeps can stay listed for that long, and
-/// Android spends seconds and a connection on each try.
+/// How often the wait of a silent service doubles, from `RESOLVE_AGAIN` to
+/// about an hour; then it is not asked for again until it is seen again. A
+/// device that sleeps can stay listed for that long, and Android spends
+/// seconds and a connection on each try.
 const MAX_DOUBLINGS: u32 = 8;
 
 /// The resolves in a row that may fail before a service is no longer shown.
@@ -176,9 +177,12 @@ impl Names {
     }
   }
 
-  pub fn gone(&mut self, name: &str, table: &mut Table) {
+  pub fn gone(&mut self, name: &str, now: Instant, table: &mut Table) {
     self.known.remove(name);
     table.gone(name, SCOPE);
+    for (admitted, _) in table.admit() {
+      self.known.insert(admitted, Known { due: Some(now), ..Known::default() });
+    }
   }
 
   /// Take the records the platform reported together. A report can be a
@@ -188,7 +192,7 @@ impl Names {
   pub fn report(&mut self, records: &[DnsRecord], now: Instant, table: &mut Table) {
     for record in records {
       match record {
-        DnsRecord::Pointer { instance, gone: true } => self.gone(instance, table),
+        DnsRecord::Pointer { instance, gone: true } => self.gone(instance, now, table),
         DnsRecord::Pointer { instance, gone: false } if table.seen(instance, SCOPE) => {
           self.known.entry(instance.clone()).or_default();
         }
@@ -272,7 +276,11 @@ impl Names {
         }
       }
     }
-    let wait = RESOLVE_AGAIN * 2u32.pow(known.silent.saturating_sub(1).min(MAX_DOUBLINGS));
-    known.due = Some(if std::mem::take(&mut known.again) { now } else { now + wait });
+    let doublings = known.silent.saturating_sub(1);
+    known.due = if std::mem::take(&mut known.again) {
+      Some(now)
+    } else {
+      (doublings <= MAX_DOUBLINGS).then(|| now + RESOLVE_AGAIN * 2u32.pow(doublings))
+    };
   }
 }

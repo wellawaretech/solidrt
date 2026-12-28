@@ -1,7 +1,8 @@
 // Service discovery (DNS-SD, also called Bonjour or Zeroconf): announce a
 // service of this app on the local network, and see the ones that are there.
 // The runtime uses the service that the OS runs for this: Avahi on Linux,
-// and the service of the system on Windows, macOS, iOS and Android.
+// (0.8 or later), and the service of the system on Windows, macOS, iOS and
+// Android.
 //
 // Name the service types of the app in package.json, under
 // `solidrt.discovery`, for example `["_mygame._tcp"]`. iOS and macOS show an
@@ -51,8 +52,9 @@ declare module "flux:discovery" {
   /** What `browse` takes. */
   export type BrowseOptions = {
     /**
-     * The most services that the browser holds. More are left out, with one
-     * warning in the log. Default 256.
+     * The most names that the browser follows. Others wait until one of
+     * these is gone, and the log has one warning. A name that does not
+     * answer also counts. Default 256.
      */
     maxServices?: number
     /** How long (ms) the OS can take to start to listen. Default 10000. */
@@ -92,7 +94,8 @@ declare module "flux:discovery" {
     /**
      * The name that the service has now. When the name is taken the OS
      * gives another one, for example `"Desk (2)"`. This can also happen
-     * later, when another device takes the name.
+     * later, when another device takes the name, but not on Windows: there
+     * a service keeps the name that it started with.
      */
     readonly name: string
     /**
@@ -148,6 +151,8 @@ declare module "flux:discovery" {
   /**
    * Listen for the services of `type`. Resolves when the OS listens; the
    * services come after that. Rejects and throws as {@link advertise} does.
+   * On iOS and macOS the person can deny the local network after the call
+   * resolved. Then a loop over the browser throws the "NotAllowedError".
    *
    * A service that stops is lost at once. A device that loses its power or
    * its network says nothing, and its services can stay for more than an

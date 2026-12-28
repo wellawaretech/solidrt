@@ -398,6 +398,12 @@ pub(crate) async fn fetch_assets(
   Ok(fetched)
 }
 
+/// The WebSocket address of the dev server at `addr`, `host:port`. None for
+/// what is no address: `addr` can be typed, or read from any QR code.
+pub(crate) fn server_uri(addr: &str) -> Option<http::Uri> {
+  http::Uri::builder().scheme("ws").authority(addr).path_and_query("/").build().ok()
+}
+
 /// Connect to a dev server at `addr` and serve until the connection drops.
 /// Returns true if the connection was established (and has since been lost),
 /// false if the initial connect failed (so the caller can try the next path).
@@ -413,8 +419,10 @@ pub(super) async fn try_serve(
 ) -> bool {
   use futures_util::{SinkExt, StreamExt};
 
-  let uri =
-    http::Uri::builder().scheme("ws").authority(addr).path_and_query("/").build().expect("invalid dev server URI");
+  let Some(uri) = server_uri(addr) else {
+    log::debug!("[sgo] Not the address of a dev server: {addr}");
+    return false;
+  };
 
   let (mut client, _) = match tokio_websockets::ClientBuilder::from_uri(uri).connect().await {
     Ok(conn) => conn,

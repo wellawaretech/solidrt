@@ -40,7 +40,8 @@ const RESOLVE_LIMIT: Duration = Duration::from_secs(5);
 /// it is done.
 const WITHDRAW_LIMIT: Duration = Duration::from_secs(5);
 
-/// How long to wait before a browse the system ended starts again.
+/// How long to wait before a browse the system ended, or a watch it did not
+/// take, starts again.
 const RETRY: Duration = Duration::from_secs(10);
 
 // What SolidRTDiscovery's calls answer (STARTED, NOT_ALLOWED there; any
@@ -106,6 +107,8 @@ struct Browse {
   names: Names,
   /// The watch of each name on each network, from Android 14.
   watches: BTreeMap<(String, u64), usize>,
+  // The names whose watch the system did not take, and when to ask again.
+  unwatched: BTreeMap<(String, u64), Instant>,
   // Whether it ever ran: only then an end is not a failure to start.
   live: bool,
   // When to start it again after the system ended it.
@@ -171,15 +174,22 @@ impl Worker for Discovery {
     match message {
       Message::Advertise(id, offer, facts) => self.register(id, &offer, facts),
       Message::Browse(id, service_type, facts) => {
-        let browse =
-          Browse { facts, service_type, names: Names::default(), watches: BTreeMap::new(), live: false, restart: None };
+        let browse = Browse {
+          facts,
+          service_type,
+          names: Names::default(),
+          watches: BTreeMap::new(),
+          unwatched: BTreeMap::new(),
+          live: false,
+          restart: None,
+        };
         self.browses.insert(id, browse);
         self.start_browse(id);
       }
       Message::Stop(id) => self.stop(id),
       Message::Event(id, event, code, name, network) => match event {
         REGISTERED | REGISTER_FAILED | UNREGISTERED => self.registered(id, event, code, &name),
-        NO_RECORD => self.no_record(id),
+        NO_RECORD => self.no_record(id, code),
         _ => self.browsed(id, event, code, &name, network),
       },
       Message::Record(id, record) => self.record(id, record),
@@ -187,7 +197,8 @@ impl Worker for Discovery {
   }
 
   fn next_time(&self) -> Option<Instant> {
-    let restarts = self.browses.values().filter_map(|browse| browse.restart);
+    let restarts =
+      self.browses.values().flat_map(|browse| browse.restart.into_iter().chain(browse.unwatched.values().copied()));
     let resolves = match &self.resolving {
       Some(resolving) => Some(resolving.limit),
       None => self.browses.values().filter_map(|browse| browse.names.next_due()).min(),
@@ -212,6 +223,18 @@ impl Worker for Discovery {
       self.browses.iter().filter(|(_, b)| b.restart.is_some_and(|time| time <= now)).map(|(id, _)| *id).collect();
     for id in restart {
       self.start_browse(id);
+    }
+    let mut watch = Vec::new();
+    for (id, browse) in &mut self.browses {
+      let due: Vec<(String, u64)> =
+        browse.unwatched.iter().filter(|(_, time)| **time <= now).map(|(key, _)| key.clone()).collect();
+      for key in due {
+        browse.unwatched.remove(&key);
+        watch.push((*id, key));
+      }
+    }
+    for (id, key) in watch {
+      self.watch(id, key);
     }
     if self.resolving.as_ref().is_some_and(|resolving| resolving.limit <= now) {
       self.resolved(None);
@@ -278,6 +301,7 @@ impl Discovery {
         log::warn!("[ore] Android ended the browse for {} (error {code}); trying again", browse.service_type);
         browse.names = Names::default();
         browse.facts.report(|table| table.clear());
+        browse.unwatched.clear();
         browse.restart = Some(Instant::now() + RETRY);
         for watch in std::mem::take(&mut browse.watches).into_values() {
           self.watches.remove(&watch);
@@ -289,17 +313,8 @@ impl Discovery {
         self.browses.remove(&id);
       }
       FOUND if self.watches_records => {
-        let key = (name.to_string(), network);
-        let mut new = false;
-        browse.facts.report(|table| new = table.seen(name, scope) && !browse.watches.contains_key(&key));
-        if new {
-          let watch = next_id();
-          browse.watches.insert(key, watch);
-          self.watches.insert(watch, Watch { browse: id, name: name.to_string(), network });
-          let answer = ask("discoveryWatch", watch, name, &browse.service_type, network);
-          if answer_of("watch", answer).is_err() {
-            self.watches.remove(&watch);
-          }
+        if browse.facts.report(|table| table.seen(name, scope)) {
+          self.watch(id, (name.to_string(), network));
         }
       }
       FOUND => {
@@ -307,17 +322,40 @@ impl Discovery {
         browse.facts.report(|table| names.seen(name, Instant::now(), table));
       }
       LOST if self.watches_records => {
-        browse.facts.report(|table| table.gone(name, scope));
-        if let Some(watch) = browse.watches.remove(&(name.to_string(), network)) {
+        let admitted = browse.facts.report(|table| {
+          table.gone(name, scope);
+          table.admit()
+        });
+        let key = (name.to_string(), network);
+        browse.unwatched.remove(&key);
+        if let Some(watch) = browse.watches.remove(&key) {
           self.watches.remove(&watch);
           stop_request(watch);
+        }
+        for (name, scope) in admitted {
+          self.watch(id, (name, scope.interface));
         }
       }
       LOST => {
         let names = &mut browse.names;
-        browse.facts.report(|table| names.gone(name, table));
+        browse.facts.report(|table| names.gone(name, Instant::now(), table));
       }
       _ => log::warn!("[ore] Unknown discovery event {event}"),
+    }
+  }
+
+  /// Have the record of a name on a network reported, unless it is.
+  fn watch(&mut self, id: usize, key: (String, u64)) {
+    let Some(browse) = self.browses.get_mut(&id).filter(|browse| !browse.watches.contains_key(&key)) else {
+      return;
+    };
+    let watch = next_id();
+    let answer = ask("discoveryWatch", watch, &key.0, &browse.service_type, key.1);
+    if answer_of("watch", answer).is_ok() {
+      self.watches.insert(watch, Watch { browse: id, name: key.0.clone(), network: key.1 });
+      browse.watches.insert(key, watch);
+    } else {
+      browse.unwatched.insert(key, Instant::now() + RETRY);
     }
   }
 
@@ -342,15 +380,25 @@ impl Discovery {
     browse.facts.report(|table| table.record(&watch.name, scope, record));
   }
 
-  fn no_record(&mut self, id: usize) {
+  /// The resolve failed, the record of a watched name is gone, or, with an
+  /// error, the watch did not start.
+  fn no_record(&mut self, id: usize, code: i32) {
     if self.resolving.as_ref().is_some_and(|resolving| resolving.id == id) {
       return self.resolved(None);
     }
-    if let Some(watch) = self.watches.get(&id) {
-      if let Some(browse) = self.browses.get(&watch.browse) {
-        let scope = Scope { interface: watch.network, family: 0 };
-        browse.facts.report(|table| table.record_gone(&watch.name, scope));
-      }
+    let Some(watch) = self.watches.get(&id) else {
+      return;
+    };
+    let Some(browse) = self.browses.get_mut(&watch.browse) else {
+      return;
+    };
+    let scope = Scope { interface: watch.network, family: 0 };
+    browse.facts.report(|table| table.record_gone(&watch.name, scope));
+    if code != NO_ERROR {
+      let key = (watch.name.clone(), watch.network);
+      browse.watches.remove(&key);
+      browse.unwatched.insert(key, Instant::now() + RETRY);
+      self.watches.remove(&id);
     }
   }
 
@@ -444,7 +492,7 @@ impl Discovery {
 // ---- the calls -------------------------------------------------------------------
 
 fn failure(what: &str, code: i32) -> DiscoveryError {
-  DiscoveryError::Failed(format!("The {what} failed: NsdManager error {code}"))
+  DiscoveryError::Failed(format!("the {what} failed: NsdManager error {code}"))
 }
 
 fn answer_of(what: &str, answer: Result<i32, String>) -> Result<(), DiscoveryError> {
@@ -553,7 +601,7 @@ pub extern "C" fn Java_com_solidrt_app_SolidRTDiscovery_nativeRecord(
   });
   let (txt, addresses) = match read {
     Ok(read) => read,
-    Err(e) => return log::warn!("[ore] a service's record could not be read: {e}"),
+    Err(e) => return log::warn!("[ore] A service's record could not be read: {e}"),
   };
   let record = Resolved {
     host,

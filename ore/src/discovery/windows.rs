@@ -27,6 +27,10 @@
 //!   a name is asked for in lower case, so the owner knows what is there.
 //! - A live service keeps its name, also when another host claims it: only
 //!   the start of a registration gives another.
+//! - A withdrawal takes a moment, and the packets of the service come back
+//!   to this computer for a moment more. A registration of the same name in
+//!   that time gets another name. So it waits for both (`SETTLE`): an app
+//!   that reloads keeps its name.
 //! - The system withdraws what a process announced when it ends, killed or
 //!   not.
 
@@ -55,6 +59,12 @@ const MAX_RECORDS: usize = 1024;
 /// How long the system may take over a withdrawal before the owner is told
 /// it is done.
 const WITHDRAW_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the name of a withdrawn service is held. Windows hears its own
+/// last announcements after it has answered; a registration of the same name
+/// that starts before that takes them for another host's, and gets the name
+/// with a number. The time between two probes of a name.
+const SETTLE: Duration = Duration::from_millis(250);
 
 /// How long one resolve may take. The system gives up by itself, and sooner;
 /// this holds where it does not.
@@ -146,12 +156,16 @@ struct Query {
   // Read by the system until the last callback.
   _query: Vec<u16>,
   handle: Box<MDNS_QUERY_HANDLE>,
+  stopped: bool,
 }
 
 impl Query {
   fn stop(&mut self) {
-    // SAFETY: the handle of a query that runs; its last callback follows.
-    unsafe { DnsStopMulticastQuery(&mut *self.handle) };
+    if !std::mem::replace(&mut self.stopped, true) {
+      // SAFETY: the handle of a query that runs; its last callback comes
+      // before this returns, and its message removes the entry.
+      unsafe { DnsStopMulticastQuery(&mut *self.handle) };
+    }
   }
 }
 
@@ -179,15 +193,22 @@ impl Resolve {
 enum Step {
   /// Asked, not answered. `stop`: withdraw it when it is.
   Registering { stop: bool },
-  /// On the network under this instance name.
-  Live(String),
-  /// Withdrawn, not answered; given up at the time.
-  Withdrawing(Instant),
+  /// On the network.
+  Live,
+  /// Withdrawn, not answered. At the time the owner is told it is done; the
+  /// entry then waits for its callback, as one of `Resolve` does.
+  Withdrawing(Option<Instant>),
+  /// Withdrawn and answered: the entry holds the name until this time (see
+  /// `SETTLE`). No callback comes any more.
+  Left(Instant),
 }
 
 struct Registration {
-  facts: Arc<AdvertisementFacts>,
+  // Dropped to tell the owner that it is withdrawn.
+  facts: Option<Arc<AdvertisementFacts>>,
   offer: Offer,
+  /// Its whole name: the one asked for, then the one it has.
+  name: String,
   step: Step,
   // Read by the system until the callback.
   _instance: Instance,
@@ -200,6 +221,16 @@ struct Dnsapi {
   queries: HashMap<usize, Query>,
   resolves: HashMap<usize, Resolve>,
   registrations: HashMap<usize, Registration>,
+  /// Those that wait for a name to be free, in order.
+  waiting: Vec<Waiting>,
+}
+
+/// A registration to make once no other that leaves holds its name.
+struct Waiting {
+  id: usize,
+  name: String,
+  offer: Offer,
+  facts: Arc<AdvertisementFacts>,
 }
 
 impl Worker for Dnsapi {
@@ -227,6 +258,7 @@ impl Worker for Dnsapi {
       Message::Resolved(id, status, answer) => self.resolved(id, status, answer),
       Message::Registered(id, status, instance) => self.registered(id, status, instance),
     }
+    self.register_waiting();
   }
 
   fn next_time(&self) -> Option<Instant> {
@@ -234,21 +266,24 @@ impl Worker for Dnsapi {
       self.browses.values().filter(|browse| browse.facts.is_some()).flat_map(|b| [b.restart, b.names.next_due()]);
     let resolves = self.resolves.values().map(|resolve| resolve.limit);
     let registrations = self.registrations.values().map(|registration| match registration.step {
-      Step::Withdrawing(limit) => Some(limit),
-      _ => None,
+      Step::Withdrawing(limit) => limit,
+      Step::Left(until) => Some(until),
+      Step::Registering { .. } | Step::Live => None,
     });
     browses.chain(resolves).chain(registrations).flatten().min()
   }
 
   fn tick(&mut self) {
     let now = Instant::now();
-    self.registrations.retain(|_, registration| {
-      let over = matches!(registration.step, Step::Withdrawing(limit) if limit <= now);
-      if over {
+    self.registrations.retain(|_, registration| !matches!(registration.step, Step::Left(until) if until <= now));
+    for registration in self.registrations.values_mut() {
+      if matches!(registration.step, Step::Withdrawing(Some(limit)) if limit <= now) {
         log::warn!("[ore] Windows did not confirm the withdrawal of a service");
+        registration.step = Step::Withdrawing(None);
+        registration.facts = None;
       }
-      !over
-    });
+    }
+    self.register_waiting();
     for resolve in self.resolves.values_mut().filter(|resolve| resolve.limit.is_some_and(|limit| limit <= now)) {
       resolve.give_up();
       if let Some(browse) = self.browses.get_mut(&resolve.browse) {
@@ -285,6 +320,7 @@ impl Dnsapi {
         unsafe { DnsServiceBrowseCancel(&*browse.cancel) };
       }
     }
+    self.waiting.retain(|waiting| waiting.id != id);
     if let Some(registration) = self.registrations.get_mut(&id) {
       match &mut registration.step {
         Step::Registering { stop } => {
@@ -293,8 +329,8 @@ impl Dnsapi {
           // follows, and withdraws one that was on its way all the same.
           unsafe { DnsServiceRegisterCancel(&*registration.cancel) };
         }
-        Step::Live(_) => self.withdraw(id),
-        Step::Withdrawing(_) => {}
+        Step::Live => self.withdraw(id),
+        Step::Withdrawing(_) | Step::Left(_) => {}
       }
     }
   }
@@ -323,7 +359,7 @@ impl Dnsapi {
     if status == DNS_REQUEST_PENDING {
       facts.listening();
     } else {
-      facts.failed(error_of("The browse", status as u32));
+      facts.failed(error_of("browse", status as u32));
       self.browses.remove(&id);
     }
   }
@@ -409,7 +445,7 @@ impl Dnsapi {
       // the entry until the last callback.
       let status = unsafe { DnsStartMulticastQuery(&request, &mut *handle) };
       if status == ERROR_SUCCESS as i32 {
-        self.queries.insert(query_id, Query { browse: id, _query: query, handle });
+        self.queries.insert(query_id, Query { browse: id, _query: query, handle, stopped: false });
       } else {
         log::warn!("[ore] Windows did not start a query for {} (status {status})", &browse.suffix[1..]);
       }
@@ -461,8 +497,28 @@ impl Dnsapi {
       return facts.failed(DiscoveryError::Failed("Windows gave no computer name".to_string()));
     };
     let name = announced(&offer.name.clone().unwrap_or(computer));
-    let instance_name = format!("{name}.{}{DOMAIN}", offer.service_type);
-    let Some(instance) = Instance::new(&instance_name, &offer) else {
+    let name = format!("{name}.{}{DOMAIN}", offer.service_type);
+    self.waiting.push(Waiting { id, name, offer, facts });
+  }
+
+  /// Make the registrations that need not wait (any more).
+  fn register_waiting(&mut self) {
+    let leaving = |registration: &Registration| {
+      matches!(registration.step, Step::Withdrawing(Some(_)) | Step::Left(_) | Step::Registering { stop: true })
+    };
+    for waiting in std::mem::take(&mut self.waiting) {
+      let taken = |one: &Registration| leaving(one) && one.name.eq_ignore_ascii_case(&waiting.name);
+      if self.registrations.values().any(taken) {
+        self.waiting.push(waiting);
+      } else {
+        self.start_registration(waiting);
+      }
+    }
+  }
+
+  fn start_registration(&mut self, waiting: Waiting) {
+    let Waiting { id, name, offer, facts } = waiting;
+    let Some(instance) = Instance::new(&name, &offer) else {
       return facts.failed(DiscoveryError::Failed("Windows did not take the service".to_string()));
     };
     let mut cancel = Box::new(no_cancel());
@@ -471,10 +527,10 @@ impl Dnsapi {
     // in the entry until the callback.
     let status = unsafe { DnsServiceRegister(&request, &mut *cancel) };
     if status != DNS_REQUEST_PENDING as u32 {
-      return facts.failed(error_of("The registration", status));
+      return facts.failed(error_of("registration", status));
     }
     let step = Step::Registering { stop: false };
-    self.registrations.insert(id, Registration { facts, offer, step, _instance: instance, cancel });
+    self.registrations.insert(id, Registration { facts: Some(facts), offer, name, step, _instance: instance, cancel });
   }
 
   fn registered(&mut self, id: usize, status: u32, instance: Option<String>) {
@@ -486,24 +542,31 @@ impl Dnsapi {
         if status != ERROR_SUCCESS {
           log::warn!("[ore] Windows did not withdraw a service (status {status})");
         }
-        // Drops the facts, which tells the owner.
-        self.registrations.remove(&id);
+        // Tells the owner.
+        registration.facts = None;
+        registration.step = Step::Left(Instant::now() + SETTLE);
         return;
       }
+      Step::Left(_) => return,
       Step::Registering { stop } => stop,
-      Step::Live(_) => false,
+      Step::Live => false,
     };
     match instance.filter(|_| status == ERROR_SUCCESS) {
       Some(instance) => {
         let suffix = format!(".{}{DOMAIN}", registration.offer.service_type);
-        registration.facts.registered(label(&instance, &suffix).unwrap_or(&instance));
-        registration.step = Step::Live(instance);
+        if let Some(facts) = &registration.facts {
+          facts.registered(label(&instance, &suffix).unwrap_or(&instance));
+        }
+        registration.name = instance;
+        registration.step = Step::Live;
         if stop {
           self.withdraw(id);
         }
       }
       None => {
-        registration.facts.failed(error_of("The registration", status));
+        if let Some(facts) = &registration.facts {
+          facts.failed(error_of("registration", status));
+        }
         self.registrations.remove(&id);
       }
     }
@@ -514,11 +577,11 @@ impl Dnsapi {
     let Some(registration) = self.registrations.get_mut(&id) else {
       return;
     };
-    let Step::Live(name) = &registration.step else {
+    if !matches!(registration.step, Step::Live) {
       return;
-    };
-    let Some(instance) = Instance::new(name, &registration.offer) else {
-      log::warn!("[ore] Windows could not be told to withdraw \"{name}\"");
+    }
+    let Some(instance) = Instance::new(&registration.name, &registration.offer) else {
+      log::warn!("[ore] Windows could not be told to withdraw \"{}\"", registration.name);
       self.registrations.remove(&id);
       return;
     };
@@ -527,7 +590,7 @@ impl Dnsapi {
     // SAFETY: as in `register`.
     let status = unsafe { DnsServiceDeRegister(&request, &mut *registration.cancel) };
     registration._instance = instance;
-    registration.step = Step::Withdrawing(Instant::now() + WITHDRAW_LIMIT);
+    registration.step = Step::Withdrawing(Some(Instant::now() + WITHDRAW_LIMIT));
     if status != DNS_REQUEST_PENDING as u32 {
       self.registered(id, status, None);
     }
@@ -571,7 +634,7 @@ fn label<'a>(instance: &'a str, suffix: &str) -> Option<&'a str> {
 fn error_of(what: &str, status: u32) -> DiscoveryError {
   match status {
     ERROR_ACCESS_DENIED => DiscoveryError::NotAllowed,
-    _ => DiscoveryError::Failed(format!("{what} failed: {}", std::io::Error::from_raw_os_error(status as i32))),
+    _ => DiscoveryError::Failed(format!("the {what} failed: {}", std::io::Error::from_raw_os_error(status as i32))),
   }
 }
 

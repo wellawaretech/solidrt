@@ -4,7 +4,13 @@
 import { expect, test } from "@solidrt/test"
 import { advertise, type Service } from "flux:discovery"
 import { NearbyCard } from "../src/parts/nearby-card.tsx"
-import { cleanText, serverOf, SERVICE_TYPE } from "../src/parts/nearby.ts"
+import {
+  cleanText,
+  followServers,
+  serverOf,
+  SERVICE_TYPE,
+  type NearbyServer,
+} from "../src/parts/nearby.ts"
 
 const EMPTY = /--lan/
 
@@ -48,9 +54,25 @@ test("the card is not there where the OS has no discovery", async (app) => {
   expect(app.find({ text: "Nearby" }).visible).toBe(true)
 })
 
+test("the list shows the first 32 servers by project", async (app) => {
+  let lists: NearbyServer[][] = []
+  let stop = followServers((servers) => lists.push(servers))
+  for (let i = 10; i < 50; i++) {
+    let txt = { project: `p${i}` }
+    await advertise({ type: SERVICE_TYPE, port: 34884, name: `desk ${i}`, txt })
+  }
+  await app.settle()
+  let last = lists.at(-1)!
+  expect(last.length).toBe(32)
+  expect(last[0]!.project).toBe("p10")
+  expect(last[31]!.project).toBe("p41")
+  stop()
+})
+
 test("texts from the network are one short line", () => {
   expect(cleanText("  my\n\tgame\u{202e}x\u{0} ")).toBe("my game x")
   expect(cleanText("a".repeat(60))).toBe("a".repeat(45) + "...")
+  expect(cleanText("e" + "\u{301}".repeat(20) + "x")).toBe("e\u{301}\u{301}x")
   expect(cleanText("\u{1f3ae}".repeat(48))).toBe("\u{1f3ae}".repeat(48))
   expect(serverOf(service(["192.0.2.1"], { project: "\u{200b}\n" }))?.project).toBe("Dev server")
 })

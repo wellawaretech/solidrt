@@ -18,7 +18,7 @@
 //! takes the difference (`next_event`), so its memory is bound by the
 //! services there are, and a slow reader gets the latest state once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::net::IpAddr;
 
@@ -26,6 +26,13 @@ use std::net::IpAddr;
 /// with virtual ones, in both families, while a faulty source cannot grow a
 /// name without end.
 const MAX_SCOPES: usize = 64;
+
+/// The most names (each in one scope) that wait for room in a full table.
+const MAX_WAITING: usize = 1024;
+
+/// The most addresses kept of one record: a host has a few of each family,
+/// and a peer can claim any number.
+pub(crate) const MAX_ADDRESSES: usize = 16;
 
 /// The most TXT entries kept of one received service, and the most bytes of
 /// them (keys and values): what comes from a peer is bounded. The size is
@@ -35,7 +42,7 @@ pub(super) const MAX_TXT_BYTES: usize = 8 * 1024;
 
 /// Where the OS saw a name: an interface's index and an address family (or
 /// whatever else tells its reports of one name apart).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Scope {
   pub interface: u64,
   pub family: u8,
@@ -117,7 +124,7 @@ pub struct Service {
   pub port: u16,
   /// At least one, in the order to try them.
   pub addresses: Vec<Address>,
-  /// The attributes, by key.
+  /// The attributes, in the order received.
   pub txt: Vec<(String, String)>,
 }
 
@@ -138,6 +145,9 @@ pub(crate) struct Table {
   // Counts the records, so the newest one of a name is known.
   order: u64,
   refused: bool,
+  // Seen while the table was full. Most platforms report a name once, so it
+  // is kept here until there is room (`admit`).
+  waiting: BTreeSet<(String, Scope)>,
 }
 
 struct Entry {
@@ -149,17 +159,20 @@ impl Table {
   /// The table of a browse for `service_type` that holds at most `max`
   /// names.
   pub fn new(service_type: String, max: usize) -> Table {
-    Table { service_type, max, names: BTreeMap::new(), order: 0, refused: false }
+    Table { service_type, max, names: BTreeMap::new(), order: 0, refused: false, waiting: BTreeSet::new() }
   }
 
   /// The name was seen in `scope`. False when the table is full and the
-  /// name is left out: the arm does not resolve it. The first refusal is
-  /// logged.
+  /// name waits: the arm does not resolve it until `admit` gives it. The
+  /// first refusal is logged.
   pub fn seen(&mut self, name: &str, scope: Scope) -> bool {
     if !self.names.contains_key(name) && self.names.len() >= self.max {
       if !self.refused {
         self.refused = true;
-        log::warn!("[ore] More than {} services of type {}; the rest are left out", self.max, self.service_type);
+        log::warn!("[ore] More than {} services of type {}; the rest wait", self.max, self.service_type);
+      }
+      if self.waiting.len() < MAX_WAITING {
+        self.waiting.insert((name.to_string(), scope));
       }
       return false;
     }
@@ -173,7 +186,8 @@ impl Table {
 
   /// The name's record in `scope`, in place of the one before. Ignored for
   /// a name that is not (or no longer) seen there: a late answer.
-  pub fn record(&mut self, name: &str, scope: Scope, record: Record) {
+  pub fn record(&mut self, name: &str, scope: Scope, mut record: Record) {
+    record.addresses.truncate(MAX_ADDRESSES);
     let Some(entry) = self.names.get_mut(name).and_then(|scopes| scopes.get_mut(&scope)) else {
       return;
     };
@@ -193,8 +207,9 @@ impl Table {
     }
   }
 
-  /// The name is gone from `scope`.
+  /// The name is gone from `scope`. It can make room: ask `admit` after it.
   pub fn gone(&mut self, name: &str, scope: Scope) {
+    self.waiting.remove(&(name.to_string(), scope));
     let Some(scopes) = self.names.get_mut(name) else {
       return;
     };
@@ -204,9 +219,26 @@ impl Table {
     }
   }
 
+  /// Take in waiting names for as long as there is room, and give them: each
+  /// is seen now, and the arm resolves it.
+  pub fn admit(&mut self) -> Vec<(String, Scope)> {
+    let mut admitted = Vec::new();
+    while let Some((name, scope)) = self.waiting.first().cloned() {
+      if self.names.len() >= self.max && !self.names.contains_key(&name) {
+        break;
+      }
+      self.waiting.pop_first();
+      if self.seen(&name, scope) {
+        admitted.push((name, scope));
+      }
+    }
+    admitted
+  }
+
   /// Forget every name (the service of the OS went away).
   pub fn clear(&mut self) {
     self.names.clear();
+    self.waiting.clear();
   }
 
   /// The services that can be used now, by name.
@@ -266,7 +298,7 @@ pub(crate) fn next_event(reported: &mut BTreeMap<String, Service>, now: &[Servic
 
 /// The strings of a TXT record as on the wire, each after a byte with its
 /// length; what does not fit is left out.
-#[cfg_attr(not(any(test, target_os = "android", target_os = "macos", target_os = "ios")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "macos", target_os = "ios")), allow(dead_code))]
 pub(crate) fn txt_strings(mut record: &[u8]) -> Vec<&[u8]> {
   let mut strings = Vec::new();
   while let Some((length, rest)) = record.split_first() {

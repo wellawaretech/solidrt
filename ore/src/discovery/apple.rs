@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 
-use super::table::{txt_entries, txt_strings, Address, Record, Scope};
+use super::table::{txt_entries, txt_strings, Address, Record, Scope, MAX_ADDRESSES};
 use super::worker::{next_id, Mailbox, Request, Worker};
 use super::{AdvertisementFacts, BrowserFacts, DiscoveryError, Offer, Running};
 use crate::availability::Availability;
@@ -281,6 +281,8 @@ struct Discovery {
   daemon: Daemon,
   // When to start all again after the connection went.
   restart: Option<Instant>,
+  // Whether the loss is in the log: once, until an answer comes again.
+  gone: bool,
 }
 
 impl Default for Discovery {
@@ -292,6 +294,7 @@ impl Default for Discovery {
       asked: HashMap::new(),
       daemon: Daemon { queue, connection: None },
       restart: None,
+      gone: false,
     }
   }
 }
@@ -355,7 +358,9 @@ impl Discovery {
     if self.restart.is_some() {
       return;
     }
-    log::warn!("[ore] The connection to mDNSResponder ended (error {status}); trying again");
+    if !std::mem::replace(&mut self.gone, true) {
+      log::warn!("[ore] The connection to mDNSResponder ended (error {status}); trying again");
+    }
     self.asked.clear();
     for browse in self.browses.values_mut() {
       browse.names.clear();
@@ -407,6 +412,7 @@ impl Discovery {
   }
 
   fn browsed(&mut self, id: usize, status: Status, there: bool, interface: u32, name: String) {
+    self.gone = false;
     let Some(browse) = self.browses.get_mut(&id) else {
       return;
     };
@@ -419,9 +425,15 @@ impl Discovery {
     let scope = scope_of(interface);
     let key = (name, interface);
     if !there {
-      browse.facts.report(|table| table.gone(&key.0, scope));
+      let admitted = browse.facts.report(|table| {
+        table.gone(&key.0, scope);
+        table.admit()
+      });
       browse.names.remove(&key);
       self.asked.retain(|_, asked| asked.browse != id || asked.key != key);
+      for (name, scope) in admitted {
+        self.browsed(id, NO_ERROR, true, scope.interface as u32, name);
+      }
       return;
     }
     let mut taken = false;
@@ -518,7 +530,7 @@ impl Discovery {
     };
     // An error here is that the host has none of a family.
     name.addresses.retain(|before| *before != address);
-    if there && status == NO_ERROR {
+    if there && status == NO_ERROR && name.addresses.len() < MAX_ADDRESSES {
       name.addresses.push(address);
     }
     show(&browse.facts, &asked.key, name);
@@ -568,6 +580,7 @@ impl Discovery {
   }
 
   fn registered(&mut self, id: usize, status: Status, name: &str) {
+    self.gone = false;
     let Some(registration) = self.registrations.get(&id) else {
       return;
     };
@@ -607,7 +620,7 @@ fn is_gone(status: Status) -> bool {
 fn error_of(what: &str, status: Status) -> DiscoveryError {
   match status {
     NO_AUTH | POLICY_DENIED => DiscoveryError::NotAllowed,
-    _ => DiscoveryError::Failed(format!("The {what} failed: dns_sd error {status}")),
+    _ => DiscoveryError::Failed(format!("the {what} failed: dns_sd error {status}")),
   }
 }
 

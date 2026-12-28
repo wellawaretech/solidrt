@@ -6,6 +6,8 @@ import android.net.Network;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
+import android.os.HandlerThread;
+import android.os.Looper;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
@@ -20,9 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 // Service discovery (ore discovery/android.rs; SolidRTContext's discovery*
 // methods forward here): NsdManager with the application context. Every
-// request has an id of ore's, which its answers carry; the listener of a
-// request is kept here by that id, because NsdManager stops a request by its
-// listener. Nothing here keeps other state or decides anything, and nothing
+// request has an id of ore's, which its answers carry; its listener is kept
+// here by that id, because NsdManager stops a request by its listener, with
+// the connection it runs on. Nothing here decides anything else, and nothing
 // throws into native. The answers come on a thread of NsdManager.
 final class SolidRTDiscovery {
     private static final String TAG = "SolidRT";
@@ -47,9 +49,36 @@ final class SolidRTDiscovery {
     // The most bytes of one string of a TXT record: its length is one byte.
     private static final int MAX_TXT_STRING = 255;
 
-    private static final Map<Long, Object> listeners = new ConcurrentHashMap<>();
-    private static NsdManager manager;
-    // Its own connection to the system: see resolve().
+    // The most requests that run on one connection to the system before
+    // Android 15: Android 12 refuses the next one (FAILURE_MAX_LIMIT). On
+    // Android 15 two hundred run on one.
+    private static final int MAX_REQUESTS = 10;
+
+    // A connection to the system, and the requests that run on it.
+    private static final class Connection {
+        final NsdManager manager;
+        int requests;
+
+        Connection(NsdManager manager) {
+            this.manager = manager;
+        }
+    }
+
+    // A request that runs: its listener, and its connection.
+    private static final class Request {
+        final Object listener;
+        final Connection connection;
+
+        Request(Object listener, Connection connection) {
+            this.listener = listener;
+            this.connection = connection;
+        }
+    }
+
+    private static final Map<Long, Request> requests = new ConcurrentHashMap<>();
+    // Guarded by the class.
+    private static final List<Connection> connections = new ArrayList<>();
+    // The connection of the resolves: see resolve().
     private static NsdManager resolver;
 
     private SolidRTDiscovery() {
@@ -65,35 +94,69 @@ final class SolidRTDiscovery {
     }
 
     private interface Call {
+        void run(NsdManager manager) throws Exception;
+    }
+
+    // Start a request that runs until ended(id), on a connection with room.
+    private static int start(Context context, long id, Object listener, Call call) {
+        return answer(id, () -> {
+            Connection connection = connection(context);
+            requests.put(id, new Request(listener, connection));
+            call.run(connection.manager);
+        });
+    }
+
+    private interface Body {
         void run() throws Exception;
     }
 
-    private static int start(long id, Object listener, Call call) {
-        if (listener != null) {
-            listeners.put(id, listener);
-        }
+    private static int answer(long id, Body body) {
         try {
-            call.run();
+            body.run();
             return STARTED;
         } catch (SecurityException e) {
             Log.w(TAG, "Discovery is not allowed: " + e);
-            listeners.remove(id);
+            ended(id);
             return NOT_ALLOWED;
         } catch (Exception e) {
             Log.w(TAG, "Discovery failed: " + e);
-            listeners.remove(id);
+            ended(id);
             return FAILED;
         }
     }
 
-    private static synchronized NsdManager manager(Context context) {
-        if (manager == null) {
-            manager = context.getSystemService(NsdManager.class);
+    // A connection with room for a request, which it counts.
+    private static synchronized Connection connection(Context context) throws PackageManager.NameNotFoundException {
+        boolean limited = Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM;
+        for (Connection connection : connections) {
+            if (!limited || connection.requests < MAX_REQUESTS) {
+                connection.requests++;
+                return connection;
+            }
         }
+        Connection connection = new Connection(connect(context));
+        connections.add(connection);
+        connection.requests++;
+        return connection;
+    }
+
+    // A new connection: a NsdManager is one, and belongs to its Context.
+    private static NsdManager connect(Context context) throws PackageManager.NameNotFoundException {
+        NsdManager manager = context.createPackageContext(context.getPackageName(), 0).getSystemService(NsdManager.class);
         if (manager == null) {
             throw new IllegalStateException("No NsdManager");
         }
         return manager;
+    }
+
+    // The request is over: its connection has room again.
+    private static void ended(long id) {
+        Request request = requests.remove(id);
+        if (request != null) {
+            synchronized (SolidRTDiscovery.class) {
+                request.connection.requests--;
+            }
+        }
     }
 
     // `name` "" is the name of the device.
@@ -106,29 +169,29 @@ final class SolidRTDiscovery {
 
             @Override
             public void onRegistrationFailed(NsdServiceInfo info, int error) {
-                listeners.remove(id);
+                ended(id);
                 nativeEvent(id, REGISTER_FAILED, error, "", NO_NETWORK);
             }
 
             @Override
             public void onServiceUnregistered(NsdServiceInfo info) {
-                listeners.remove(id);
+                ended(id);
                 nativeEvent(id, UNREGISTERED, NO_ERROR, "", NO_NETWORK);
             }
 
             @Override
             public void onUnregistrationFailed(NsdServiceInfo info, int error) {
-                listeners.remove(id);
+                ended(id);
                 nativeEvent(id, UNREGISTERED, error, "", NO_NETWORK);
             }
         };
-        return start(id, listener, () -> {
+        return start(context, id, listener, manager -> {
             NsdServiceInfo info = info(type, name.isEmpty() ? deviceName(context) : name);
             info.setPort(port);
             for (int i = 0; i < keys.length; i++) {
                 info.setAttribute(keys[i], values[i]);
             }
-            manager(context).registerService(info, NsdManager.PROTOCOL_DNS_SD, listener);
+            manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener);
         });
     }
 
@@ -141,21 +204,21 @@ final class SolidRTDiscovery {
 
             @Override
             public void onStartDiscoveryFailed(String type, int error) {
-                ended(error);
+                over(error);
             }
 
             @Override
             public void onDiscoveryStopped(String type) {
-                ended(NO_ERROR);
+                over(NO_ERROR);
             }
 
             @Override
             public void onStopDiscoveryFailed(String type, int error) {
-                ended(error);
+                over(error);
             }
 
-            private void ended(int error) {
-                listeners.remove(id);
+            private void over(int error) {
+                ended(id);
                 nativeEvent(id, BROWSE_ENDED, error, "", NO_NETWORK);
             }
 
@@ -169,7 +232,7 @@ final class SolidRTDiscovery {
                 nativeEvent(id, LOST, NO_ERROR, info.getServiceName(), network(info));
             }
         };
-        return start(id, listener, () -> manager(context).discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener));
+        return start(context, id, listener, manager -> manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener));
     }
 
     // Report the record of a service, and each change of it.
@@ -178,7 +241,7 @@ final class SolidRTDiscovery {
             @Override
             public void onServiceInfoCallbackRegistrationFailed(int error) {
                 Log.w(TAG, "A service cannot be watched: NsdManager error " + error);
-                listeners.remove(id);
+                ended(id);
                 nativeEvent(id, NO_RECORD, error, "", NO_NETWORK);
             }
 
@@ -194,22 +257,22 @@ final class SolidRTDiscovery {
 
             @Override
             public void onServiceInfoCallbackUnregistered() {
+                ended(id);
             }
         };
-        return start(id, callback, () -> {
+        return start(context, id, callback, manager -> {
             NsdServiceInfo info = info(type, name);
             if (network != NO_NETWORK) {
                 info.setNetwork(Network.fromNetworkHandle(network));
             }
             // In the thread of NsdManager: the answer is only posted on.
-            manager(context).registerServiceInfoCallback(info, Runnable::run, callback);
+            manager.registerServiceInfoCallback(info, Runnable::run, callback);
         });
     }
 
     // Report the record of a service once. NsdManager runs one resolve at a
     // time, and one that gets no answer never ends. So the resolves have a
-    // NsdManager of their own, which resetResolver() leaves for a new one: a
-    // NsdManager belongs to its Context, and is one connection to the system.
+    // connection of their own, which resetResolver() leaves for a new one.
     static int resolve(Context context, long id, String type, String name) {
         NsdManager.ResolveListener listener = new NsdManager.ResolveListener() {
             @Override
@@ -223,36 +286,69 @@ final class SolidRTDiscovery {
                 nativeEvent(id, NO_RECORD, error, "", NO_NETWORK);
             }
         };
-        return start(id, null, () -> resolver(context).resolveService(info(type, name), listener));
+        return answer(id, () -> resolver(context).resolveService(info(type, name), listener));
     }
 
     private static synchronized NsdManager resolver(Context context) throws PackageManager.NameNotFoundException {
         if (resolver == null) {
-            resolver = context.createPackageContext(context.getPackageName(), 0).getSystemService(NsdManager.class);
+            resolver = connect(context);
         }
         return resolver;
     }
 
+    // Leave the connection of a resolve that does not end. A NsdManager has
+    // a thread and no call that ends it. But the system refuses a second
+    // resolve beside the first at once, on that thread, which then ends.
     static synchronized void resetResolver() {
+        NsdManager left = resolver;
         resolver = null;
+        if (left == null) {
+            return;
+        }
+        NsdManager.ResolveListener last = new NsdManager.ResolveListener() {
+            @Override
+            public void onServiceResolved(NsdServiceInfo info) {
+                endThread();
+            }
+
+            @Override
+            public void onResolveFailed(NsdServiceInfo info, int error) {
+                endThread();
+            }
+
+            private void endThread() {
+                if (Thread.currentThread() instanceof HandlerThread && Looper.myLooper() != Looper.getMainLooper()) {
+                    ((HandlerThread) Thread.currentThread()).quitSafely();
+                }
+            }
+        };
+        try {
+            left.resolveService(info("_solidrt._tcp", "none"), last);
+        } catch (RuntimeException e) {
+            Log.i(TAG, "A resolver was left: " + e);
+        }
     }
 
     // End a browse, a watch or a registration. The end of a browse and of a
     // registration is an event.
     static void stop(long id) {
-        Object listener = listeners.get(id);
+        Request request = requests.get(id);
+        if (request == null) {
+            return;
+        }
+        Object listener = request.listener;
+        NsdManager manager = request.connection.manager;
         try {
             if (listener instanceof NsdManager.RegistrationListener) {
                 manager.unregisterService((NsdManager.RegistrationListener) listener);
             } else if (listener instanceof NsdManager.DiscoveryListener) {
                 manager.stopServiceDiscovery((NsdManager.DiscoveryListener) listener);
             } else if (watches() && listener instanceof NsdManager.ServiceInfoCallback) {
-                listeners.remove(id);
                 manager.unregisterServiceInfoCallback((NsdManager.ServiceInfoCallback) listener);
             }
         } catch (RuntimeException e) {
             // It ended by itself, just before.
-            listeners.remove(id);
+            ended(id);
             Log.i(TAG, "Discovery had ended: " + e);
         }
     }

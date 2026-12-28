@@ -1,6 +1,8 @@
 #[cfg(feature = "go")]
 mod asset_fetch;
 mod cadence;
+#[cfg(feature = "go")]
+mod connection;
 #[cfg(any(feature = "go", feature = "test"))]
 mod dialog;
 mod fonts;

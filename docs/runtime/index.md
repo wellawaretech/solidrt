@@ -933,6 +933,7 @@ let advertisement = await advertise({ type: "_mygame._tcp", port, txt: { level: 
 - When a different service has the name, the platform changes the name of
   your service. Read `advertisement.name` to get the name that it has. The
   name can also change later: `advertisement.onRename(callback)` tells you.
+  On Windows, a service keeps the name that it started with.
 - `advertisement.close()` removes the service. The runtime also removes it
   when the app stops or reloads.
 
@@ -950,6 +951,10 @@ for await (let { kind, service } of browser) {
   `"found"` for each service that is there.
 - `browser.services` is the list of the services that are there now.
 - `browser.close()` stops the browser and ends the loop.
+- The browser follows a maximum of 256 names. More names wait until one of
+  these is gone. To change the maximum, use the option `maxServices`.
+- On iOS and macOS, the user can refuse access to the local network. Then
+  the loop throws a `NotAllowedError`.
 - The browser also finds the service of the app itself. To ignore it,
   compare `service.name` with `advertisement.name`.
 - A device that loses its power or its network does not tell the other
@@ -958,7 +963,7 @@ for await (let { kind, service } of browser) {
 - Any device can announce any name. Do not trust the name or the `txt` of a
   service, and let the user select the service.
 
-On Linux, the app needs the Avahi daemon. When the daemon does not run, a
+On Linux, the app needs the Avahi daemon, version 0.8 or later. When the daemon does not run, a
 call rejects with a `NotSupportedError`. On Android 13 and earlier, a
 service has one address, and a change of a service can take 15 seconds to
 get to the app. In `sol test`, nothing goes to the network: a browser finds
