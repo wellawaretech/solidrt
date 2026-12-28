@@ -189,6 +189,36 @@ test("a fling shifted on its way is the same fling, moved", async app => {
   expectShifted(await glides(app, fling))
 })
 
+for (let by of ["scrollTo", "scrollBy"] as const) {
+  test(`${by} during a fling ends it: the view glides there as it does at rest`, async app => {
+    let scroll: Scroll | undefined
+    let view = app.ref()
+    await app.mount(() => (
+      <ScrollView
+        ref={view}
+        scrollRef={s => (scroll = s)}
+        layout={{ width: VIEWPORT, height: VIEWPORT }}
+      >
+        <view width={VIEWPORT} height={10 * LONG_CONTENT} />
+      </ScrollView>
+    ))
+    /** The frames that a scroll to `y` takes from now on. */
+    let glide = async (y: number) => {
+      scroll![by]({ y: by === "scrollTo" ? y : y - scroll!.offset().y })
+      let frames = 0
+      for (; scroll!.position().y !== y && frames < 1000; frames++) await app.frame()
+      return frames
+    }
+    let atRest = await glide(LONG_CONTENT)
+    let { x, y } = view.box
+    let [from, to] = [FLING_FROM, FLING_TO].map(at => ({ x: x + 1, y: y + at }))
+    await app.drag(from!, to!, { durationMs: FLING_MS })
+    await app.frame(SHIFT_FRAME)
+    expect(scroll!.offset().y - scroll!.position().y).toBeGreaterThan(SHIFT)
+    expect(await glide(LONG_CONTENT / 2)).toBeLessThan(1.5 * atRest)
+  })
+}
+
 test("a shift under a finger moves the content, and the drag goes on from there", async app => {
   let scroll: Scroll | undefined
   await app.mount(() => (

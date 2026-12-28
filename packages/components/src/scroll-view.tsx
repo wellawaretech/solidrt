@@ -94,8 +94,8 @@ export function ScrollView(props: ScrollViewProps) {
   let viewport: { id: number } | undefined
   let content: { id: number } | undefined
   let [dragging, setDragging] = createSignal(false)
-  // A fling's tween is declared while it runs: cleared by its end, by a
-  // wheel and by the next finger.
+  // A fling's tween is declared while it runs: cleared by its end, by the next
+  // finger, and by whatever else scrolls (`handle`).
   let [fling, setFling] = createSignal(false)
 
   // The axis is set at creation.
@@ -105,7 +105,20 @@ export function ScrollView(props: ScrollViewProps) {
     () => content,
     { axis },
   )
-  callRef(() => props.scrollRef, scroll)
+  // What the wheel, the app and the focus navigation scroll with. A shift is
+  // none of these: a fling goes on over content that changes size.
+  let handle: Scroll = {
+    ...scroll,
+    scrollTo: (options) => {
+      setFling(false)
+      scroll.scrollTo(options)
+    },
+    scrollBy: (options) => {
+      setFling(false)
+      scroll.scrollBy(options)
+    },
+  }
+  callRef(() => props.scrollRef, handle)
   // The focus navigation brings a control it focuses in the viewport into
   // view; registered from the viewport's ref, released with the component.
   let unregister: (() => void) | undefined
@@ -157,12 +170,11 @@ export function ScrollView(props: ScrollViewProps) {
   }
 
   let onWheel = (e: WheelEvent) => {
-    setFling(false)
     // A plain mouse wheel only emits deltaY. On a horizontal scroller, route that
     // vertical delta to the x axis so the wheel still scrolls it (trackpads that
     // emit deltaX take precedence).
-    if (props.horizontal) scroll.scrollBy({ x: e.deltaX || e.deltaY })
-    else scroll.scrollBy({ x: e.deltaX, y: e.deltaY })
+    if (props.horizontal) handle.scrollBy({ x: e.deltaX || e.deltaY })
+    else handle.scrollBy({ x: e.deltaX, y: e.deltaY })
   }
 
   // The viewport owns the scroll offset, the outer box everything else: a
@@ -244,7 +256,7 @@ export function ScrollView(props: ScrollViewProps) {
       <view
         ref={(n: { id: number }) => {
           viewport = n
-          unregister = registerScrollViewport(n.id, scroll)
+          unregister = registerScrollViewport(n.id, handle)
         }}
         flex={1}
         overflow="hidden"

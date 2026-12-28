@@ -401,6 +401,28 @@ test("a jump to the start of a row at a fractional estimate has that row first",
   }
 })
 
+test("scrollToIndex during a fling glides to the row as it does at rest", async (app) => {
+  let probe = await mountList(app, { items: () => numbers(COUNT) })
+  let glide = async (index: number) => {
+    probe.list.scrollToIndex(index, { align: "start", behavior: "smooth" })
+    let there = () => probe.nodes.has(index) && Math.abs(placeOf(probe, index)) < 0.5
+    let frames = 0
+    for (; !there() && frames < 1000; frames++) await app.frame()
+    return frames
+  }
+  await glide(1000)
+  let atRest = await glide(900)
+  await app.input([pointer("down", 10, 330)])
+  for (let y = 300; y >= 60; y -= 60) {
+    await app.input([pointer("move", 10, y)])
+    await app.frame()
+  }
+  await app.input([pointer("up", 10, 60)])
+  await app.frame(5)
+  expect(probe.scroll.offset().y - probe.scroll.position().y > VIEW).toBe(true)
+  expect((await glide(800)) < 1.5 * atRest).toBe(true)
+})
+
 test("a wheel takes over from scrollToIndex, and a later change of the data does not", async (app) => {
   let [items, setItems] = createSignal(numbers(COUNT))
   let probe = await mountList(app, { items })
