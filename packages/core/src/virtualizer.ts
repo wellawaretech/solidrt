@@ -656,7 +656,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     let focused = pinnedNow
     pinnedNow = false
     if (offset === headed) return false
-    let forward = offset > headed
     headed = offset
     // Another scroll than the target's own, a finger's or the app's, takes
     // over.
@@ -668,14 +667,8 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       return false
     }
     let moved = moveTo(offset)
-    // The end is another offset once the rows there are measured. A clamp to a
-    // shorter range comes from behind it, and a finger stays on its row.
-    if (
-      !target &&
-      forward &&
-      untrack(scroll.behavior) === "instant" &&
-      offset === along(untrack(scroll.range))
-    ) {
+    // The end is another offset once the rows there are measured.
+    if (!target && offset === along(untrack(scroll.range))) {
       target = atEnd()
       target.asked.push(offset)
     }
@@ -721,9 +714,8 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   // ---- The sizes ----
 
   /** Runs a change of the sizes in the table, and has the anchor stay where it
-   * is on the screen. A target is aimed at again. Answers whether the offset had
-   * to move. */
-  let stayWhile = (change: () => void): boolean => {
+   * is on the screen. A target is aimed at again. */
+  let stayWhile = (change: () => void) => {
     let { table, lead, ahead, rows } = shown!
     let anchor = anchorRow(table, lead, at, viewport() + ahead, rows)
     // As the runtime holds an offset.
@@ -736,15 +728,14 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       at = position()
     }
     aim()
-    return shift !== 0
   }
 
-  /** Takes the sizes of a round. */
+  /** Takes the sizes of a round. Whoever shows them is told behind the frame,
+   * which is not laid out again for it. */
   let measure = () => {
     let { table } = shown!
     let news = false
-    let first = false
-    let moved = stayWhile(() => {
+    stayWhile(() => {
       for (let [row, size] of reported) {
         row.size = size
         measuredNow.add(row.on)
@@ -754,15 +745,11 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       // The first sizes that there are. From then on the estimate stands while
       // the list moves: a new one lays out the space of the rows that are not
       // mounted, and moves every row and a far target with it.
-      first = news && table.learns && !table.learned
-      if (first) learnEstimate(table)
+      if (!table.learned) learnEstimate(table)
     })
     if (!news) return
     sized++
     batches++
-    // Sizes that moved nothing in view are told behind the frame, which is not
-    // laid out again for whoever shows them.
-    if (moved || first) sizes.tell()
   }
 
   let resting: ReturnType<typeof setTimeout> | undefined

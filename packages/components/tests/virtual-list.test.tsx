@@ -17,7 +17,7 @@ import {
   Show,
   untrack,
 } from "@solidrt/core"
-import type { Accessor, Scroll, Virtualizer, VirtualizerState } from "@solidrt/core"
+import type { Accessor, IndexRange, Scroll, Virtualizer, VirtualizerState } from "@solidrt/core"
 import { VirtualList, type VirtualListProps } from "../src/index.ts"
 
 const VIEW = 400
@@ -573,6 +573,36 @@ for (let [change, apply] of Object.entries(changes)) {
     })
   }
 }
+
+test("a row that takes its item as a function never sees the item of another row, nor none", async (app) => {
+  type Item = { id: number; name: string }
+  let itemsOf = (ids: number[]): Item[] => ids.map((id) => ({ id, name: `name ${id}` }))
+  let [items, setItems] = createSignal(itemsOf(numbers(12)))
+  let seen: string[] = []
+  await app.mount(() => (
+    <VirtualList each={items()} keyed={(item) => item.id} layout={{ width: WIDTH, height: VIEW }}>
+      {(item) => {
+        let { id } = untrack(item)
+        return (
+          <text>
+            {(() => {
+              let now = item() as Item | undefined
+              if (now?.id !== id) seen.push(`row ${id} saw ${now?.name}`)
+              return now?.name
+            })()}
+          </text>
+        )
+      }}
+    </VirtualList>
+  ))
+  await app.settle()
+  for (let ids of [numbers(8), numbers(12, -4), numbers(3), [5, 1, 0]]) {
+    setItems(itemsOf(ids))
+    await app.settle()
+  }
+  expect(app.find({ text: "name 5" }).exists).toBe(true)
+  expect(seen).toEqual([])
+})
 
 test("the rows in view removed: what follows takes their place", async (app) => {
   let [items, setItems] = createSignal(numbers(1000))
@@ -1792,30 +1822,37 @@ test("a row that waits without a <Loading>: made once while it is in reach, and 
   await app.settle()
 })
 
-test("a row that waits in the step of a scroll: what is measured meanwhile counts when it comes", async (app) => {
-  let { probe, setGrown, open } = await lateRow(app)
-  let { scroll, list, mounted, nodes } = probe
-  let top = list.mounted().start
-  while (!mounted.includes(LATE)) {
-    top = list.mounted().start
-    scroll.scrollBy({ y: 150, behavior: "instant" })
-    await app.frame()
-  }
-  // The first row is on the screen, and not among the rows that wait.
-  expect(list.mounted().start).toBe(top)
-  setGrown(top)
-  await app.settle()
-  let { start } = list.visible()
-  let at = placeOf(probe, start)
-  open()
-  await app.settle()
-  expect(list.mounted().start > top).toBe(true)
-  expect(Math.abs(placeOf(probe, start) - at) < ROUNDING).toBe(true)
-  expect(getBoundingBox(nodes.get(LATE)!)).not.toBe(null)
-  // Where the layout has the row is where the sizes say.
-  let box = list.rowBox(start).start - scroll.position().y
-  expect(Math.abs(placeOf(probe, start) - box) < ROUNDING).toBe(true)
-})
+for (let far of [false, true]) {
+  test(`a row that waits in the step of a scroll, ${far ? "with all the others" : "at the end"}: what is measured meanwhile counts when it comes`, async (app) => {
+    let { probe, setGrown, open } = await lateRow(app)
+    let { scroll, list, mounted, nodes } = probe
+    let top = list.mounted().start
+    while (!mounted.includes(LATE)) {
+      top = list.mounted().start
+      scroll.scrollBy({ y: far ? 1000 : 150, behavior: "instant" })
+      await app.frame()
+    }
+    // The first row is on the screen, and not among the rows that wait.
+    expect(list.mounted().start).toBe(top)
+    setGrown(top)
+    await app.settle()
+    expect(list.rowBox(top).size).toBe(actual(top) + 30)
+    let { start } = list.visible()
+    let at = far ? undefined : placeOf(probe, start)
+    open()
+    for (let f = 0; f < 4; f++) {
+      await app.frame()
+      let there = getBoundingBox(nodes.get(LATE)!)
+      if (!there) continue
+      // Where the layout has the row is where the sizes say.
+      let box = list.rowBox(LATE).start - scroll.position().y
+      expect({ f, off: Math.round(there.y - box) }).toEqual({ f, off: 0 })
+    }
+    expect(getBoundingBox(nodes.get(LATE)!)).not.toBe(null)
+    expect(list.mounted().start > top).toBe(true)
+    if (at !== undefined) expect(Math.abs(placeOf(probe, start) - at) < ROUNDING).toBe(true)
+  })
+}
 
 test("a row that waits and goes out of reach again: the rows on the screen stay in place", async (app) => {
   let { probe } = await lateRow(app)
@@ -2058,6 +2095,11 @@ test("itemSize gives the rows their size, by row and in the order of the data", 
   await app.settle()
   expect(probe.list.rowBox(0).size).toBe(25)
   expect(placeOf(probe, 6)).toBe(25)
+  // Nothing is measured, and a jump is there with the first layout.
+  probe.list.scrollToIndex(700, { align: "start", behavior: "instant" })
+  await app.frame()
+  expect(roundsOf(app)).toBe(1)
+  expect(placeOf(probe, 705)).toBe(0)
 })
 
 test("a change of the data that leaves the mounted rows alone does not run in them", async (app) => {
@@ -2354,6 +2396,57 @@ test("a scroll re-runs nothing in the rows, and the ranges tell only what change
   await app.settle()
   // A run for each row, when it was made.
   expect(runs).toBe(made)
+})
+
+test("visible() tells of a scroll that mounts nothing", async (app) => {
+  let [list, setList] = createSignal<Virtualizer>()
+  let told: IndexRange | undefined
+  let mounts = 0
+  let probe = {} as Probe
+  await app.mount(() => {
+    createEffect(
+      () => list()?.visible(),
+      (range) => void (told = range),
+    )
+    return (
+      <VirtualList
+        each={numbers(10)}
+        scrollRef={(s) => (probe.scroll = s)}
+        virtualizerRef={(v) => void setList(() => v)}
+        layout={{ width: WIDTH, height: VIEW }}
+      >
+        {() => {
+          mounts++
+          return <view height={60} />
+        }}
+      </VirtualList>
+    )
+  })
+  await app.settle()
+  expect(told).toEqual({ start: 0, end: 7 })
+  probe.scroll.scrollTo({ y: 130, behavior: "instant" })
+  await app.settle()
+  expect(mounts).toBe(10)
+  expect(told).toEqual({ start: 2, end: 9 })
+})
+
+test("a size that is wrong once the list is there is the boundary's", async (app) => {
+  let [estimate, setEstimate] = createSignal(50)
+  await app.mount(() => (
+    <Errored fallback={<view label="failed" height={10} />}>
+      <VirtualList
+        each={numbers(1000)}
+        estimatedItemSize={estimate()}
+        layout={{ width: WIDTH, height: VIEW }}
+      >
+        {(item: number) => <view height={actual(item)} />}
+      </VirtualList>
+    </Errored>
+  ))
+  await app.settle()
+  setEstimate(-1)
+  await app.settle()
+  expect(app.find({ label: "failed" }).exists).toBe(true)
 })
 
 test("what cannot be right throws", async (app) => {

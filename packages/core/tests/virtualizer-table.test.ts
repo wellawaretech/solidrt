@@ -326,6 +326,14 @@ test("fillWindow counts rows like the measured ones also where none of them is n
   }
 })
 
+test("fillWindow takes no more rows than there are pixels left", () => {
+  let table = createSizeTable({ count: 100_000, estimatedSize: 100 })
+  for (let i = 500; i < 504; i++) measureRow(table, i, 0)
+  let from = sizeBefore(table, 500)
+  let { start, end } = fillWindow(table, 0, { start: 500, end: 504 }, () => true, from, 400, 100, 4)
+  expect({ start, end }).toEqual({ start: 400, end: 1004 })
+})
+
 test("fillWindow goes by the rows that this frame measured at the open end", () => {
   let table = createSizeTable({ count: 1000, estimatedSize: 600 })
   // Tall rows that were there, and short ones that came in on both sides.

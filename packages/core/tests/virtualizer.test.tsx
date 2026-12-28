@@ -141,3 +141,13 @@ test("a pinned row that comes into the window from afar does not hold the rows i
     expect(Math.abs(topOf(FAR - 5)!) < 0.1).toBe(true)
   }
 })
+
+test("a glide that starts as a row is pinned goes where it was sent, when the row is not there", async (app) => {
+  let { setPinned, scroll, list, topOf } = await mounted(app)
+  list.scrollToIndex(1000, { align: "start", behavior: "instant" })
+  await app.settle()
+  setPinned(FAR)
+  scroll.scrollBy({ y: 150, behavior: "smooth" })
+  await app.settle()
+  expect(Math.abs(topOf(1000)! + 150) < 0.1).toBe(true)
+})
