@@ -28,6 +28,11 @@ export interface SelectProps<T = unknown> extends TransitionProps {
 
 // Scrim kept visible above a bottom sheet at its tallest.
 let sheetClearance = () => theme.spacing.xl
+// How far the scroll range may be from the rows' overflow and still be the
+// range of the list's final size, px. The two are rounded apart (32-bit
+// floats against a difference of boxes) by far less, and a range this near
+// clamps the reveal by less than anyone sees.
+const RANGE_SLACK = 0.5
 
 /**
  * A single-choice picker whose presentation forks on the interaction policy:
@@ -103,8 +108,8 @@ export function Select<T>(props: SelectProps<T>) {
     )
   }
 
-  // Once per opening, once the list has its final size (the scroll range
-  // matches the rows' overflow, so the write is not clamped against a stale
+  // Once per opening, once the list has its final size (the scroll range is
+  // the rows' overflow, so the write is not clamped against a stale
   // range): the selected row to the middle of the list, without motion.
   let createReveal = () => {
     let done = false
@@ -115,7 +120,7 @@ export function Select<T>(props: SelectProps<T>) {
         done = true
         return
       }
-      if (scroll.range().y !== overflow) return
+      if (Math.abs(scroll.range().y - overflow) > RANGE_SLACK) return
       let row = selectedRow && getBoundingBox(selectedRow)
       done = true
       if (row) scroll.scrollTo({ y: row.y - list.y - (height - row.height) / 2, behavior: "instant" })

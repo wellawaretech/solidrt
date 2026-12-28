@@ -190,10 +190,13 @@ declare module "flux:rendertree" {
    */
   export function setProperty(nodeId: number, name: string, value: unknown): void
   /**
-   * Declare which pointer deliveries the node's handlers want, as a bitmask
-   * (move 1, down 2, up 4, enter 8, leave 16, wheel 32): the runtime skips
-   * building events that would reach no listener. Maintained by core's
-   * handler registry; apps do not call this directly.
+   * Declare which deliveries the node's handlers want, as a bitmask
+   * (move 1, down 2, up 4, enter 8, leave 16, wheel 32, cancel 64, resize
+   * 128, scroll 256): the runtime skips building pointer events that would
+   * reach no listener, and reports the size of the layout box and the
+   * painted scroll offset ("nodeResize", "nodeScroll") for the nodes that
+   * ask. Maintained by core's handler registry; apps do not call this
+   * directly.
    */
   export function setEventInterest(nodeId: number, bits: number): void
   /**
@@ -391,6 +394,35 @@ declare module "flux:rendertree" {
    * the first layout.
    */
   export function getLayoutBox(id: number): { x: number, y: number, width: number, height: number } | null
+  /**
+   * The scroll offset a view is painted at now: the animated value while a
+   * scrollX/scrollY transition runs. The tracks step inside the frame,
+   * after its callbacks: before that step the value is the last frame's,
+   * from the postLayout hook on it is this frame's. Null for an id that is
+   * not in the tree and for a node that is not a view.
+   */
+  export function getScrollOffset(id: number): { x: number, y: number } | null
+  /**
+   * Moves a view's scroll offset by a delta together with the motion it is
+   * in: a running scrollX/scrollY track keeps its elapsed time and velocity,
+   * its destination and the value of a write held by `delay` move along. For
+   * a correction when content ahead of the viewport changed size. Only the
+   * destination stops at 0: an offset in motion that is shifted past the start
+   * is painted there until it arrives. A shift by 0 changes nothing and
+   * answers all the same. Returns the new destination: writing it to
+   * scrollX/scrollY changes nothing, because a write of the value a property
+   * is already on its way to leaves its motion alone. Null for an id that is
+   * not in the tree and for a node that is not a view. A delta that is not
+   * finite throws a TypeError.
+   */
+  export function shiftScroll(id: number, dx: number, dy: number): { x: number, y: number } | null
+  /**
+   * Has the next layout pass solve the node again though nothing about it
+   * changed. Called in the postLayout hook it gives the frame one more round
+   * of the hook, up to the runtime's bound, for a handler that has to see
+   * the layout once more. Does nothing for an id that is not in the tree.
+   */
+  export function requestLayout(id: number): void
   /**
    * The rate the node's native motion runs at: its `timeScale` property,
    * else the nearest declaring ancestor's, else 1 (in a removed subtree on

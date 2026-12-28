@@ -257,6 +257,8 @@ fn window_json(
   put("backdropsPrepainted", w.backdrops_prepainted.into());
   put("textRasters", w.text_rasters.into());
   put("nodesPaintedMax", w.nodes_painted_max.into());
+  put("postLayoutRoundsMax", w.post_rounds_max.into());
+  put("postLayoutStopped", w.post_stopped.into());
   put("snapshotRasterMs", round2_64(w.snapshot_raster_ms).into());
   put("damagePx", (w.damage_px.round() as i64).into());
   put("regionEnters", w.region_enters.into());
@@ -270,6 +272,7 @@ fn window_json(
       "jsMs": round2(worst.js_ms),
       "layoutMs": round2(worst.layout_ms),
       "postLayoutMs": round2(worst.post_ms),
+      "postLayoutRounds": worst.post_rounds,
       "paintMs": round2(worst.paint_ms),
       "hoverMs": round2(worst.hover_ms),
       "measureCalls": worst.counters.measure_calls,

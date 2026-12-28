@@ -223,7 +223,13 @@ Rules that follow, each learned the hard way:
   time lives on the track, not on a clock: a tween carries how far it has
   run, a spring integrates a step, a held write counts its hold down. The
   stamp only says what app time it is; each advance hands every track the
-  app time since it was last advanced. So a target written before the
+  app time since it was last advanced. A write of the value a property is
+  already on its way to changes nothing (CSS's rule, and the spatial
+  arena's), so only another target starts a tween again. A shift of a
+  scroll offset (`RenderTree::shift_scroll`, `Scroll.shiftBy`) moves a
+  running track with it: the present value, the start and the destination
+  move by the delta, elapsed time and velocity stay, as Chrome's
+  `ScrollOffsetAnimationCurve::ApplyAdjustment` does. So a target written before the
   first frame begins its full duration at the first frame that runs (the
   first stamp is time zero for everything that exists;
   [transition-clock-startup-anchor]), and an element's or a node's
@@ -525,8 +531,8 @@ one frame after the paint that should have shown it, while the engine's
 own spatial flush already ran ahead of the paint - so a record mesh
 written in `onFrame` painted its new count over its old bytes. Core's
 `onBeforeRender` is the frame's late update (Unity's LateUpdate), and
-its publish pass (`{ publish: true }`) runs after it and again after the
-post-layout handlers: extensions sync there, and the microtask remains
+its publish pass (`{ publish: true }`) runs after it and again after every
+post-layout round (D11): extensions sync there, and the microtask remains
 for writes made outside a frame. Rejected: applying a record mesh's
 count inside its sync (ends the count-ahead flash, keeps the lag); a
 pre-paint event emitted from the draw (it runs past the demand gate, so
@@ -535,6 +541,48 @@ at all (a paused clock paints through `render_now` without JS, so a
 write made while paused would never publish). Three's `render()` and
 Unity's `Application.onBeforeRender` are the models. Record:
 [before-render-phase].
+
+### D11. Measurements settle before the paint, in bounded post-layout rounds
+
+A size is known only after a layout pass, and what depends on it must be in
+the paint of the same frame. After the element tracks have stepped (the
+scroll offset of the frame exists from there) a rebuild runs: layout; the
+observed sizes and scroll offsets that changed (`onResize`, `onScroll`);
+`postLayout` (the `onLayout` handlers, the reactive flush, the publish
+pass); and the same again while the handlers left the layout dirty or an
+observed value changed. Then the paint and the hover refresh follow. A round
+without a change is the last one, so a frame whose handlers change nothing
+runs them once, as it did before the rounds.
+
+The bound is lattice's (`POST_LAYOUT_ROUNDS`, 4): a policy over alloy's
+facts (`layout_dirty`, `observations`). `postLayout` says whether the round
+is the last one, so that core has no copy of the number. At the bound the frame paints what
+is laid out, logs one rate-limited warning, and hands the rest to the next
+frame, which it asks for and which is a build even when nothing else is
+written. `/stats` carries the rounds. Every host that draws takes the same
+loop (`RenderInner::render`). The one exception is flux's direct `render()`
+export, the draw of a program without a runner: it has no hook between the
+phases, so it lays out once, paints, and leaves what the observed nodes have
+to hear to the next frame of a runner (`Build::carry_over`,
+`Frame::resume`).
+
+What a handler mounts is in that frame's paint as if the frame's own
+callbacks had mounted it. An element's enter (`from`) starts from the advance
+or, for a node attached after it, from the paint pass ahead of its layout
+(`RenderTree::start_enters`), so that the first paint of a node is at its
+`from` wherever in the frame it was attached; a scene node's starts in the
+start pass, which core runs after the flush of every round. Rejected:
+starting the enters at the end of each round, which leaves out a node that
+is mounted in `onTransitionEnd`, a frame stopped at the bound and the direct
+`render()`, and starts a node that a later round takes out. A track that
+starts in the paint asks for the next frame there (`Build::paint`): the
+demand gate is behind it. The model is `@starting-style` in CSS, for an
+element that a `ResizeObserver` callback inserts.
+
+The model of the loop is `ResizeObserver`, whose delivery
+runs after layout and before paint in a loop with a bound. Rejected: one
+extra pass whose result no handler sees (what the frame had before), and
+a loop without a bound.
 
 ## Known limits and open items
 

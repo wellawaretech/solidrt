@@ -114,6 +114,34 @@ fn spring_moves_toward_target_and_settles() {
   assert_eq!(rect_x(&tree, 2), 100.0);
 }
 
+// Far out a 32-bit value has steps wider than the settle threshold: the last
+// of the way there must not round away in every frame.
+#[test]
+fn a_spring_settles_far_from_zero() {
+  for to in [16_384.0f32, 59_600.0, 1_000_000.0] {
+    let step = f32::from_bits(to.to_bits() + 1) - to;
+    for (duration, dt) in [(250.0, 16.0), (2000.0, 4.0)] {
+      for from in [to - step, to + 2.0 * step, to - 300.0] {
+        let spec = TransitionSpec::spring(duration, 0.0);
+        let mut tree = tree_with_animated_rect(spec);
+        tree.set_transition_now(0.0);
+        tree.edit(2, |el| el.set_anim_value(AnimProp::X, scalar(from)));
+        tree.transition_write(2, AnimProp::X, Some(scalar(to)));
+        let mut frames = 0;
+        loop {
+          frames += 1;
+          tree.set_transition_now(frames as f64 * dt);
+          if !tree.advance_transitions() {
+            break;
+          }
+          assert!((frames as f64) * dt < 4.0 * duration as f64, "from {from} to {to} over {duration} ms settles");
+        }
+        assert_eq!(rect_x(&tree, 2), to);
+      }
+    }
+  }
+}
+
 #[test]
 fn bouncy_spring_overshoots() {
   let mut tree = tree_with_animated_rect(TransitionSpec::spring(300.0, 0.5));
@@ -631,6 +659,7 @@ fn tree_with_exit_rect(entry: TransitionEntry) -> RenderTree {
     el.transitions = Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, entry)], ..Default::default() }));
     Damage::None
   });
+  paint(&tree, 2);
   tree
 }
 
@@ -856,6 +885,29 @@ fn stagger_spreads_group_enters() {
 }
 
 #[test]
+fn a_node_attached_after_the_advance_enters_in_the_same_cascade() {
+  // The paint pass drains the enters too (composite.rs paint_phase), so a
+  // node a handler attached between the two is in the frame's cascade.
+  let mut tree = tree_with_stagger_group(1);
+  tree.create_node(20, Rectangle::default().no_layout());
+  tree.edit(20, |el| {
+    el.transitions =
+      Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, entry_from_100())], ..Default::default() }));
+    Damage::None
+  });
+  tree.insert_node(1, 20, None).expect("insert");
+  tree.start_enters();
+  assert_eq!(rect_x(&tree, 20), 100.0, "at from ahead of the paint");
+  tree.set_transition_now(25.0);
+  tree.advance_transitions();
+  assert!(rect_x(&tree, 10) < 100.0, "the first item moves");
+  assert_eq!(rect_x(&tree, 20), 100.0, "the second holds the next slot (50ms)");
+  tree.set_transition_now(75.0);
+  tree.advance_transitions();
+  assert!(rect_x(&tree, 20) < 100.0, "and moves after it");
+}
+
+#[test]
 fn stagger_counts_per_frame() {
   let mut tree = tree_with_stagger_group(1);
   // A second child mounted on a LATER frame starts its own count at zero:
@@ -895,6 +947,7 @@ fn stagger_spreads_group_exits() {
       Damage::None
     });
     tree.insert_node(1, id, None).expect("insert");
+    paint(&tree, id);
   }
   // Remove all three in one tick (a list teardown).
   tree.set_transition_now(1000.0);
@@ -955,6 +1008,7 @@ fn tree_with_exit_panel(stagger_ms: Option<f32>) -> RenderTree {
       el.transitions = Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, EXIT_200)], ..Default::default() }));
       Damage::None
     });
+    paint(&tree, id);
   }
   tree.advance_transitions();
   tree
@@ -1084,40 +1138,51 @@ fn nested_exit_root_keeps_its_cascade_and_the_outer_waits() {
   assert!(tree.try_node(4).is_none() && tree.try_node(2).is_none(), "everything freed after the nested settle");
 }
 
+// A rect that declares both an enter from 100 and an exit to 200.
+const ENTER_AND_EXIT: TransitionEntry = TransitionEntry {
+  spec: LINEAR_100,
+  delay_ms: 0.0,
+  from: Some(Endpoint { value: transitions::AnimValue::Scalar(100.0), spec: LINEAR_100, delay_ms: 0.0 }),
+  exit: Some(Endpoint { value: transitions::AnimValue::Scalar(200.0), spec: LINEAR_100, delay_ms: 0.0 }),
+};
+
 #[test]
 fn enter_owed_to_a_leaving_node_is_spent() {
-  // Mounted and removed in one tick: the advance must not snap the leaving
-  // node to `from` and drag its exit track back toward the mount.
-  let mut tree = RenderTree::new();
-  tree.set_transition_now(0.0);
-  tree.create_node(1, View::default().with_layout());
-  tree.create_node(2, Rectangle::default().no_layout());
-  tree.edit(2, |el| {
-    el.transitions = Some(Box::new(TransitionConfig {
-      props: vec![(
-        AnimProp::X,
-        TransitionEntry {
-          spec: LINEAR_100,
-          delay_ms: 0.0,
-          from: Some(endpoint(scalar(100.0))),
-          exit: Some(endpoint(scalar(200.0))),
-        },
-      )],
-      ..Default::default()
-    }));
+  // Attached to a panel on its way out: the node leaves with it and does not
+  // enter first.
+  let mut tree = tree_with_exit_panel(None);
+  tree.detach_node(1, 2).expect("detach");
+  tree.create_node(5, Rectangle::default().no_layout());
+  tree.edit(5, |el| {
+    el.transitions =
+      Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, ENTER_AND_EXIT)], ..Default::default() }));
     Damage::None
   });
-  tree.insert_node(1, 2, None).expect("insert");
+  tree.insert_node(2, 5, None).expect("insert");
+  tree.advance_transitions();
+  assert_eq!(rect_x(&tree, 5), 0.0, "no snap to from");
+  assert!(tree.node(5).lifecycle.entered, "and none later");
+}
+
+#[test]
+fn a_node_removed_ahead_of_its_first_paint_neither_enters_nor_exits() {
+  let mut tree = tree_with_exit_rect(ENTER_AND_EXIT);
+  tree.node(2).lifecycle.painted.set(false);
   tree.detach_node(1, 2).expect("detach");
+  assert!(tree.node(1).children.is_empty(), "never shown, so nothing to animate away");
+  tree.start_enters();
+  assert_eq!(rect_x(&tree, 2), 0.0, "and nothing entered");
   tree.destroy_node(2).expect("destroy");
-  assert!(tree.advance_transitions());
-  assert_eq!(rect_x(&tree, 2), 0.0, "no snap to from");
-  tree.set_transition_now(50.0);
-  tree.advance_transitions();
-  assert!((rect_x(&tree, 2) - 100.0).abs() < 0.01, "halfway to the exit value, got {}", rect_x(&tree, 2));
-  tree.set_transition_now(100.0);
-  tree.advance_transitions();
-  assert!(tree.try_node(2).is_none(), "freed at the exit settle");
+  assert!(tree.try_node(2).is_none());
+  assert!(!tree.advance_transitions(), "no motion is left");
+
+  // Under a panel that was shown, it goes with the panel and holds nothing up.
+  let mut tree = tree_with_exit_panel(None);
+  for id in [3, 4] {
+    tree.node(id).lifecycle.painted.set(false);
+  }
+  tree.detach_node(1, 2).expect("detach");
+  assert!(tree.node(1).children.is_empty(), "no card was shown, so the panel waits for none");
 }
 
 // A node the renderer removes but keeps (its app-side owner holds it for a
@@ -1159,6 +1224,7 @@ fn kept_exit_root_survives_a_parent_freed_without_an_exit() {
     el.transitions = Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, EXIT_200)], ..Default::default() }));
     Damage::None
   });
+  paint(&tree, 2);
   tree.detach_node(1, 2).expect("detach");
   assert!(tree.node(2).lifecycle.exiting);
   tree.destroy_node(1).expect("destroy");
@@ -1210,6 +1276,7 @@ fn exit_rect(tree: &mut RenderTree, parent: u64, id: u64, entry: TransitionEntry
     el.transitions = Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, entry)], ..Default::default() }));
     Damage::None
   });
+  paint(tree, id);
 }
 
 // EXIT_200 at three times the length: an outer exit still running when an
@@ -1863,4 +1930,336 @@ fn a_frozen_ghost_let_go_with_its_parent_is_not_left_frozen() {
   assert_eq!(tree.time_rate(3), Some(1.0));
   assert!(!step(&mut tree, 100.0), "nothing left running");
   assert_eq!(rect_x(&tree, 3), 0.0, "its exit was dropped");
+}
+
+// ---- The scroll offset ----
+
+#[test]
+fn scroll_offset_is_the_painted_value_not_the_destination() {
+  let mut tree = tree_with_animated_view(View::default());
+  assert_eq!(tree.scroll_offset(2), Some(Vector::zero()), "an unset offset is zero");
+  tree.set_transition_now(0.0);
+  assert!(tree.transition_write(2, AnimProp::ScrollY, Some(scalar(100.0))));
+  assert!(step(&mut tree, 25.0));
+  assert_eq!(tree.scroll_offset(2), Some(Vector::new(0.0, 25.0)));
+  assert!(!step(&mut tree, 100.0));
+  assert_eq!(tree.scroll_offset(2), Some(Vector::new(0.0, 100.0)));
+}
+
+#[test]
+fn scroll_offset_answers_for_a_view_only() {
+  let tree = tree_with_animated_rect(LINEAR_100);
+  assert_eq!(tree.scroll_offset(1), Some(Vector::zero()));
+  assert_eq!(tree.scroll_offset(2), None, "a rect does not scroll");
+  assert_eq!(tree.scroll_offset(99), None, "gone");
+}
+
+// ---- The scroll shift ----
+
+// A curve that passes its end and comes back, so a shift meets an eased
+// progress above 1 too.
+const OVERSHOOT_300: TransitionSpec =
+  TransitionSpec::Tween { duration_ms: 300.0, curve: Curve::Bezier(0.3, 1.6, 0.6, 1.0) };
+const SCROLL_FRAME_MS: f64 = 16.0;
+// What two runs of one motion may differ by after a shift: the float sums.
+const SHIFT_SLACK: f32 = 0.01;
+
+// A painted view whose scrollY animates on `entry`.
+fn scroller(entry: TransitionEntry) -> RenderTree {
+  let mut tree = tree_with_animated_view(View::default());
+  set_scroll_entry(&mut tree, Some(entry));
+  tree.set_transition_now(0.0);
+  tree
+}
+
+fn set_scroll_entry(tree: &mut RenderTree, entry: Option<TransitionEntry>) {
+  tree.edit(2, |el| {
+    el.transitions = entry.map(|all| Box::new(TransitionConfig { all: Some(all), ..Default::default() }));
+    Damage::None
+  });
+}
+
+fn write_scroll(tree: &mut RenderTree, y: f32) -> bool {
+  tree.transition_write(2, AnimProp::ScrollY, Some(scalar(y)))
+}
+
+fn scroll_y(tree: &RenderTree) -> f32 {
+  tree.scroll_offset(2).expect("a view").y
+}
+
+fn shift_y(tree: &mut RenderTree, dy: f32) -> f32 {
+  tree.shift_scroll(2, Vector::new(0.0, dy)).expect("a view").y
+}
+
+// Two runs of one motion from 0 to 1000, the second shifted by `d` after
+// `at` frames: each frame's value of the second is the first's plus `d`,
+// and both settle in the same frame.
+fn assert_shifted_run(spec: TransitionSpec, at: usize, d: f32, repeat_the_write: bool) {
+  let mut plain = scroller(spec.into());
+  let mut shifted = scroller(spec.into());
+  assert!(write_scroll(&mut plain, 1000.0));
+  assert!(write_scroll(&mut shifted, 1000.0));
+  for frame in 0..200 {
+    if frame == at {
+      let before = scroll_y(&shifted);
+      let to = shift_y(&mut shifted, d);
+      assert_eq!(to, 1000.0 + d, "the destination moves along");
+      assert!((scroll_y(&shifted) - (before + d)).abs() < SHIFT_SLACK, "the painted offset moves at once");
+      if repeat_the_write {
+        assert!(write_scroll(&mut shifted, to), "consumed");
+      }
+    }
+    let now = frame as f64 * SCROLL_FRAME_MS;
+    let (plain_runs, shifted_runs) = (step(&mut plain, now), step(&mut shifted, now));
+    let off = if frame >= at { d } else { 0.0 };
+    let (want, got) = (scroll_y(&plain) + off, scroll_y(&shifted));
+    assert!((got - want).abs() < SHIFT_SLACK, "{spec:?} shifted at {at}, frame {frame}: {got}, not {want}");
+    assert_eq!(plain_runs, shifted_runs, "{spec:?} shifted at {at}: both settle at frame {frame}");
+    if !plain_runs && frame > at {
+      return;
+    }
+  }
+  panic!("{spec:?} settles");
+}
+
+#[test]
+fn a_shifted_motion_is_the_unshifted_one_moved() {
+  let spring = TransitionSpec::spring(250.0, 0.0);
+  let bouncy = TransitionSpec::spring(300.0, 0.4);
+  for spec in [LINEAR_100, OVERSHOOT_300, spring, bouncy] {
+    for at in [0, 1, 3, 5] {
+      for d in [40.0, -300.0] {
+        assert_shifted_run(spec, at, d, false);
+        // The destination written back leaves the motion as it is.
+        assert_shifted_run(spec, at, d, true);
+      }
+    }
+  }
+}
+
+#[test]
+fn a_shift_moves_a_held_write_and_the_offset_under_it() {
+  let entry = TransitionEntry { delay_ms: 50.0, ..LINEAR_100.into() };
+  let mut tree = scroller(entry);
+  assert!(write_scroll(&mut tree, 500.0));
+  assert_eq!(shift_y(&mut tree, 30.0), 530.0, "the held destination");
+  assert_eq!(scroll_y(&tree), 30.0, "the offset at rest");
+  // The hold is not longer for it: it applies at 50, and runs its 100.
+  assert!(step(&mut tree, 50.0));
+  assert!(step(&mut tree, 100.0));
+  assert!((scroll_y(&tree) - 280.0).abs() < SHIFT_SLACK, "halfway from 30 to 530, got {}", scroll_y(&tree));
+  assert!(!step(&mut tree, 150.0));
+  assert_eq!(scroll_y(&tree), 530.0);
+}
+
+#[test]
+fn a_shift_moves_a_running_track_and_the_write_held_behind_it() {
+  let mut tree = scroller(LINEAR_100.into());
+  assert!(write_scroll(&mut tree, 100.0));
+  assert!(step(&mut tree, 50.0));
+  set_scroll_entry(&mut tree, Some(TransitionEntry { delay_ms: 25.0, ..LINEAR_100.into() }));
+  assert!(write_scroll(&mut tree, 200.0));
+  assert_eq!(shift_y(&mut tree, 10.0), 210.0, "the latest destination is the held one");
+  assert!((scroll_y(&tree) - 60.0).abs() < SHIFT_SLACK);
+  assert!(step(&mut tree, 60.0));
+  assert!((scroll_y(&tree) - 70.0).abs() < SHIFT_SLACK, "the track runs on toward 110, got {}", scroll_y(&tree));
+  // The hold ends at 75 and its write runs its 100 from there.
+  assert!(step(&mut tree, 174.0));
+  assert!(!step(&mut tree, 175.0));
+  assert_eq!(scroll_y(&tree), 210.0);
+}
+
+#[test]
+fn a_shift_stops_a_destination_at_the_start_of_the_content() {
+  let spring = TransitionSpec::spring(250.0, 0.0);
+  for spec in [LINEAR_100, OVERSHOOT_300, spring] {
+    let mut tree = scroller(spec.into());
+    set_scroll_entry(&mut tree, None);
+    assert!(!write_scroll(&mut tree, 400.0), "no declaration, no motion");
+    tree.edit(2, |el| el.set_anim_value(AnimProp::ScrollY, scalar(400.0)));
+    set_scroll_entry(&mut tree, Some(spec.into()));
+    assert!(write_scroll(&mut tree, 100.0));
+    assert!(step(&mut tree, 3.0 * SCROLL_FRAME_MS));
+    let before = scroll_y(&tree);
+    assert_eq!(shift_y(&mut tree, -150.0), 0.0, "{spec:?}: not -50");
+    assert!((scroll_y(&tree) - (before - 150.0)).abs() < SHIFT_SLACK, "{spec:?}: the painted offset moves in full");
+    let shifted = scroll_y(&tree);
+    // No jump: with no time passed, the motion is where the shift put it.
+    tree.set_transition_now(3.0 * SCROLL_FRAME_MS + 0.001);
+    assert!(tree.advance_transitions());
+    assert!((scroll_y(&tree) - shifted).abs() < 0.1, "{spec:?}: {} after {shifted}", scroll_y(&tree));
+    let mut now = 3.0 * SCROLL_FRAME_MS;
+    while step(&mut tree, now) {
+      now += SCROLL_FRAME_MS;
+      assert!(now < 5000.0, "settles");
+    }
+    assert_eq!(scroll_y(&tree), 0.0);
+  }
+}
+
+#[test]
+fn a_shift_at_the_end_of_a_curve_starts_again_from_the_present_value() {
+  // Progress 1 with time left: there is no start from which the curve
+  // reaches another destination, so the tween begins again where it is.
+  let mut tree =
+    scroller(TransitionSpec::Tween { duration_ms: 100.0, curve: Curve::Bezier(0.0, 1.0, 0.0, 1.0) }.into());
+  assert!(write_scroll(&mut tree, 100.0));
+  assert!(step(&mut tree, 99.9));
+  let before = scroll_y(&tree);
+  assert_eq!(shift_y(&mut tree, -150.0), 0.0);
+  assert!((scroll_y(&tree) - (before - 150.0)).abs() < SHIFT_SLACK);
+  assert!(step(&mut tree, 100.0));
+  let value = scroll_y(&tree);
+  assert!(value.is_finite() && (-51.0..=0.0).contains(&value), "from -50 to 0, got {value}");
+  assert!(!step(&mut tree, 199.9 + SCROLL_FRAME_MS));
+  assert_eq!(scroll_y(&tree), 0.0);
+}
+
+// The rate of the scroller's view, as its `timeScale` prop sets it.
+fn set_scroll_rate(tree: &mut RenderTree, rate: f64) {
+  tree.set_time_scale(2, Some(rate)).expect("a view");
+}
+
+#[test]
+fn a_shift_under_a_time_scale_moves_the_motion_and_not_its_rate() {
+  for spec in [LINEAR_100, TransitionSpec::spring(250.0, 0.0)] {
+    let mut plain = scroller(spec.into());
+    let mut shifted = scroller(spec.into());
+    for tree in [&mut plain, &mut shifted] {
+      set_scroll_rate(tree, 0.5);
+      assert!(write_scroll(tree, 1000.0));
+      assert!(step(tree, 2.0 * SCROLL_FRAME_MS));
+    }
+    assert_eq!(shift_y(&mut shifted, 40.0), 1040.0);
+    for frame in 3..400 {
+      let now = frame as f64 * SCROLL_FRAME_MS;
+      let runs = step(&mut plain, now);
+      assert_eq!(step(&mut shifted, now), runs, "{spec:?}: both settle at frame {frame}");
+      assert!((scroll_y(&shifted) - scroll_y(&plain) - 40.0).abs() < SHIFT_SLACK, "{spec:?}, frame {frame}");
+      if !runs {
+        break;
+      }
+    }
+    assert_eq!(scroll_y(&shifted), 1040.0);
+  }
+}
+
+#[test]
+fn a_shift_of_a_frozen_motion_shows_at_once_and_waits_with_it() {
+  let mut tree = scroller(LINEAR_100.into());
+  assert!(write_scroll(&mut tree, 1000.0));
+  assert!(step(&mut tree, 50.0));
+  set_scroll_rate(&mut tree, 0.0);
+  assert_eq!(shift_y(&mut tree, 40.0), 1040.0);
+  assert!((scroll_y(&tree) - 540.0).abs() < SHIFT_SLACK, "the content moved, so what is painted does");
+  assert!(!step(&mut tree, 500.0), "frozen, it asks for no frame");
+  assert!((scroll_y(&tree) - 540.0).abs() < SHIFT_SLACK, "and stands");
+  set_scroll_rate(&mut tree, 1.0);
+  assert!(step(&mut tree, 525.0));
+  assert!((scroll_y(&tree) - 790.0).abs() < SHIFT_SLACK, "then goes on, got {}", scroll_y(&tree));
+  assert!(!step(&mut tree, 550.0));
+  assert_eq!(scroll_y(&tree), 1040.0);
+}
+
+#[test]
+fn a_shift_while_the_clock_stands_is_seen_and_the_motion_goes_on_from_it() {
+  let mut tree = scroller(LINEAR_100.into());
+  assert!(write_scroll(&mut tree, 1000.0));
+  assert!(step(&mut tree, 50.0));
+  // The paused path: frames at one stamp.
+  for paused in 1..=3 {
+    assert_eq!(shift_y(&mut tree, 10.0), 1000.0 + 10.0 * paused as f32);
+    step(&mut tree, 50.0);
+    assert!((scroll_y(&tree) - (500.0 + 10.0 * paused as f32)).abs() < SHIFT_SLACK, "paused frame {paused}");
+  }
+  assert!(step(&mut tree, 75.0));
+  assert!((scroll_y(&tree) - 780.0).abs() < SHIFT_SLACK, "got {}", scroll_y(&tree));
+  assert!(!step(&mut tree, 100.0));
+  assert_eq!(scroll_y(&tree), 1030.0);
+}
+
+#[test]
+fn a_shift_at_rest_moves_the_offset_and_starts_nothing() {
+  let mut tree = scroller(LINEAR_100.into());
+  assert_eq!(shift_y(&mut tree, 25.0), 25.0);
+  assert_eq!(scroll_y(&tree), 25.0);
+  assert!(!step(&mut tree, 16.0), "nothing runs");
+  assert_eq!(shift_y(&mut tree, -40.0), 0.0, "at rest the offset is the destination");
+  assert_eq!(scroll_y(&tree), 0.0);
+  let revision = tree.revision();
+  assert_eq!(shift_y(&mut tree, 0.0), 0.0);
+  assert_eq!(shift_y(&mut tree, -5.0), 0.0);
+  assert_eq!(tree.revision(), revision, "nothing moved, nothing to paint");
+}
+
+#[test]
+fn a_shift_moves_each_axis_by_its_own_delta() {
+  let mut tree = scroller(LINEAR_100.into());
+  assert!(tree.transition_write(2, AnimProp::ScrollX, Some(scalar(100.0))));
+  assert!(step(&mut tree, 50.0));
+  assert_eq!(tree.shift_scroll(2, Vector::new(0.0, 7.0)), Some(Vector::new(100.0, 7.0)));
+  assert_eq!(tree.scroll_offset(2), Some(Vector::new(50.0, 7.0)));
+}
+
+#[test]
+fn a_shift_answers_for_a_view_only() {
+  let mut tree = tree_with_animated_rect(LINEAR_100);
+  assert_eq!(tree.shift_scroll(2, Vector::new(1.0, 1.0)), None);
+  assert_eq!(tree.shift_scroll(99, Vector::new(1.0, 1.0)), None);
+}
+
+// ---- A write of the running destination ----
+
+#[test]
+fn an_equal_write_leaves_a_tween_as_it_is() {
+  let mut tree = tree_with_animated_rect(LINEAR_100);
+  tree.set_transition_now(0.0);
+  tree.transition_write(2, AnimProp::X, Some(scalar(100.0)));
+  step(&mut tree, 50.0);
+  assert!(tree.transition_write(2, AnimProp::X, Some(scalar(100.0))), "consumed: nothing snaps");
+  step(&mut tree, 75.0);
+  assert!((rect_x(&tree, 2) - 75.0).abs() < 0.01, "not started again, got {}", rect_x(&tree, 2));
+  assert!(!step(&mut tree, 100.0));
+  assert_eq!(tree.take_settled_transitions(), vec![(2, AnimProp::X)], "one end");
+}
+
+#[test]
+fn an_equal_write_keeps_a_hold() {
+  let entry = TransitionEntry { delay_ms: 50.0, ..LINEAR_100.into() };
+  let mut tree = tree_with_entry(entry);
+  tree.set_transition_now(0.0);
+  tree.transition_write(2, AnimProp::X, Some(scalar(100.0)));
+  step(&mut tree, 40.0);
+  tree.transition_write(2, AnimProp::X, Some(scalar(100.0)));
+  step(&mut tree, 100.0);
+  assert!((rect_x(&tree, 2) - 50.0).abs() < 0.01, "held to 50, not to 90, got {}", rect_x(&tree, 2));
+}
+
+#[test]
+fn a_write_back_to_the_running_destination_drops_the_hold_behind_it() {
+  let entry = TransitionEntry { delay_ms: 20.0, ..LINEAR_100.into() };
+  let mut tree = tree_with_animated_rect(LINEAR_100);
+  tree.set_transition_now(0.0);
+  tree.transition_write(2, AnimProp::X, Some(scalar(100.0)));
+  step(&mut tree, 50.0);
+  tree.edit(2, |el| {
+    el.transitions = Some(Box::new(TransitionConfig { all: Some(entry), ..Default::default() }));
+    Damage::None
+  });
+  tree.transition_write(2, AnimProp::X, Some(scalar(0.0)));
+  tree.transition_write(2, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 75.0));
+  assert!((rect_x(&tree, 2) - 75.0).abs() < 0.01, "the track runs on, got {}", rect_x(&tree, 2));
+  assert!(!step(&mut tree, 100.0), "and nothing is held behind it");
+  assert_eq!(rect_x(&tree, 2), 100.0);
+}
+
+#[test]
+fn an_equal_write_without_a_declaration_snaps() {
+  let mut tree = scroller(LINEAR_100.into());
+  assert!(write_scroll(&mut tree, 100.0));
+  assert!(step(&mut tree, 50.0));
+  set_scroll_entry(&mut tree, None);
+  assert!(!write_scroll(&mut tree, 100.0), "the normal write takes over");
+  assert!(!step(&mut tree, 60.0), "the track is gone");
 }

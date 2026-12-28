@@ -2,6 +2,7 @@ import { withAlpha } from "@solidrt/core"
 import type { Transition } from "@solidrt/core"
 import { theme } from "./theme"
 import { policy } from "./policy"
+import { sharedMemo } from "./shared-memo"
 
 // The components' built-in motion. Every default transition in the package
 // is declared through these helpers, so timing comes from theme.motion and
@@ -20,13 +21,18 @@ const TRAVEL_BOUNCE = 0.15
 // Fraction of its size a state mark (checkmark, radio dot) grows in from.
 const MARK_FROM_SCALE = 0.4
 
-/** State-change fade for colors and opacity - also the theme cross-fade. */
-export function fadeMotion(): Transition | undefined {
-  if (policy.motion === "none") return undefined
-  return { duration: theme.motion.base, curve: "ease-out" } satisfies Transition
-}
+let themeColorFade = sharedMemo(() => ({
+  color: { duration: theme.motion.base, curve: "ease-out" } satisfies Transition,
+}))
+let themeScaleFeedback = sharedMemo(() => ({
+  scale: { duration: theme.motion.fast } satisfies Transition,
+}))
+let themeElevation = sharedMemo(() => ({
+  shadow: { duration: theme.motion.slow, bounce: TRAVEL_BOUNCE } satisfies Transition,
+}))
+let themeFaceMotion = sharedMemo(() => ({ ...themeColorFade(), ...themeElevation() }))
 
-/** Press/hover feedback fade (the overlay tints): faster than fadeMotion so a press reads as immediate. */
+/** Press/hover feedback fade (the overlay tints): faster than colorFade so a press reads as immediate. */
 export function feedbackFade(): Transition | undefined {
   if (policy.motion === "none") return undefined
   return { duration: theme.motion.fast, curve: "ease-out" } satisfies Transition
@@ -38,16 +44,20 @@ export function travelMotion(bounce: number = TRAVEL_BOUNCE): Transition | undef
   return { duration: theme.motion.slow, bounce } satisfies Transition
 }
 
-/** Default `{ color: fade }` declaration for a themed paint node. */
+/**
+ * Default `{ color: fade }` declaration for a themed paint node: its state
+ * changes and the theme cross-fade. One object until the theme changes it, so
+ * a node that takes it as it is, directly or through withTransitionDefaults
+ * under a caller that declares nothing for that node, does not write its
+ * transition again when its other props change. Shared; read-only.
+ */
 export function colorFade(): { color: Transition } | undefined {
-  let fade = fadeMotion()
-  return fade === undefined ? undefined : { color: fade }
+  return policy.motion === "none" ? undefined : themeColorFade()
 }
 
-/** Default `{ scale: spring }` declaration for a control that shrinks on press. */
+/** Default `{ scale: spring }` declaration for a control that shrinks on press. One object, as colorFade's. Shared; read-only. */
 export function scaleFeedback(): { scale: Transition } | undefined {
-  if (policy.motion !== "normal") return undefined
-  return { scale: { duration: theme.motion.fast } satisfies Transition }
+  return policy.motion === "normal" ? themeScaleFeedback() : undefined
 }
 
 /** The scale a pressed control renders at: PRESS_SCALE under full motion, 1 otherwise (a scale snap is worse than none; the overlay tint still marks the press). */
@@ -59,11 +69,16 @@ export function pressScale(pressed: boolean): number {
  * Elevation motion for a face's shadows: a press sinking (its key shadow
  * fading to the contact shadow), a hover lift (the shadow growing out to
  * the next level), a retargeted level. A travel spring on the shadow
- * property, so "reduced" snaps it as it snaps the other movement.
+ * property, so "reduced" snaps it as it snaps the other movement. One
+ * object, as colorFade's. Shared; read-only.
  */
 export function elevationMotion(): { shadow: Transition } | undefined {
-  if (policy.motion !== "normal") return undefined
-  return { shadow: { duration: theme.motion.slow, bounce: TRAVEL_BOUNCE } satisfies Transition }
+  return policy.motion === "normal" ? themeElevation() : undefined
+}
+
+/** Default declaration for a face's fill, which casts its shadows: colorFade and elevationMotion in one object. Shared; read-only. */
+export function faceMotion(): { color: Transition; shadow?: Transition } | undefined {
+  return policy.motion === "normal" ? themeFaceMotion() : colorFade()
 }
 
 /**

@@ -212,3 +212,20 @@ fn renderer_rates_are_meshes_and_tessellations_per_present() {
   assert!((rates.renderer_meshes_per_frame - 5.0).abs() < 1e-6);
   assert!((rates.renderer_tessellated_per_frame - 0.5).abs() < 1e-6);
 }
+
+// The most rounds of any frame and the frames cut off at the bound: neither
+// has to be the worst frame's.
+#[test]
+fn post_layout_rounds_are_the_most_of_a_frame_and_stops_are_counted() {
+  let at = |at_ms: f64, total_ms: f32, post_rounds: u32, post_stopped: bool| FrameRecord {
+    post_rounds,
+    post_stopped,
+    ..record(at_ms, total_ms, 10, 0)
+  };
+  let h =
+    history(&[at(100.0, 1.0, 4, true), at(200.0, 5.0, 1, false), at(300.0, 2.0, 4, true), at(400.0, 1.0, 0, false)]);
+  let w = h.summarize(Window::Frames(4), 1000.0).expect("four frames");
+  assert_eq!((w.post_rounds_max, w.post_stopped, w.worst.post_rounds), (4, 2, 1));
+  let w = h.summarize(Window::Frames(1), 1000.0).expect("the last frame");
+  assert_eq!((w.post_rounds_max, w.post_stopped), (0, 0));
+}

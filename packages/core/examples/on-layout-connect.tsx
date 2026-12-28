@@ -6,8 +6,8 @@
 //
 // Two rules make it safe:
 //  1. Write the result to something that does NOT affect layout - a d-path's `d`,
-//     a detached node's position. Writing a layout-affecting prop here forces an
-//     extra layout pass every frame.
+//     a detached node's position. Writing a layout-affecting prop here runs the
+//     layout and the handlers again in the same frame (at most four rounds).
 //  2. Call flush() after the write so it lands before the display list is built
 //     (onLayout runs after the frame's normal flush).
 import { render, onLayout, getBoundingBox, createSignal, flush } from "@solidrt/core"

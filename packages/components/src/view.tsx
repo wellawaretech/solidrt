@@ -2,6 +2,7 @@ import type { InputProps, LayoutProps } from "@solidrt/core"
 import type { StyleProps, TransitionProps } from "./types"
 import { splitTransition, transitionEndFor, withTransitionDefaults } from "./types"
 import { colorFade } from "./motion"
+import { INPUT_KEYS, VIEW_STYLE_KEYS, addSet } from "./root-props"
 
 export interface ViewProps extends InputProps, TransitionProps {
   children?: any
@@ -17,39 +18,20 @@ export function View(props: ViewProps) {
 
   let split = () => splitTransition(props.transition)
 
+  // The declaration first: props apply in order, and a value in the same
+  // update animates under it.
+  let root = () => {
+    let set = {
+      transition: split().root,
+      onTransitionEnd: transitionEndFor("root", props.onTransitionEnd),
+      ...props.layout,
+    }
+    addSet(set, props.style, VIEW_STYLE_KEYS)
+    return addSet(set, props, INPUT_KEYS)
+  }
+
   return (
-    <view
-      transition={split().root}
-      onTransitionEnd={transitionEndFor("root", props.onTransitionEnd)}
-      ref={props.ref}
-      {...props.layout}
-      x={props.style?.x}
-      y={props.style?.y}
-      scale={props.style?.scale}
-      scaleX={props.style?.scaleX}
-      scaleY={props.style?.scaleY}
-      rotate={props.style?.rotate}
-      rotateX={props.style?.rotateX}
-      rotateY={props.style?.rotateY}
-      perspective={props.style?.perspective}
-      originX={props.style?.originX}
-      originY={props.style?.originY}
-      clipRadius={props.style?.clipRadius}
-      opacity={props.style?.opacity}
-      onPointerEnter={props.onPointerEnter}
-      onPointerLeave={props.onPointerLeave}
-      onPointerDown={props.onPointerDown}
-      onPointerUp={props.onPointerUp}
-      onPointerCancel={props.onPointerCancel}
-      onPointerMove={props.onPointerMove}
-      onWheel={props.onWheel}
-      onFocus={props.onFocus}
-      onBlur={props.onBlur}
-      onKeyDown={props.onKeyDown}
-      onKeyUp={props.onKeyUp}
-      onTextInput={props.onTextInput}
-      pointerEvents={props.pointerEvents}
-    >
+    <view ref={props.ref} {...root()}>
       {hasBackground() ? (
         <d-rect
           transition={withTransitionDefaults(split().background, colorFade())}

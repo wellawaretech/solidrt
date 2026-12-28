@@ -82,6 +82,37 @@ type Dimension = number | Pct | "auto" | `${number}%`
 /** Like {@link Dimension} without "auto" (e.g. gap, which has no auto value). */
 type LengthPercentage = number | Pct | `${number}%`
 
+/** A scroll offset in layout px: how far the content is moved up/left. */
+export interface ScrollOffset {
+  x: number
+  y: number
+}
+
+/** Payload of `onResize`: the size of the element's layout box, in the units of `getLayoutBox`. */
+export interface BoxResizeEvent {
+  width: number
+  height: number
+}
+
+/** What every laid-out element reports of its layout box. */
+export interface ResizeProps {
+  /**
+   * A layout pass gave this element another layout box size; the first
+   * layout counts. Not on a move, and not for a transform: the size is the
+   * one layout solved, whatever scale the element is drawn at. A handler
+   * put on an element that is laid out already hears the next change. While
+   * the element is hidden (`display="none"`) nothing fires, and it fires on
+   * the way back only when the size is another than the last one reported.
+   *
+   * Runs after the layout and before the paint, ahead of the `onLayout`
+   * handlers: a write made here is in this frame, laid out again first
+   * when it changes the layout (see `onLayout` for how often). Delivered to
+   * this element only, no bubbling. Not to be confused with the window
+   * function `onResize(fn)`.
+   */
+  onResize?: (event: BoxResizeEvent) => void
+}
+
 export interface LayoutProps extends FlexboxProps, GridProps {
   display?: "block" | "flex" | "grid" | "none"
   /**
@@ -660,16 +691,20 @@ export interface TransitionEndpoint {
  * without overshoot, positive values overshoot, negative values settle
  * sluggishly. A new target while the spring runs keeps position and
  * velocity, so the motion stays continuous - use springs for anything
- * retargeted while moving.
+ * retargeted while moving. A write of the target it already moves to changes
+ * nothing.
  */
 export interface TransitionSpring {
   duration: number
   bounce?: number
-  /** Hold each write for this long (ms) before it applies; a newer write during the hold replaces it and restarts the delay. */
+  /** Hold each write for this long (ms) before it applies; a write of another value during the hold replaces it and restarts the delay. */
   delay?: number
   /**
    * Mount-time enter animation: at the element's first attach the property
-   * snaps to this value and animates to the value it mounted with. Numbers
+   * snaps to this value and animates to the value it mounted with. The first
+   * frame that paints the element shows it at this value, wherever in the
+   * frame it was mounted (an `onLayout` or `onResize` handler included).
+   * Numbers
    * for the scalar properties; the color property takes a CSS color string
    * or packed number; the shadow property a {@link ShadowProps} object or
    * `null` for none; or a {@link TransitionEndpoint} giving the enter its
@@ -681,8 +716,9 @@ export interface TransitionSpring {
    * Removal exit animation: when an element unmounts, every `exit`
    * declared on it or under it animates its property to this value
    * (honoring `delay`), and the unmounted element stays visible, subtree
-   * and all, until the last of them settles, then frees. Same value forms
-   * as `from`, per-property only. A move never plays it, the exiting
+   * and all, until the last of them settles, then frees. An element that
+   * was never painted has nothing to animate away and frees at once. Same
+   * value forms as `from`, per-property only. A move never plays it, the exiting
    * subtree is hit-test invisible, and no onTransitionEnd fires (the
    * components are already disposed). An exiting element leaves the layout
    * flow at once: its siblings reflow as if it were gone, and it is painted
@@ -699,16 +735,20 @@ export interface TransitionSpring {
  * always a specific curve; without one the spec reads as a spring).
  * Duration in ms. A new target while the tween runs restarts it from the
  * current value with the full duration (CSS semantics) - designer-timed,
- * one-shot motion.
+ * one-shot motion. A write of the target it already moves to changes
+ * nothing: the tween runs on.
  */
 export interface TransitionTween {
   duration: number
   curve: TransitionCurve
-  /** Hold each write for this long (ms) before it applies; a newer write during the hold replaces it and restarts the delay. */
+  /** Hold each write for this long (ms) before it applies; a write of another value during the hold replaces it and restarts the delay. */
   delay?: number
   /**
    * Mount-time enter animation: at the element's first attach the property
-   * snaps to this value and animates to the value it mounted with. Numbers
+   * snaps to this value and animates to the value it mounted with. The first
+   * frame that paints the element shows it at this value, wherever in the
+   * frame it was mounted (an `onLayout` or `onResize` handler included).
+   * Numbers
    * for the scalar properties; the color property takes a CSS color string
    * or packed number; the shadow property a {@link ShadowProps} object or
    * `null` for none; or a {@link TransitionEndpoint} giving the enter its
@@ -720,8 +760,9 @@ export interface TransitionTween {
    * Removal exit animation: when an element unmounts, every `exit`
    * declared on it or under it animates its property to this value
    * (honoring `delay`), and the unmounted element stays visible, subtree
-   * and all, until the last of them settles, then frees. Same value forms
-   * as `from`, per-property only. A move never plays it, the exiting
+   * and all, until the last of them settles, then frees. An element that
+   * was never painted has nothing to animate away and frees at once. Same
+   * value forms as `from`, per-property only. A move never plays it, the exiting
    * subtree is hit-test invisible, and no onTransitionEnd fires (the
    * components are already disposed). An exiting element leaves the layout
    * flow at once: its siblings reflow as if it were gone, and it is painted
@@ -873,7 +914,7 @@ export interface TransitionProps {
 
 // Primitives
 
-export interface WindowProps extends LayoutProps, InputProps, TransitionProps {
+export interface WindowProps extends LayoutProps, ResizeProps, InputProps, TransitionProps {
   children?: Children
   title?: string
   fullscreen?: boolean
@@ -1154,7 +1195,20 @@ export interface ViewShaderProps {
   previous?: boolean
 }
 
-export interface ViewProps extends ViewOwnProps, LayoutProps {}
+export interface ViewProps extends ViewOwnProps, LayoutProps, ResizeProps {
+  /**
+   * The scroll offset this view is painted at changed in this frame, by
+   * whatever moved it: a step of a transition, a write of
+   * `scrollX`/`scrollY`, a shift. The payload is the painted offset, not
+   * the destination of a transition. A view mounted at an offset other than
+   * 0 reports it in its first frame.
+   *
+   * Runs after the layout and before the paint, as `onResize` does, so what
+   * depends on the offset (the rows of a list, a header that collapses)
+   * follows in the same frame. Delivered to this view only, no bubbling.
+   */
+  onScroll?: (event: ScrollOffset) => void
+}
 
 // draw primitives
 

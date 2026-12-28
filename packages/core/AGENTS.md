@@ -328,10 +328,27 @@ moves core's peerDependencies and the scaffold's pins
   `getBoundingBoxViewport(ref)` is always window-relative (the space pointer
   `clientX`/`clientY` report in). Both are snapshot reads of the last
   computed layout, not reactive - read them in `onLayout(fn)` (fires after
-  layout, before paint) or in an event handler. The canonical shape: let
-  flex place the boxes, measure them in onLayout, and drive DETACHED drawing
-  from the result - a d-path connector between two cards, a badge pinned to
-  a bar. Two rules keep it one pass: write the measurement only to props
+  layout, before paint) or in an event handler. `getLayoutBox(ref)` is the
+  box in the parent's frame with no transform composed, and
+  `getScrollOffset(ref)` the offset a `<view>` is painted at now ({x, y},
+  the animated value while a scrollX/scrollY transition runs; in a frame
+  callback the last frame's, in onLayout this frame's). What one element
+  measures needs no poll: `onResize={e => ...}` (every laid-out element;
+  `{ width, height }`, the getLayoutBox size) fires when a layout pass gave
+  it another size, the first layout included, and `onScroll={e => ...}` (a
+  `<view>`; `{ x, y }`, the painted offset) in every frame in which its
+  offset changed, a step of a transition included. Both run after layout and
+  before paint, ahead of the onLayout handlers, on that element only, and
+  what they write is in this frame. When handlers change the layout or an
+  observed value, layout runs again and so do they, up to four rounds in a
+  frame, so sizes that depend on each other settle before the paint. So an
+  onLayout handler can run more than once per frame, sees the result of its
+  own write, and must settle: write only what differs. One that never does
+  is cut off at the bound with a log line, and goes on in the next frame
+  (`window.postLayoutRoundsMax` and `postLayoutStopped` in the stats). The
+  canonical shape: let flex place the boxes, measure them in onLayout, and
+  drive DETACHED drawing from the result - a d-path connector between two cards, a badge pinned to
+  a bar. Two rules keep it to one round: write the measurement only to props
   that do not affect layout (a `d` string, a d-* position, a transform), and
   call `flush()` after the write so it lands in this frame's display list.
   See examples/on-layout-connect.tsx. A draw target that sizes to the
@@ -870,12 +887,14 @@ moves core's peerDependencies and the scaffold's pins
   wrote and write once more (a camera follow, a fit to a measured box;
   Unity's LateUpdate) - native motion (a clip player, a node transition)
   steps before the frame's callbacks and starts what they declared after
-  them, so a follow of an animated node reads the pose this frame draws;
+  them, so a follow of an animated scene node reads the pose this frame
+  draws (an element's `transition` steps later, right before layout: follow
+  an animated element from onLayout or onScroll);
   its signal writes are flushed before the paint too, the way onLayout's
   are. `onBeforeRender(fn, {
-  publish: true })` runs after those, and again after a frame's onLayout
-  handlers: the pass where an extension hands the engine what the frame
-  wrote into its mirrors (a scene its record buffers and lights, a sprite
+  publish: true })` runs after those, and again after every round of the
+  frame's onLayout, onResize and onScroll handlers: the pass where an
+  extension hands the engine what the frame wrote into its mirrors (a scene its record buffers and lights, a sprite
   layer its style and count), so a write made anywhere in the frame's JS
   is in that frame's picture, never the next. `frameTime()` is the current frame's `tick`
   read from anywhere (not reactive, requests nothing): the app's own
@@ -884,8 +903,10 @@ moves core's peerDependencies and the scaffold's pins
   tween loop or an animation library pushing interpolated values through
   signals is the single most expensive mistake available here - read
   agents/performance.md before writing either.
-  Window state: onResize, onLayout, onWindowFocus, onWindowBlur exist, but
-  prefer the reactive reads (`env`/`capabilities` above, or the accessors
+  Window state: the functions onResize(fn) (the window's size; the prop of
+  the same name is an element's), onLayout, onWindowFocus, onWindowBlur
+  exist, but prefer the reactive reads (`env`/`capabilities` above, or the
+  accessors
   `windowSize()`, `safeArea()`, `displayScale()`, `windowFocused()`,
   `keyboardHeight()`, `pointerLocked()`) for reading window state;
   onLayout's real job is the measure-then-draw pattern above. For mouse
@@ -899,7 +920,30 @@ moves core's peerDependencies and the scaffold's pins
   `createScroll` containers need an explicit main-axis size (a height, or
   flex inside a sized parent); with neither they resolve to 0 and the
   content silently vanishes (`maxHeight` alone does not size it). The
-  runtime warns when this happens.
+  runtime warns when this happens. Its `offset()` is the destination of the
+  skin's motion, `position()` (a snapshot) where the content is drawn now;
+  `range()` and `viewportSize()` are reactive. When content ahead of the
+  viewport changes size, `shiftBy({ y })` keeps what is on screen in place:
+  the offset, the motion in flight and its destination move by the delta.
+  `scrollTo({ y: Infinity })` is the end; a NaN throws. Offsets are 32-bit
+  floats, as the runtime holds them: compare with a tolerance, or against
+  `range()`, not against a number you computed.
+
+- A list of hundreds of rows or more mounts only the rows near its viewport:
+  `<VirtualList>` in @solidrt/components, or `createVirtualizer(scroll,
+  options)` here under a scroller of your own. `options` has `count` and
+  `key` (the data), `size` (known sizes) or `estimatedSize`, `overscan`,
+  `pinned` (a row that stays mounted), `leading` and `trailing` (a header
+  and a footer) and `initialState`. The skin has three duties: render
+  `rows()` in order in a `<For>`, each with its `gap` as the margin ahead of
+  it, and a spacer of `tail()` behind them (a row is the same object while
+  it is mounted, and its `index` and `gap` are reactive); pass the
+  viewport's `onScroll` to `scrolled`; pass each row's `onResize` to
+  `resized(row.key, size)`. The rows on the screen then stay in place when
+  one ahead of them is measured, resized, inserted or removed.
+  `scrollToIndex(index, { align, behavior })` reaches a row that is not
+  mounted; `visible()` and `mounted()` are reactive ranges with an exclusive
+  `end`. src/virtualizer.ts documents each member.
 
 - Device/GPU access via subpath imports: @solidrt/core/camera, /microphone,
   /audio, /video, /gpu. Image flow: `decodeImage(bytes)` ->

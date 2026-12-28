@@ -30,7 +30,9 @@ when destroy lets go of it: the sprite stays drawn
 while it leaves and is a GHOST meanwhile - no pick, raycast, overlap,
 sweep or pointer event sees it - then frees when the last exit settles
 (a bullet never hits a corpse; an entering sprite is live from its
-first frame, whatever `from` it passes through). Either endpoint takes
+first frame, whatever `from` it passes through). A sprite destroyed
+before a frame had it (in the tick that added it) plays no exit: it was
+never seen, and it frees at once. Either endpoint takes
 the object form `{ value, duration?, curve?, bounce?, delay? }` to own
 its direction's motion (an ease-out enter, an ease-in exit), and `delay`
 on an entry holds its writes that long on the animation clock (a late

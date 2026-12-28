@@ -94,6 +94,8 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
   // write would slide the indicator in from x 0. A timer, not the same
   // flush - the declaration must be committed strictly after that write.
   let [placed, setPlaced] = createSignal(false)
+  // One timer, however many post-layout rounds the first frame has.
+  let placing = false
   onLayout(() => {
     if (!root) return
     let r = getBoundingBox(root)
@@ -107,7 +109,10 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
     }
     let cur = boxes()
     if (cur.length !== next.length || cur.some((c, i) => c.x !== next[i]!.x || c.w !== next[i]!.w)) setBoxes(next)
-    if (!placed()) setTimeout(() => setPlaced(true), 0)
+    if (!placing) {
+      placing = true
+      setTimeout(() => setPlaced(true), 0)
+    }
   })
   let activeIndex = () => options().findIndex((o) => o.value === value())
   let indicator = () => boxes()[activeIndex()]

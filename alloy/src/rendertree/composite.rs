@@ -97,7 +97,9 @@ pub struct PaintStats {
   pub captures: u32,
 }
 
-// Picks up any cache invalidations queued by onLayout handlers, then paints.
+// Picks up what was queued since the advance and the layout phase (nodes a
+// handler attached, whose enters start here, and cache invalidations), then
+// paints.
 pub fn paint_phase(
   builder: &mut DisplayListBuilder,
   tree: &mut RenderTree,
@@ -107,6 +109,8 @@ pub fn paint_phase(
   let Some(root_id) = tree.root else { return PaintStats::default() };
   let (width, height) = platform.window_size();
 
+  // Ahead of all that reads the nodes: no pass below sees a mounted value.
+  tree.start_enters();
   layout_phase(tree, platform, alloy);
 
   // The text atlas's frame, before any text builds (see TextAtlas; the

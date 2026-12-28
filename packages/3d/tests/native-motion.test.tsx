@@ -4,17 +4,20 @@
 // pose read in onFrame is this frame's, not the last one's; a node
 // created with `from` starts its enter after the frame's callbacks, so
 // the late pass and the paint see from, never its created pose; a settle
-// handler runs in the frame's turn ahead of its onFrame callbacks; and a
-// casting light moved only by a transition has its shadow cameras placed
-// in the frame it moves, exactly where a JS write of the same pose
-// places them (the scene's sync runs in every publish pass, written or
-// not). The scene is GPU state, so this is an app test, and frames are
-// stepped so each read is at a known app time.
+// handler runs in the frame's turn ahead of its onFrame callbacks; a node
+// let go of before a frame had it plays no exit; and a casting light moved
+// only by a transition has its shadow cameras placed in the frame it moves,
+// exactly where a JS write of the same pose places them (the scene's sync
+// runs in every publish pass, written or not). The scene is GPU state, so
+// this is an app test, and frames are stepped so each read is at a known
+// app time.
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import { onBeforeRender, onFrame } from "@solidrt/core"
-import { add, box, createGroup, createMesh, createScene, createSpotLight, getTransform, plane, setCastShadow, setTransform, setTransition, standard } from "../src/index.ts"
+import * as spatial from "flux:spatial"
+import type { NodeId } from "flux:spatial"
+import { add, box, createGroup, createMesh, createScene, createSpotLight, destroy, getTransform, plane, setCastShadow, setTransform, setTransition, standard } from "../src/index.ts"
 import type { SceneNode } from "../src/index.ts"
 import type { Scene } from "../src/scene.ts"
 
@@ -116,6 +119,37 @@ test("a node created with from starts after the frame's callbacks: the late pass
   // the enter travels twice TARGET_X, so one frame is twice a mover's.
   let frameMs = 1000 / 60
   expect(Math.abs(x(node) - (-TARGET_X + 2 * expected(frameMs, 0)))).toBeLessThan(EPSILON)
+})
+
+/** Whether the arena still holds `node`, and whether it is on its way out. */
+function held(node: NodeId): "gone" | "leaving" | "live" {
+  try {
+    return spatial.describeNode(node).leaving ? "leaving" : "live"
+  } catch {
+    return "gone"
+  }
+}
+
+test("a node let go of before a frame had it plays no exit, and one that was in a frame does", async app => {
+  let scene = await mounted(app)
+  await app.frame()
+  let leaver = () => {
+    let mesh = createMesh(box(), standard())
+    setTransition(mesh, { position: { duration: DURATION, curve: "linear", exit: [TARGET_X, 0, 0] } })
+    add(scene.root, mesh)
+    return mesh
+  }
+  let brief = leaver()
+  let node = brief._node!
+  destroy(brief)
+  expect(held(node)).toBe("gone")
+  let seen = leaver()
+  node = seen._node!
+  await app.frame()
+  destroy(seen)
+  expect(held(node)).toBe("leaving")
+  await app.settle()
+  expect(held(node)).toBe("gone")
 })
 
 test("a settle handler runs in the frame's turn, ahead of its onFrame callbacks", async app => {

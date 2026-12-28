@@ -24,7 +24,8 @@ Rules, in order of leverage:
    use them for anything interactive), `{ duration, curve }` is a tween
    (`linear | ease | ease-in | ease-out | ease-in-out` or a cubic-bezier
    array; tweens restart from the current value on retarget, CSS
-   semantics). Keys are the animatable property names (the
+   semantics). A write of the value a property already moves to starts
+   nothing again. Keys are the animatable property names (the
    TransitionPropName set: opacity, transform components, color, shadow,
    and x/y/w/h on the detached primitives), `all` as catch-all, and
    `layout`: a layout property (width, height, padding, flex, order)
@@ -315,6 +316,19 @@ Rules, in order of leverage:
    under a `<For>` touches only the changed block; each sibling block in
    the same container costs a layout-cache lookup on every change, so keep
    such a container to hundreds of blocks.
+
+11. A long list costs its mount, not its scroll. Paint visits only what the
+   viewport shows, but every row of a `<For>` is built once, and with a
+   thousand rows the user waits for it. From about a hundred rows on mount
+   only the rows near the viewport: `VirtualList` in
+   @solidrt/components, or `createVirtualizer` in core under a skin of your
+   own. Its cost per frame is that of the rows that come into the window,
+   so keep the row itself light: a template string (`` {`Row ${n}`} ``) is
+   one text node where `Row {n}` is more, and what a row can leave to a
+   later moment (an image decode) should not run at its mount. A constant
+   `estimatedSize` far from the real sizes costs more layout rounds and can
+   leave a blank band in the frame of a jump; the default, the mean of the
+   measured rows, does not.
 
 ## Isolates: heavy work off the JS thread
 

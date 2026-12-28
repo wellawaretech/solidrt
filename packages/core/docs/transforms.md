@@ -37,7 +37,7 @@ animate.
 | `originY` | the center | The same, on y. |
 | `transform` | none | A matrix. Refer to [The transform frame](#the-transform-frame). |
 | `opacity` | `1` | Fades the view, from 0 to 1. Refer to [Opacity](#opacity). |
-| `scrollX`, `scrollY` | `0` | Moves the content of the view in its box, in pixels. A positive value moves it to the left or up. |
+| `scrollX`, `scrollY` | `0` | Moves the content of the view in its box, in pixels. A positive value moves it to the left or up. `onScroll` tells you the offset of each frame. Refer to [Measuring](/core/layout/#measuring). |
 
 ## Composition order
 

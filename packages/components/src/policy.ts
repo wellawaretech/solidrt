@@ -1,5 +1,6 @@
 import { capabilities, env, createSignal, gamepads } from "@solidrt/core"
 import type { Capabilities } from "@solidrt/core"
+import { sharedMemo } from "./shared-memo"
 
 // Policies: how components should behave. Derived from capabilities by a
 // replaceable resolver, with per-policy application overrides on top.
@@ -71,31 +72,52 @@ export function defaultPolicyResolver(caps: Capabilities): Policies {
 let [resolverBox, setResolverBox] = createSignal({ resolve: defaultPolicyResolver as PolicyResolver })
 let [overrides, setOverrides] = createSignal<Partial<Policies>>({})
 
-// Computed, not stored: recomputes per read, tracked through capabilities/env.
-let resolved = () => resolverBox().resolve(capabilities)
+// The default resolver's policies, one memo each: a reader runs again when its
+// policy changes, not on every fact the resolver reads (a gamepad snapshot, a
+// step of a window resize).
+let derived = sharedMemo(() => defaultPolicyResolver(capabilities))
+let derivedPolicy: { [K in keyof Policies]: () => Policies[K] } = {
+  interaction: sharedMemo(() => derived().interaction),
+  density: sharedMemo(() => derived().density),
+  motion: sharedMemo(() => derived().motion),
+  focusRing: sharedMemo(() => derived().focusRing),
+  textScale: sharedMemo(() => derived().textScale),
+  navigation: sharedMemo(() => derived().navigation),
+  layout: sharedMemo(() => derived().layout),
+}
+
+// The override, else the resolver's answer. An app's own resolver runs on
+// every read: it may read state that is not reactive, which a memo would hold
+// on to.
+function resolvePolicy<K extends keyof Policies>(name: K): Policies[K] {
+  let override = overrides()[name] as Policies[K] | undefined
+  if (override != null) return override
+  let { resolve } = resolverBox()
+  return resolve === defaultPolicyResolver ? derivedPolicy[name]() : resolve(capabilities)[name]
+}
 
 /** Current policies, as reactive reads. */
 export let policy = {
   get interaction(): InteractionPolicy {
-    return overrides().interaction ?? resolved().interaction
+    return resolvePolicy("interaction")
   },
   get density(): DensityPolicy {
-    return overrides().density ?? resolved().density
+    return resolvePolicy("density")
   },
   get motion(): MotionPolicy {
-    return overrides().motion ?? resolved().motion
+    return resolvePolicy("motion")
   },
   get focusRing(): boolean {
-    return overrides().focusRing ?? resolved().focusRing
+    return resolvePolicy("focusRing")
   },
   get textScale(): number {
-    return overrides().textScale ?? resolved().textScale
+    return resolvePolicy("textScale")
   },
   get navigation(): NavigationPolicy {
-    return overrides().navigation ?? resolved().navigation
+    return resolvePolicy("navigation")
   },
   get layout(): LayoutPolicy {
-    return overrides().layout ?? resolved().layout
+    return resolvePolicy("layout")
   },
 }
 

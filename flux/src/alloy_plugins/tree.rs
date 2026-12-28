@@ -11,7 +11,8 @@ use alloy::rendertree::text::glyphs::Hint;
 use alloy::rendertree::text::layout::{Run, RunMetrics, Wrap};
 use alloy::rendertree::text::{prepare_units, Fallback, PreparedColumns, PreparedRun, RunStyle};
 use alloy::rendertree::{
-  AnimValue, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Rect, RenderTree, Text,
+  AnimValue, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Observation, Rect, RenderTree, Text,
+  Vector,
 };
 use alloy::AlloyCommand;
 use ore::cursor::{CursorFrame, CursorImage};
@@ -186,11 +187,38 @@ impl<'js> IntoJs<'js> for JsBoundingBox {
   }
 }
 
+/// A view's scroll offset as the plain `{ x, y }` object JS reads.
+struct JsScrollOffset(Vector);
+
+impl<'js> IntoJs<'js> for JsScrollOffset {
+  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    let obj = Object::new(ctx.clone())?;
+    define_field(&obj, "x", self.0.x)?;
+    define_field(&obj, "y", self.0.y)?;
+    Ok(obj.into_value())
+  }
+}
+
 // The packed 0xRRGGBBAA form parseColor hands back to JS (the inverse of
 // properties::packed_to_color).
 fn color_to_packed(c: alloy::renderer::Color) -> u32 {
   let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
   (b(c.red) << 24) | (b(c.green) << 16) | (b(c.blue) << 8) | b(c.alpha)
+}
+
+/// Emit the engine event of one observation: "nodeScroll" with
+/// `{ target, x, y }`, "nodeResize" with `{ target, width, height }`. The JS
+/// side routes it to the node's onScroll or onResize handler.
+pub(crate) fn emit_observation(ctx: &Ctx<'_>, observation: &Observation) {
+  let (event, target, [(a, va), (b, vb)]) = match *observation {
+    Observation::Scroll { node, offset } => ("nodeScroll", node, [("x", offset.x), ("y", offset.y)]),
+    Observation::Resize { node, size } => ("nodeResize", node, [("width", size.width), ("height", size.height)]),
+  };
+  let obj = Object::new(ctx.clone()).expect("create observation object");
+  define_field(&obj, "target", target).expect("set target");
+  define_field(&obj, a, va).expect("set the first extent");
+  define_field(&obj, b, vb).expect("set the second extent");
+  crate::emit_event(ctx, event, obj);
 }
 
 /// Emit one "transitionEnd" engine event per settled track, payload
@@ -368,6 +396,9 @@ impl ModuleDef for RenderTreeModule {
     decl.declare("getBoundingBox")?;
     decl.declare("getBoundingBoxViewport")?;
     decl.declare("getLayoutBox")?;
+    decl.declare("getScrollOffset")?;
+    decl.declare("shiftScroll")?;
+    decl.declare("requestLayout")?;
     decl.declare("timeRate")?;
     decl.declare("snapshotTexture")?;
     decl.declare("parseColor")?;
@@ -400,6 +431,9 @@ impl ModuleDef for RenderTreeModule {
     exports.export("getBoundingBox", Function::new(ctx.clone(), get_bounding_box)?)?;
     exports.export("getBoundingBoxViewport", Function::new(ctx.clone(), get_bounding_box_viewport)?)?;
     exports.export("getLayoutBox", Function::new(ctx.clone(), get_layout_box)?)?;
+    exports.export("getScrollOffset", Function::new(ctx.clone(), get_scroll_offset)?)?;
+    exports.export("shiftScroll", Function::new(ctx.clone(), shift_scroll)?)?;
+    exports.export("requestLayout", Function::new(ctx.clone(), request_layout)?)?;
     exports.export("timeRate", Function::new(ctx.clone(), time_rate)?)?;
     exports.export("snapshotTexture", Function::new(ctx.clone(), snapshot_texture)?)?;
     exports.export("parseColor", Function::new(ctx.clone(), parse_color)?)?;
@@ -498,7 +532,12 @@ fn set_property(ctx: Ctx<'_>, node_id: u64, property: String, value: Value<'_>) 
         };
         packed.or_else(parsed).map(AnimValue::Color)
       }
-      alloy::rendertree::AnimKind::Scalar => value.as_number().map(|n| AnimValue::Scalar(n as f32)),
+      // Only a number with a place to move to animates: a motion to NaN
+      // never arrives. The others go the normal way, which refuses them or
+      // sets them.
+      alloy::rendertree::AnimKind::Scalar => {
+        value.as_number().map(|n| n as f32).filter(|n| n.is_finite()).map(AnimValue::Scalar)
+      }
       alloy::rendertree::AnimKind::Shadow => {
         // Decoded as the property path decodes it, including the path
         // rule (no spread), so a refused object goes the normal way and
@@ -597,8 +636,8 @@ fn time_rate(ctx: Ctx<'_>, id: u64) -> Value<'_> {
   }
 }
 
-// Pure dispatch metadata (which pointer deliveries the node's handlers
-// want; see alloy's EventInterest): no visual change, so no frame request.
+// Pure dispatch metadata (which deliveries the node's handlers want; see
+// alloy's EventInterest): no visual change, so no frame request.
 fn set_event_interest(ctx: Ctx<'_>, node_id: u64, bits: u32) -> rquickjs::Result<()> {
   if bits & !EventInterest::KNOWN != 0 {
     return Err(rquickjs::Exception::throw_message(
@@ -641,8 +680,12 @@ fn render(ctx: Ctx<'_>) {
       Ok(super::frame::Commit::Reused { .. }) => {}
       Ok(super::frame::Commit::Build(mut b)) => {
         // The paint phase runs layout itself; the direct path has no
-        // between-phase hooks to sequence.
+        // between-phase hooks to sequence. What an observed node has to
+        // hear of it waits for the runner's next frame.
         b.paint();
+        if b.has_observations() {
+          b.carry_over("a size or scroll offset to report");
+        }
         if b.finish().is_err() {
           log::warn!("render: render thread unavailable, dropping frame");
         }
@@ -1117,6 +1160,38 @@ fn get_bounding_box_viewport(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_
 fn get_layout_box(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
   let found = state(&ctx).tree.borrow().layout_box(id).map(JsBoundingBox);
   or_null(&ctx, found)
+}
+
+fn get_scroll_offset(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
+  let found = state(&ctx).tree.borrow().scroll_offset(id).map(JsScrollOffset);
+  or_null(&ctx, found)
+}
+
+// Moves a view's scroll offset and its motion (RenderTree::shift_scroll) and
+// hands back the new destination.
+fn shift_scroll(ctx: Ctx<'_>, id: u64, dx: f64, dy: f64) -> rquickjs::Result<Value<'_>> {
+  let delta = Vector::new(dx as f32, dy as f32);
+  if !(delta.x.is_finite() && delta.y.is_finite()) {
+    let msg = format!("shiftScroll: the delta must be finite numbers, got {dx}, {dy}");
+    return Err(rquickjs::Exception::throw_type(&ctx, &msg));
+  }
+  let s = state(&ctx);
+  let destination = s.tree.borrow_mut().shift_scroll(id, delta).map(JsScrollOffset);
+  // A shift by nothing asks for the destination, and draws nothing.
+  if destination.is_some() && delta != Vector::zero() {
+    s.gui.platform.request_frame();
+  }
+  or_null(&ctx, destination)
+}
+
+// Has a node laid out again (RenderTree::request_layout), and the frame that
+// does it.
+fn request_layout(ctx: Ctx<'_>, id: u64) {
+  let s = state(&ctx);
+  let known = s.tree.borrow_mut().request_layout(id);
+  if known {
+    s.gui.platform.request_frame();
+  }
 }
 
 fn snapshot_texture(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<u64> {

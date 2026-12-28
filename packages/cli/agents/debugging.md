@@ -472,6 +472,15 @@ when exactly one client is connected.
   first rebuild after a load says "first frame after load" for the same
   reason (that rebuild shapes, decodes and records everything at once),
   and is still worth a look when it is hundreds of ms.
+  `postLayoutRoundsMax` is how often the frame's onLayout, onResize and
+  onScroll handlers ran, at most, in one frame of the window (`worst`
+  carries its own `postLayoutRounds`): 1 is a frame whose handlers changed
+  nothing, 2 to 4 one whose measurements depend on each other, each round
+  after the first a second layout. `postLayoutStopped` counts the frames
+  that still had work after the fourth round, which the log says at most once
+  a second ("Layout or a scroll offset still changed in the last of the 4
+  post-layout rounds"). One such frame is a long chain of measurements; one
+  after another is a handler that writes another value every time it runs.
   `gpuDrawSlices` counts the extra GPU submissions the submission budget
   issued by slicing heavy draws and `gpuDrawSliceWaitMs` the raster-thread
   time spent waiting on them (part of `gpuPassIssueMs`): 0 on a desktop,
@@ -973,9 +982,12 @@ The loop is the same as over MCP: `/reload`, then `/logs?since=`, then
   again from the paragraph it starts in. Paint is viewport-culled:
   under an `overflow="hidden"` scroller only the subtrees that can reach the
   visible box are painted, so paintMs tracks what is on screen, not what is
-  mounted (nodesPainted in get_stats shows the count). Very long lists still
-  pay for the initial mount and for memory, so windowing stays sensible at
-  the thousands-of-rows scale.
+  mounted (nodesPainted in get_stats shows the count). Every row
+  of a `<For>` still pays for its mount and its memory, so a list from
+  about a hundred rows on is a `VirtualList` (@solidrt/components). In the
+  tree such a list has only the rows near its viewport: a row that a query
+  does not find may be one that is not mounted, so scroll to it first
+  (`scrollToIndex` from a debug command, or a wheel event).
 - Remote images: createImage (and Image) dedupes repeated URLs, caches the
   bytes on disk, and the runtime rate-limits concurrent asset fetches per
   host - do not build your own promise cache around it. Images are fetched

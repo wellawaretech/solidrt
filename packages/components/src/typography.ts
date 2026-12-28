@@ -2,6 +2,7 @@ import { warmText } from "@solidrt/core"
 import type { MeasureTextOptions } from "@solidrt/core"
 import { theme, type TextVariant } from "./theme"
 import { policy } from "./policy"
+import { sharedMemo } from "./shared-memo"
 
 // The run keys the theme's type scale does not set, at the engine's own
 // defaults. The text of a component names them, so an enclosing
@@ -10,16 +11,35 @@ import { policy } from "./policy"
 // with the same values it draws with.
 export const PLAIN_RUN = { fontStyle: "normal", fontStretch: 100, letterSpacing: 0 } as const
 
-// The font props of a type-scale role alone, which the Window sets as the
-// text defaults of its content.
-export function roleStyle(variant: TextVariant) {
+function readThemeRole(variant: TextVariant) {
   let role = theme.text[variant]
   return {
     fontFamily: theme.text.fontFamily,
-    fontSize: role.size * policy.textScale,
+    fontSize: role.size,
     lineHeight: role.lineHeight,
     fontWeight: role.weight,
   }
+}
+
+let themeRoles: { [V in TextVariant]: () => ReturnType<typeof readThemeRole> } = {
+  caption: sharedMemo(() => readThemeRole("caption")),
+  label: sharedMemo(() => readThemeRole("label")),
+  body: sharedMemo(() => readThemeRole("body")),
+  title: sharedMemo(() => readThemeRole("title")),
+  heading: sharedMemo(() => readThemeRole("heading")),
+}
+
+// The font props of a type-scale role as the theme has them, before
+// policy.textScale. Shared by everything in that role; read-only.
+export function themeRole(variant: TextVariant) {
+  return themeRoles[variant]()
+}
+
+// The font props of a type-scale role alone, which the Window sets as the
+// text defaults of its content.
+export function roleStyle(variant: TextVariant) {
+  let role = themeRole(variant)
+  return { ...role, fontSize: role.fontSize * policy.textScale }
 }
 
 // Resolved font props for a type-scale role, with the text policies applied:

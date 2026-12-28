@@ -138,13 +138,15 @@ setPolicy({ density: "compact" })    // pin a field, overriding the derived valu
 setPolicy({ density: undefined })    // hand it back to the resolver
 ```
 
-`setPolicyResolver((caps) => Policies)` replaces the whole system-derivation function for full custom control; `defaultPolicyResolver` is exported to wrap or extend instead of replacing it outright.
+With the default resolver, a component that reads a policy updates when that policy changes, not on each fact behind it (a step of a window resize, a gamepad snapshot). `setPolicyResolver((caps) => Policies)` replaces the whole system-derivation function for full custom control. Your resolver runs on each read of a policy, so it can also read state that is not reactive; keep it cheap. `defaultPolicyResolver` is exported to wrap or extend instead of replacing it outright.
 
 API: `policy`, `setPolicy`, `setPolicyResolver`, `defaultPolicyResolver`, `Policies`, `PolicyResolver`, `InteractionPolicy`, `DensityPolicy`, `MotionPolicy`, `NavigationPolicy`, `LayoutPolicy` - typed and commented in [src/policy.ts](./src/policy.ts).
 
 ## Layout and style
 
 Most components group their props into two objects, split by one rule: `layout` properties feed the layout engine (flexbox/grid, sizing, padding, margin, position - the core `LayoutProps` set) and changing them triggers a relayout; `style` properties are paint-only and never affect layout: `color`, `backgroundColor`, `borderColor`, `borderWidth`, `borderRadius`, `opacity`, `glow` (a halo on the component's accent part; `null` clears the theme's), `material` (layers merged over the role's material for the component's faces) and `elevation` (the level its raised face stands at), see Theming, and the transform (`x`, `y`, `scale`, `rotate`, `rotateX`/`rotateY` with `perspective`, `originX`/`originY`, `clipRadius`). A border is painted at a whole number of device pixels: `borderWidth` rounded down, at least one, so a 1 px border at a 1.5x display is 1 device pixel. Event handlers (`onPointerDown`, `onKeyDown`, ...) are top-level props, never inside `layout` or `style`.
+
+A component has no `onResize`: it is a prop of the core elements, not a layout property, and `layout` does not take it. To hear the size of a component, put it in a core `<view>` that has the handler: `<view onResize={e => setHeight(e.height)}><Card>...</Card></view>`. The view takes the size of the component, and it stretches as the component did in the same parent. Put the flex properties that place the component in its parent (`flexGrow`, `alignSelf`, margins) on the view.
 
 `StyleProps` is that paint set. `TextLayoutProps` extends `LayoutProps` with the font fields (`fontFamily`, `fontSize`, `lineHeight`, `fontStyle`, `fontWeight`, `textAlign`, `maxLines`) because text shaping affects measurement; note `lineHeight` is a multiplier of `fontSize` (the theme uses 1.3-1.6), not a pixel value. `Option` (`{ value, label }`) is the shared shape of the single-choice controls (`Select`, `SegmentedControl`): shared shapes go through this module so components never import a sibling.
 
@@ -398,7 +400,7 @@ API: `createDocumentBuffer`, `plainDocument`, `ATOM`, `Document`, `DocumentRun`,
 
 ### ScrollView
 
-A scrollable region; vertical by default, `horizontal` to flip. Both the wheel and dragging scroll the content: the drag activates after a small movement threshold along the scroll axis, also when it starts on a pressable (the press is cancelled and its feedback retracts), and keeps scrolling when the pointer leaves the box. Scrolling glides: the offset springs to each new target (250 ms, critically damped), so a wheel notch never jumps and a burst of notches reads as one motion; a dragging finger is tracked exactly, without the spring. A lift at speed flings: the content keeps moving from the finger's release speed and decays (iOS's deceleration), as one runtime-side animation to a projected destination, clamped to the range (it slows into an edge, no bounce). A finger landing on a moving list holds it where it is, a tap included.
+A scrollable region; vertical by default, `horizontal` to flip. Both the wheel and dragging scroll the content: the drag activates after a small movement threshold along the scroll axis, also when it starts on a pressable (the press is cancelled and its feedback retracts), and keeps scrolling when the pointer leaves the box. Scrolling glides: the offset springs to each new target (250 ms, critically damped), so a wheel notch never jumps and a burst of notches reads as one motion; a dragging finger is tracked exactly, without the spring. A lift at speed flings: the content keeps moving from the finger's release speed and decays (iOS's deceleration), as one runtime-side animation to a projected destination, clamped to the range (it slows into an edge, no bounce). A finger landing on a moving list holds it where it is, a tap included. Any other scroll during a fling ends the fling and glides from there. The wheel counts from where the content is, `scrollBy` counts from where the fling was going.
 
 ```jsx
 import { ScrollView, Text } from "@solidrt/components"
@@ -409,7 +411,7 @@ import { For } from "@solidrt/core"
 </ScrollView>
 ```
 
-`scrollRef` hands out the scroll handle from `createScroll`: `offset()` and `range()` (the largest reachable offset, refreshed each layout) are reactive; `scrollTo({ x, y, behavior })` and `scrollBy({ x, y, behavior })` clamp to the range, an omitted axis stays put, and `behavior: "instant"` writes without the spring (the web's word; `"auto"` and `"smooth"` are the default motion). Scroll policies are written against it in the app. The focus navigation needs none: a control it focuses inside the view is scrolled into view by the view itself (see `createFocusNav`). A transcript that opens at its newest message and then follows growth, without yanking a reader who has scrolled back:
+`scrollRef` hands out the scroll handle from `createScroll`: `offset()` and `range()` (the largest reachable offset, refreshed each layout) are reactive, and so is `viewportSize()`; `position()` is where the content is drawn now, which differs from `offset()` (the destination) while a glide runs, and is a snapshot read; `scrollTo({ x, y, behavior })` and `scrollBy({ x, y, behavior })` clamp to the range, an omitted axis stays put, and `behavior: "instant"` writes without the spring (the web's word; `"auto"` and `"smooth"` are the default motion). `shiftBy({ x, y })` moves the offset together with the glide in flight, its velocity and its destination kept relative: the correction for content that changed size ahead of the viewport, so that what is on screen stays in place. Only the destination stops at 0: a glide that a shift moves past the start is painted there until it arrives. `onScroll={({ x, y }) => ...}` on the view reports `position()` in every frame in which it changed, before the frame is painted, so what depends on it (a header that collapses, a scroll bar) follows without a frame of delay. Scroll policies are written against the handle in the app. The focus navigation needs none: a control it focuses inside the view is scrolled into view by the view itself (see `createFocusNav`). A transcript that opens at its newest message and then follows growth, without yanking a reader who has scrolled back:
 
 ```tsx
 let [scroll, setScroll] = createSignal<Scroll>()
@@ -432,6 +434,8 @@ A `scrollX`/`scrollY` entry in `transition` replaces the default spring: `transi
 
 The offset moves the content by whole device pixels, under the spring and a fling too, as browsers scroll, so text stays crisp while it moves. `pixelSnap={false}` on the `ScrollView` turns the rounding off for the view and its content: the content then moves by fractions of a pixel, and text off the pixel grid is drawn softer (see `pixelSnap` in @solidrt/core).
 
+A `ScrollView` mounts all of its content. For a list of hundreds of rows or more use `VirtualList`: it is a `ScrollView` that mounts only the rows near the viewport.
+
 Long content needs no cache to scroll. Paint and the renderer visit only what the viewport shows, so a mounted list costs per frame what its visible part costs: thirty messages of rich text (2800 nodes: a view per block, spans for the styles) scroll at the display's rate on a mid-range 2020 tablet with nothing but the `ScrollView` around them. What a `repaintBoundary` adds there, measured on that tablet:
 
 - `repaintBoundary` (a recording) on each finished item takes the item's own paint walk out of a scroll frame (the UI thread at 14 percent of a core against 18) and holds no memory beyond its drawing commands. The rate was held without it.
@@ -441,6 +445,144 @@ Long content needs no cache to scroll. Paint and the renderer visit only what th
 The underlying geometry primitive `createScroll` is available from `@solidrt/core` for building custom scrollers.
 
 API: `ScrollView`, `ScrollViewProps` - typed and commented in [src/scroll-view.tsx](./src/scroll-view.tsx).
+
+### VirtualList
+
+A `<For>` in a `ScrollView` that mounts only the rows in and near the viewport, for a list of hundreds of rows or more. It takes the data and the row function of `<For>`, and it scrolls as `ScrollView` does. A row is as tall as its content: the list measures each row that it mounts. The rows on the screen stay in place when a row ahead of them is measured, resized, inserted or removed.
+
+```tsx
+import { Text, View, VirtualList } from "@solidrt/components"
+
+;<VirtualList
+  each={messages()}
+  keyed={(message) => message.id}
+  header={<Text>{`${messages().length} messages`}</Text>}
+  fallback={<Text>No messages</Text>}
+  layout={{ flex: 1 }}
+>
+  {(message, index) => (
+    <View layout={{ padding: 12 }}>
+      <Text>{`${index() + 1}. ${message().text}`}</Text>
+    </View>
+  )}
+</VirtualList>
+```
+
+The list needs a size along its axis, as a `ScrollView` does: a height, or `flex: 1` in a parent that has a height.
+
+**When to use it.** A `<For>` in a `ScrollView` mounts every row, and each row costs time and memory. With a thousand rows the time to the first frame is visible to the user. Use a `<For>` for a list that stays below a hundred rows. A `VirtualList` mounts the same few rows for any length of the data.
+
+**The data and the rows.**
+
+| Prop               | Signature                                    | Semantics                                                                                             |
+| ------------------ | -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `each`             | `readonly T[] \| undefined \| null \| false` | The data. A store array works too: an insert, a removal or a replaced item in place updates the list. |
+| `keyed`            | `true` (default)                             | A row is its item. `children` is `(item: T, index: () => number) => JSX`.                             |
+|                    | `(item: T) => unknown`                       | A row is the key of its item. `children` is `(item: () => T, index: () => number) => JSX`.            |
+|                    | `false`                                      | A row is its index. `children` is `(item: () => T, index: number) => JSX`.                            |
+| `fallback`         | JSX                                          | Shows between the header and the footer while there are no rows.                                      |
+| `header`, `footer` | JSX                                          | Scroll with the rows, ahead of the first row and behind the last row.                                 |
+
+While `each` is an asynchronous value that loads, the list keeps the rows of the data before, and it scrolls through all of them.
+
+A row that is the same in the next data keeps its nodes, its state and its size. Give each item a key of its own. The list keeps two items with the same key apart by their order. With `keyed={false}` an insert moves the items through the rows, and nothing shifts.
+
+The list reads `keyed` and `children` one time for each row, when it mounts the row. Another `children` function applies to the rows that the list mounts after the change. Another `keyed` gives the rows other keys. A row whose key is the same stays. The list mounts all other rows again and measures them again, and the offset stays. A change to or from `keyed={false}` mounts all rows again.
+
+**Sizes.** All sizes are in px along the axis of the list.
+
+| Prop                | Signature                               | Semantics                                                                                     |
+| ------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `horizontal`        | `boolean`                               | The rows are in a line and scroll sideways. The list reads it one time, at creation.          |
+| `itemSize`          | `number \| ((index: number) => number)` | Known sizes. The rows get this size, and the list does not measure them.                      |
+| `estimatedItemSize` | `number \| ((index: number) => number)` | The size of a row before its first measurement. The default is the mean of the measured rows. |
+| `overscan`          | `number`                                | The list mounts the rows up to this distance outside the viewport. The default is 250.        |
+
+A size must be a finite number above zero. The list calls a size function for each row when the data changes. It does not track what the function reads.
+
+Leave `estimatedItemSize` out, or give a function that is near the real sizes. The list learns the mean from the first rows that it measures. The mean stays the same while the list moves. When the list is at rest and the mean of the measured rows is more than 10 % away, the list takes the new mean. The size of the scroll range changes then, and the rows on the screen stay in place.
+
+When you take `itemSize` away, the list measures the rows from then on. The first row in the viewport stays in place.
+
+A moving list mounts one row in a frame at each end, while half of the overscan is there. When less is there, it mounts all rows that are necessary. The list mounts the other rows 200 ms after the movement stops.
+
+After a jump, the list mounts rows for the estimate and measures them. When they are smaller than the estimate, it mounts more rows in the same frame. The number of layout steps in a frame has a limit. A blank band can show for one frame when these three conditions are true: the overscan is 20 px or less, one frame scrolls by more than the overscan, and the new rows in each step are much smaller than the rows of the step before. Use the default overscan to prevent this.
+
+**Handles and state.**
+
+| Prop             | Signature                                    | Semantics                                             |
+| ---------------- | -------------------------------------------- | ----------------------------------------------------- |
+| `scrollRef`      | `(scroll: Scroll) => void`                   | The scroll handle, as on `ScrollView`.                |
+| `virtualizerRef` | `(virtualizer: Virtualizer) => void`         | The virtualizer: see the table below.                 |
+| `onScroll`       | `(offset: { x: number; y: number }) => void` | The painted offset, as on `ScrollView`.               |
+| `initialState`   | `VirtualizerState`                           | Where the list starts: the `state()` of the last one. |
+
+The props `ref`, `layout`, `style`, `transition`, `onTransitionEnd`, `pixelSnap` and the pointer handlers are those of `ScrollView`.
+
+| Member of `Virtualizer` | Signature                                                                                                                              | Semantics                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `visible`               | `() => { start: number; end: number }`                                                                                                 | The rows that are in the viewport. `end` is not in the range. Reactive.                                               |
+| `mounted`               | `() => { start: number; end: number }`                                                                                                 | The range of rows that are mounted for the offset. A row that stays only for the focus is not in the range. Reactive. |
+| `size`                  | `() => number`                                                                                                                         | The size of all rows, measured or estimated. Reactive.                                                                |
+| `rowBox`                | `(index: number) => { start: number; size: number; measured: boolean }`                                                                | The place of a row in the units of the scroll offset. Reactive.                                                       |
+| `scrollToIndex`         | `(index: number, options?: { align?: "start" \| "center" \| "end" \| "nearest"; behavior?: "auto" \| "smooth" \| "instant" }) => void` | Scrolls to a row, mounted or not. `align` is `block` of the web's `scrollIntoView`; the default is `"nearest"`.       |
+| `state`                 | `() => { offset: number; sizes: Map<unknown, number> }`                                                                                | A copy of the measured sizes and of the painted offset among them, for `initialState`.                                |
+
+`visible`, `size` and `rowBox` give new sizes to their readers after the frame that measured the rows.
+
+The `offset` of `state()` is for a list whose other rows have the mean of these sizes. Thus it can be different from `scroll.offset()`. The next list shows the same rows at the same place.
+
+`scrollToIndex` throws a `TypeError` for an `align` that is not in the table. It throws a `RangeError` for an index that is not a whole number, zero or more. It keeps its row as the target until the scroll arrives. Thus the row lands in its place, whatever the rows on the way measure. A gesture or another scroll takes over.
+
+To load more data near the end, or to follow new rows at the end, write the policy in an effect:
+
+```tsx
+let [list, setList] = createSignal<Virtualizer>()
+createEffect(
+  () => (list()?.visible().end ?? 0) > items().length - 20,
+  (near) => {
+    if (near) loadMore()
+  },
+)
+<VirtualList each={items()} virtualizerRef={setList}>...</VirtualList>
+```
+
+To go back to a list screen, keep the state when the screen goes away and give it to the next list:
+
+```tsx
+let saved: VirtualizerState | undefined
+
+function Messages() {
+  let list!: Virtualizer
+  onCleanup(() => (saved = list.state()))
+  return (
+    <VirtualList each={messages()} initialState={saved} virtualizerRef={(v) => (list = v)}>
+      ...
+    </VirtualList>
+  )
+}
+```
+
+**What a row must know.**
+
+- A row unmounts when it is more than the overscan outside the viewport, and its local state goes with it. Keep state that must stay in the data.
+- Put a `<Loading>` in a row that reads asynchronous data. Without it, a new row that waits holds back all changes of the rows: the list keeps the rows that it has. When the list scrolls past these rows, a blank band shows, and the console shows a warning one time. The list continues when the row is ready, or when the row is out of the viewport and the overscan again.
+- The row that holds the focus stays mounted, with the row before it and the row after it, wherever the list scrolls. Thus a `TextInput` keeps its text, and focus navigation goes on from the focused row.
+- A row pads itself. There is no gap prop and no separator prop.
+- An enter animation of a row plays when the row mounts. Usually this is outside the viewport.
+- A row that scrolls away has no exit that shows: an exit plays at the place that the row had in the content.
+- A template string costs less than mixed text in a row: ``{`Row ${n}`}`` makes one text node, and `Row {n}` makes more.
+
+**Limits.**
+
+- With an overscan smaller than the default, one frame can scroll all rows in the viewport past the overscan. When the new rows are much smaller than their estimate, rows that left the viewport can come back into it.
+- A fling that is clamped at an end can stop before that end, when the rows on the way are larger than their estimate. Another fling completes it. `scrollToIndex` and an instant scroll to the end always arrive.
+- Layout positions are 32-bit numbers. In content longer than 2^24 px (about 260,000 rows of 64 px) they lose whole pixels.
+- Many rows in sequence that measure zero can leave the viewport blank. Filter such items out of the data.
+
+The virtualizer without the view is `createVirtualizer` in `@solidrt/core`, for a list with another skin.
+
+API: `VirtualList`, `VirtualListProps` - typed and commented in [src/virtual-list.tsx](./src/virtual-list.tsx).
 
 ### Dismissible
 
@@ -655,7 +797,7 @@ API: `Card`, `CardProps` - typed and commented in [src/card.tsx](./src/card.tsx)
 
 ### Item
 
-A list row: `startContent` (icon, avatar, checkbox), a `label` with an optional `description` under it, and `endContent` (badge, timestamp, action) pushed to the end. String/number label and description render as themed body and muted body text; anything else as-is. The dense-data workhorse: rows compose with `<For>` inside a plain column view or `ScrollView` - there is no List wrapper, because a column IS the list. Paddings and gaps are density-scaled, so a `<Density>` region compacts rows wholesale.
+A list row: `startContent` (icon, avatar, checkbox), a `label` with an optional `description` under it, and `endContent` (badge, timestamp, action) pushed to the end. String/number label and description render as themed body and muted body text; anything else as-is. The dense-data workhorse: rows compose with `<For>` inside a plain column view or `ScrollView`, because a column IS the list; for hundreds of rows or more use a `VirtualList`, which takes the same row function. Paddings and gaps are density-scaled, so a `<Density>` region compacts rows wholesale.
 
 ```jsx
 import { Item, Badge, Icon } from "@solidrt/components"

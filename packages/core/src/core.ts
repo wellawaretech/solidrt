@@ -2,17 +2,19 @@ import * as tree from "flux:rendertree"
 import type { TextureId } from "flux:gpu"
 import { createSignal, getOwner, onCleanup } from "@solidjs/signals"
 import { on } from "sol:events"
+import type { ScrollOffset } from "./types"
 
 let handlers = new Map<number, Map<string, Function>>()
 
-// Pointer-handler presence mirrored into the render tree, so the runtime can
-// skip building deliveries that would reach nobody (moves over static content
-// are the flood case). Bits match alloy's EventInterest (rendertree/hit.rs);
-// keep the two in sync. Down, up and cancel are recorded but the runtime
-// never gates them: focus and gesture side effects hang off them regardless
-// of handlers.
+// Handler presence mirrored into the render tree, so the runtime can skip
+// building pointer deliveries that would reach nobody (moves over static
+// content are the flood case) and watches the size and the scroll offset of
+// the elements that ask for it and of no other. Bits match alloy's
+// EventInterest (rendertree/hit.rs); keep the two in sync. Down, up and
+// cancel are recorded but the runtime never gates them: focus and gesture
+// side effects hang off them regardless of handlers.
 const MOVE_BIT = 1
-const POINTER_INTEREST: Record<string, number> = {
+const HANDLER_INTEREST: Record<string, number> = {
   onPointerMove: MOVE_BIT,
   onPointerDown: 2,
   onPointerUp: 4,
@@ -20,6 +22,8 @@ const POINTER_INTEREST: Record<string, number> = {
   onPointerLeave: 16,
   onWheel: 32,
   onPointerCancel: 64,
+  onResize: 128,
+  onScroll: 256,
 }
 
 let interests = new Map<number, number>()
@@ -27,7 +31,7 @@ let interests = new Map<number, number>()
 function syncInterest(nodeId: number): void {
   let mask = 0
   let nodeHandlers = handlers.get(nodeId)
-  if (nodeHandlers) for (let name of nodeHandlers.keys()) mask |= POINTER_INTEREST[name] ?? 0
+  if (nodeHandlers) for (let name of nodeHandlers.keys()) mask |= HANDLER_INTEREST[name] ?? 0
   // Ambient onPointerMove subscribers park a move bit on the window root: it
   // sits on every hit path, so moves keep emitting wherever the pointer is.
   if (nodeId === interestRoot && globalMoveSubs.size > 0) mask |= MOVE_BIT
@@ -115,7 +119,7 @@ export function setInterestRoot(nodeId: number | null): void {
 export function setEventHandler(nodeId: number, name: string, fn: Function | null | undefined): void {
   if (fn == null) {
     handlers.get(nodeId)?.delete(name)
-    if (name in POINTER_INTEREST) syncInterest(nodeId)
+    if (name in HANDLER_INTEREST) syncInterest(nodeId)
     return
   }
   let nodeHandlers = handlers.get(nodeId)
@@ -124,7 +128,7 @@ export function setEventHandler(nodeId: number, name: string, fn: Function | nul
     handlers.set(nodeId, nodeHandlers)
   }
   nodeHandlers.set(name, fn)
-  if (name in POINTER_INTEREST) syncInterest(nodeId)
+  if (name in HANDLER_INTEREST) syncInterest(nodeId)
 }
 
 export function getEventHandler(nodeId: number, name: string): Function | undefined {
@@ -366,6 +370,47 @@ export function getBoundingBoxViewport(node: { id: number }): BoundingBox | null
  */
 export function getLayoutBox(node: { id: number }): BoundingBox | null {
   return tree.getLayoutBox(node.id)
+}
+
+/**
+ * The scroll offset a `<view>` is painted at now. While a `scrollX`/`scrollY`
+ * transition runs this is the animated value, where the prop holds the
+ * destination. A snapshot read like getLayoutBox, not reactive. The runtime
+ * steps the transitions after the frame's callbacks, so in `onFrame`,
+ * `onBeforeRender` and an event handler it is the last frame's value (what
+ * the user sees), and in `onLayout` it is the value this frame paints.
+ * `null` for a node that is gone or is not a view.
+ */
+export function getScrollOffset(node: { id: number }): ScrollOffset | null {
+  return tree.getScrollOffset(node.id)
+}
+
+/**
+ * Moves a view's scroll offset by a delta together with the motion it is in
+ * (velocity and progress kept), and returns the new destination for the
+ * scrollX/scrollY props to repeat; `null` for a node that is gone or is not a
+ * view. The scroll primitive's own tool: an app shifts through
+ * `Scroll.shiftBy`, which keeps the offset the props are written from.
+ */
+export function shiftScroll(node: { id: number }, dx: number, dy: number): ScrollOffset | null {
+  return tree.shiftScroll(node.id, dx, dy)
+}
+
+/**
+ * Has the node laid out again though nothing about it changed, which gives
+ * the frame one more round of the post-layout handlers. The scroll
+ * primitive's own tool, for a shift that comes after the round's measurement.
+ */
+export function requestLayout(node: { id: number }) {
+  tree.requestLayout(node.id)
+}
+
+/**
+ * Writes one axis of a view's scroll offset past its prop: for the scroll
+ * primitive, when the prop holds the value already and the view does not.
+ */
+export function aimScroll(node: { id: number }, axis: "scrollX" | "scrollY", to: number) {
+  tree.setProperty(node.id, axis, to)
 }
 
 /**

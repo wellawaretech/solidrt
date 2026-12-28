@@ -29,11 +29,14 @@ struct DlCache {
 /// `composite::render` remains the driverless one-shot alternative.
 pub struct FrameDriver {
   cache: Option<DlCache>,
+  // A frame left work behind (see `FrameBuilder::carry_over`), for the first
+  // frame that takes it up (`PendingFrame::resume`).
+  carried: bool,
 }
 
 impl FrameDriver {
   pub fn new() -> Self {
-    Self { cache: None }
+    Self { cache: None, carried: false }
   }
 
   /// The demand gate. Consumes the one-shot frame request; `extra_demand` is
@@ -63,6 +66,17 @@ pub struct PendingFrame<'d> {
 }
 
 impl<'d> PendingFrame<'d> {
+  /// Take up the work an earlier frame carried over: `commit` is then a
+  /// build, even with nothing written since. For the caller that does that
+  /// work between the phases; one that has no such hook leaves it standing,
+  /// and may still reuse the retained list.
+  pub fn resume(self) -> Self {
+    if std::mem::take(&mut self.driver.carried) {
+      self.driver.cache = None;
+    }
+    self
+  }
+
   /// Resolves the frame. First applies GPU content damage: writes since the
   /// last frame (target re-renders, uploads, camera frames) change pixels
   /// behind unchanged texture ids and leave no tree damage of their own;
@@ -85,6 +99,11 @@ impl<'d> PendingFrame<'d> {
     present_at: std::time::Instant,
     frame: u64,
   ) -> Result<Commit<'d>, ()> {
+    // Work an earlier frame carried over that this one does not take up: the
+    // gate consumed the request made for it, so it is made again.
+    if self.driver.carried {
+      platform.request_frame();
+    }
     let content_changed = composite::apply_content_changes(tree, platform, alloy);
 
     if !alloy.has_pending_captures() {
@@ -169,6 +188,14 @@ impl FrameBuilder<'_> {
 
   pub fn paint(&mut self, tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate::Context) -> PaintStats {
     composite::paint_phase(&mut self.builder, tree, platform, alloy)
+  }
+
+  /// The caller left work of this frame for a later one that no write to
+  /// the tree stands for (a hook between the phases that has more to do): the
+  /// next frame that takes it up (`PendingFrame::resume`) is a build and runs
+  /// the phases again. Asking for that frame is the caller's.
+  pub fn carry_over(&mut self) {
+    self.driver.carried = true;
   }
 
   /// Builds and submits the display list, retaining it for present-only

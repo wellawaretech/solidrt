@@ -22,8 +22,8 @@ widgets that you must otherwise write yourself for each app.
   with `Radio`, `Switch`, `Slider`, `Select`, `SegmentedControl`, `Pressable`,
   `Field`.
 - **Structure:** `Window`, `View`, `Card`, `Divider`, `ScrollView`,
-  `SplitView`, `NavShell`, `SafeArea`, `Portal`, `Item`, `Carousel`,
-  `Dismissible`, `Surface`, `Density`.
+  `VirtualList`, `SplitView`, `NavShell`, `SafeArea`, `Portal`, `Item`,
+  `Carousel`, `Dismissible`, `Surface`, `Density`.
 - **Content and feedback:** `Text`, `Image`, `Icon`, `Badge`, `Spinner`,
   `ProgressBar`, `Modal`, `Tooltip`, `ContextMenu`, `QrCode` (in a different
   entry, `@solidrt/components/qrcode`).

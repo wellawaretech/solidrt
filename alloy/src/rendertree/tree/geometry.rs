@@ -71,6 +71,18 @@ impl RenderTree {
     Some(Rect::new(layout.location(), layout.size()))
   }
 
+  /// The scroll offset a view is painted at: the animated value while a
+  /// scrollX/scrollY track runs, not the destination the app wrote. A step
+  /// of the tracks (`advance_transitions`) moves it, so it is this frame's
+  /// value from that step on. None for an id that is not in the tree and
+  /// for an element that is not a view.
+  pub fn scroll_offset(&self, id: u64) -> Option<Vector> {
+    match &self.try_node(id)?.kind {
+      ElementKind::View(view) => Some(view.scroll.unwrap_or_default()),
+      _ => None,
+    }
+  }
+
   /// Computed lazily: walks from the node upward each call, so nothing is cached
   /// and only queried nodes cost anything. Call after layout_phase (e.g. from
   /// the postLayout hook) for current-frame values. When `stop_at_context` is

@@ -1,11 +1,37 @@
-import { callRef, createPan, createScroll, createSignal, getBoundingBoxViewport, getLayoutBox, onCleanup } from "@solidrt/core"
-import type { InputProps, LayoutProps, PointerEvent, Scroll, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
-import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
+import {
+  callRef,
+  createMemo,
+  createPan,
+  createScroll,
+  createSignal,
+  onCleanup,
+  untrack,
+} from "@solidrt/core"
+import type {
+  InputProps,
+  LayoutProps,
+  PointerEvent,
+  Scroll,
+  ScrollAxis,
+  ScrollOffset,
+  TransitionCurve,
+  TransitionEndEvent,
+  WheelEvent,
+} from "@solidrt/core"
+import type {
+  StyleProps,
+  TransitionProps,
+  TransitionScrollProp,
+  TransitionStyleProp,
+  TransitionViewProp,
+} from "./types"
 import { splitTransition, transitionEndFor } from "./types"
 import { registerScrollViewport } from "./focus-nav"
+import { POINTER_KEYS, ROOT_STYLE_KEYS, addSet } from "./root-props"
 
 export interface ScrollViewProps
-  extends InputProps,
+  extends
+    InputProps,
     TransitionProps<TransitionViewProp | TransitionStyleProp | TransitionScrollProp> {
   children?: any
   ref?: (node: { id: number }) => void
@@ -18,6 +44,10 @@ export interface ScrollViewProps
    * against it. Called during mount, outside any reactive scope, so a signal
    * setter can be passed directly. */
   scrollRef?: (scroll: Scroll) => void
+  /** The offset the content is drawn at, in every frame in which it changed:
+   * the steps of a glide and a fling too, where `offset()` of the handle is
+   * their destination. Runs before the frame's paint. */
+  onScroll?: (offset: ScrollOffset) => void
 }
 
 // A scrollable region. The outer box carries layout/style/transform and the
@@ -38,9 +68,9 @@ export interface ScrollViewProps
 // (the distance an exponential decay covers, clamped to the range) written
 // under a tween whose curve is that decay, so the runtime animates the
 // whole glide and no JS runs per frame (okf/notes/app-structure-performance.md).
-// A finger landing on a moving list holds it where it is: the animated
-// offset is read back from the boxes and written instantly, since the
-// JS-side offset is the destination, not the position. A `scrollX`/`scrollY`
+// A finger landing on a moving list holds it where it is: the offset the
+// content is drawn at (scroll.position()) is written instantly, since the
+// JS-side offset is the destination. A `scrollX`/`scrollY`
 // entry in the `transition` prop replaces the default spring; the fling
 // tween is the component's own.
 const SCROLL_SPRING = { duration: 250 }
@@ -64,16 +94,31 @@ export function ScrollView(props: ScrollViewProps) {
   let viewport: { id: number } | undefined
   let content: { id: number } | undefined
   let [dragging, setDragging] = createSignal(false)
-  // A fling's tween is declared while it runs: cleared by its end, by a
-  // wheel and by the next finger.
+  // A fling's tween is declared while it runs: cleared by its end, by the next
+  // finger, and by whatever else scrolls (`handle`).
   let [fling, setFling] = createSignal(false)
 
+  // The axis is set at creation.
+  let axis: ScrollAxis = untrack(() => props.horizontal) ? "horizontal" : "vertical"
   let scroll = createScroll(
     () => viewport,
     () => content,
-    { axis: props.horizontal ? "horizontal" : "vertical" },
+    { axis },
   )
-  callRef(() => props.scrollRef, scroll)
+  // What the wheel, the app and the focus navigation scroll with. A shift is
+  // none of these: a fling goes on over content that changes size.
+  let handle: Scroll = {
+    ...scroll,
+    scrollTo: (options) => {
+      setFling(false)
+      scroll.scrollTo(options)
+    },
+    scrollBy: (options) => {
+      setFling(false)
+      scroll.scrollBy(options)
+    },
+  }
+  callRef(() => props.scrollRef, handle)
   // The focus navigation brings a control it focuses in the viewport into
   // view; registered from the viewport's ref, released with the component.
   let unregister: (() => void) | undefined
@@ -83,17 +128,20 @@ export function ScrollView(props: ScrollViewProps) {
   // grow toward the bottom/right. The lift's velocity (parent-frame px/s,
   // zero for a rested finger) becomes the fling's destination.
   let pan = createPan({
-    axis: props.horizontal ? "horizontal" : "vertical",
+    axis,
     onPanStart: () => setDragging(true),
     onPanMove: (dx, dy) => scroll.scrollBy({ x: -dx, y: -dy }),
-    onPanEnd: v => {
+    onPanEnd: (v) => {
       setDragging(false)
       let speed = props.horizontal ? v.vx : v.vy
       if (speed === 0) return
       let cur = scroll.offset()
       let range = scroll.range()
       let now = props.horizontal ? cur.x : cur.y
-      let dest = Math.max(0, Math.min(now - speed / MOMENTUM_DECAY, props.horizontal ? range.x : range.y))
+      let dest = Math.max(
+        0,
+        Math.min(now - speed / MOMENTUM_DECAY, props.horizontal ? range.x : range.y),
+      )
       if (dest === now) return
       setFling(true)
       scroll.scrollTo(props.horizontal ? { x: dest } : { y: dest })
@@ -102,26 +150,17 @@ export function ScrollView(props: ScrollViewProps) {
     onPanCancel: () => setDragging(false),
   })
   // A finger landing (any down, a tap included) holds a moving list where
-  // it is: the animated offset, read back from the boxes (window-relative,
-  // scaled back to box pixels through the untransformed layout box), is
-  // written instantly, dropping the fling or spring in flight. Nothing is
-  // written when nothing moves.
+  // it is: the offset it is drawn at is written instantly, dropping the
+  // fling or spring in flight. Nothing is written when nothing moves.
   let hold = (e: PointerEvent) => {
     setFling(false)
-    if (viewport && content) {
-      let vb = getBoundingBoxViewport(viewport)
-      let cb = getBoundingBoxViewport(content)
-      let lb = getLayoutBox(viewport)
-      if (vb && cb && lb) {
-        let scale = props.horizontal ? (lb.width > 0 ? vb.width / lb.width : 0) : lb.height > 0 ? vb.height / lb.height : 0
-        if (scale > 0) {
-          let live = (props.horizontal ? vb.x - cb.x : vb.y - cb.y) / scale
-          let cur = scroll.offset()
-          if (Math.abs(live - (props.horizontal ? cur.x : cur.y)) > LIVE_EPSILON) {
-            scroll.scrollTo(props.horizontal ? { x: live, behavior: "instant" } : { y: live, behavior: "instant" })
-          }
-        }
-      }
+    let live = scroll.position()
+    let written = scroll.offset()
+    if (
+      Math.abs(live.x - written.x) > LIVE_EPSILON ||
+      Math.abs(live.y - written.y) > LIVE_EPSILON
+    ) {
+      scroll.scrollTo({ x: live.x, y: live.y, behavior: "instant" })
     }
     pan.handlers.onPointerDown(e)
   }
@@ -131,12 +170,15 @@ export function ScrollView(props: ScrollViewProps) {
   }
 
   let onWheel = (e: WheelEvent) => {
-    setFling(false)
     // A plain mouse wheel only emits deltaY. On a horizontal scroller, route that
     // vertical delta to the x axis so the wheel still scrolls it (trackpads that
     // emit deltaX take precedence).
-    if (props.horizontal) scroll.scrollBy({ x: e.deltaX || e.deltaY })
-    else scroll.scrollBy({ x: e.deltaX, y: e.deltaY })
+    let by = props.horizontal ? { x: e.deltaX || e.deltaY, y: 0 } : { x: e.deltaX, y: e.deltaY }
+    if (!fling()) return handle.scrollBy(by)
+    // The wheel stops a fling, as a finger does: it scrolls from where the
+    // content is, not from where the fling was going.
+    let { x, y } = scroll.position()
+    handle.scrollTo({ x: x + by.x, y: y + by.y })
   }
 
   // The viewport owns the scroll offset, the outer box everything else: a
@@ -164,7 +206,8 @@ export function ScrollView(props: ScrollViewProps) {
   // put a spring back under the finger or the instant write.
   let viewportTransition = () => {
     let user = split().viewport
-    let entries: Record<string, unknown> = typeof user === "string" ? { all: user } : { ...(user ?? {}) }
+    let entries: Record<string, unknown> =
+      typeof user === "string" ? { all: user } : { ...(user ?? {}) }
     if (dragging() || scroll.behavior() === "instant") {
       let { scrollX, scrollY, all, ...rest } = entries
       if (all !== undefined) rest.clipRadius = all
@@ -176,32 +219,33 @@ export function ScrollView(props: ScrollViewProps) {
     }
     return { scrollX: SCROLL_SPRING, scrollY: SCROLL_SPRING, ...entries }
   }
-  let direction = () => (props.horizontal ? "row" : "column")
+  // Apart from the offset, which a drag writes in every frame: what the
+  // viewport takes from the props is read, and set, when it changes.
+  let steady = createMemo(() => ({
+    clipRadius: props.style?.borderRadius,
+    transition: viewportTransition(),
+    onScroll: props.onScroll,
+    direction: props.horizontal ? ("row" as const) : ("column" as const),
+  }))
   let hasBackground = () =>
     props.style?.backgroundColor != null || props.style?.borderRadius != null
   let hasBorder = () => (props.style?.borderWidth ?? 0) > 0
 
+  // The declaration first: props apply in order, and a value in the same
+  // update animates under it.
+  let root = () => {
+    let set = {
+      transition: split().root,
+      onTransitionEnd: transitionEndFor("root", props.onTransitionEnd),
+      ...props.layout,
+      pixelSnap: props.pixelSnap,
+    }
+    addSet(set, props.style, ROOT_STYLE_KEYS)
+    return addSet(set, props, POINTER_KEYS)
+  }
+
   return (
-    <view
-      transition={split().root}
-      onTransitionEnd={transitionEndFor("root", props.onTransitionEnd)}
-      ref={props.ref}
-      {...props.layout}
-      x={props.style?.x}
-      y={props.style?.y}
-      scale={props.style?.scale}
-      rotate={props.style?.rotate}
-      opacity={props.style?.opacity}
-      onPointerEnter={props.onPointerEnter}
-      onPointerLeave={props.onPointerLeave}
-      onPointerDown={props.onPointerDown}
-      onPointerUp={props.onPointerUp}
-      onPointerCancel={props.onPointerCancel}
-      onPointerMove={props.onPointerMove}
-      onWheel={props.onWheel}
-      pointerEvents={props.pointerEvents}
-      pixelSnap={props.pixelSnap}
-    >
+    <view ref={(n: { id: number }) => callRef(() => props.ref, n)} {...root()}>
       {hasBackground() ? (
         <d-rect
           transition={split().background}
@@ -216,14 +260,15 @@ export function ScrollView(props: ScrollViewProps) {
       <view
         ref={(n: { id: number }) => {
           viewport = n
-          unregister = registerScrollViewport(n.id, scroll)
+          unregister = registerScrollViewport(n.id, handle)
         }}
         flex={1}
         overflow="hidden"
-        clipRadius={props.style?.borderRadius}
-        flexDirection={direction()}
-        transition={viewportTransition()}
+        clipRadius={steady().clipRadius}
+        flexDirection={steady().direction}
+        transition={steady().transition}
         onTransitionEnd={settled}
+        onScroll={steady().onScroll}
         scrollX={scroll.offset().x}
         scrollY={scroll.offset().y}
         onPointerDown={hold}
@@ -232,7 +277,11 @@ export function ScrollView(props: ScrollViewProps) {
         onPointerCancel={pan.handlers.onPointerCancel}
         onWheel={onWheel}
       >
-        <view ref={(n: { id: number }) => (content = n)} flexShrink={0} flexDirection={direction()}>
+        <view
+          ref={(n: { id: number }) => (content = n)}
+          flexShrink={0}
+          flexDirection={steady().direction}
+        >
           {props.children}
         </view>
       </view>

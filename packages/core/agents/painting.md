@@ -102,7 +102,8 @@ no matter how complex the effect, which is why the performance model
   rather than animating N elements)
 - leader lines, connectors, an annotation or badge hugging an element, any
   drawing that must align with laid-out content -> measure, do not
-  calculate: read the boxes with `getBoundingBox` inside `onLayout` and
+  calculate: read the boxes with `getBoundingBox` inside `onLayout` (the
+  size of one element: its `onResize` prop) and
   drive the `d-*` overlay from the result (core AGENTS.md "Measuring
   layout", examples/on-layout-connect.tsx). Mirroring the layout math in JS
   to predict where an element ends up is always wrong somewhere

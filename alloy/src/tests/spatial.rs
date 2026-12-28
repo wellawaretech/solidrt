@@ -3565,6 +3565,7 @@ fn a_floored_node_that_starts_leaving_drops_out_of_the_kept_screen_reach() {
     ..Default::default()
   };
   s.set_node_transition(n, Some(config)).expect("config");
+  s.start_transitions();
   assert!(s.exit(n).expect("exit"), "leaving, not freed");
   assert_eq!(s.screen_reach_kept(root), None);
   assert_eq!(s.screen_reach(root).expect("reach"), 0.0);

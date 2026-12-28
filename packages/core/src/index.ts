@@ -1,5 +1,5 @@
 export * from "./renderer"
-export { setFocus, focusedNode, startTextInput, textInputActive, measureText, prepareText, breakLines, warmText, layoutNextLine, unitInk, getBoundingBox, getBoundingBoxViewport, getLayoutBox, timeRate, snapshotTexture, onPointerMove } from "./core"
+export { setFocus, focusedNode, startTextInput, textInputActive, measureText, prepareText, breakLines, warmText, layoutNextLine, unitInk, getBoundingBox, getBoundingBoxViewport, getLayoutBox, getScrollOffset, timeRate, snapshotTexture, onPointerMove } from "./core"
 export type { BoundingBox, GlobalPointerEvent, TextLine } from "./core"
 export { setTextRendering, textRendering } from "./text-rendering"
 export type { TextRenderingOptions, TextRenderingPolicy } from "./text-rendering"
@@ -48,6 +48,8 @@ export { warnOnce } from "./warn"
 export { followBox } from "./follow"
 export type { FollowedBox } from "./follow"
 export type { Scroll, ScrollAxis, ScrollBehavior, ScrollOffset, ScrollOptions, ScrollToOptions } from "./scroll"
+export { createVirtualizer } from "./virtualizer"
+export type { IndexRange, ScrollToIndexOptions, Virtualizer, VirtualizerOptions, VirtualizerState, VirtualRow } from "./virtualizer"
 export { arena } from "./arena"
 export type { ArenaOwner } from "./arena"
 export { createPan } from "./pan"
@@ -93,6 +95,8 @@ export type {
   TransitionCurve,
   TransitionPropName,
   TransitionEndEvent,
+  BoxResizeEvent,
+  ResizeProps,
   PointerEvent,
   WheelEvent,
   KeyEvent,

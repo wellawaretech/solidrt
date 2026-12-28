@@ -257,7 +257,7 @@ pub fn draw<R>(
     if anim_active {
       let node = s.tree.borrow().running_transition();
       reasons.push(match node {
-        Some(node) => format!("a transition on {node}"),
+        Some(node) => transition_reason(&node),
         None => "a transition".to_string(),
       });
     }
@@ -285,7 +285,20 @@ pub fn draw<R>(
       reasons.push(GPU_JOB_REASON.to_string());
     }
   }
-  f(Some(Frame { pending, tree: &s.tree, platform: &s.gui.platform, atx: &s.gui.alloy, present_at, frame }))
+  f(Some(Frame {
+    pending,
+    tree: &s.tree,
+    platform: &s.gui.platform,
+    atx: &s.gui.alloy,
+    demand: &s.demand,
+    animating: anim_active,
+    present_at,
+    frame,
+  }))
+}
+
+fn transition_reason(node: &str) -> String {
+  format!("a transition on {node}")
 }
 
 /// Why the app wants another frame, as of now: empty when it wants none.
@@ -325,20 +338,31 @@ pub struct Frame<'a> {
   tree: &'a RefCell<RenderTree>,
   platform: &'a PlatformContext,
   atx: &'a alloy::Context,
+  demand: &'a RefCell<Vec<String>>,
+  animating: bool,
   present_at: Instant,
   frame: u64,
 }
 
 impl<'a> Frame<'a> {
+  /// The caller does the work an earlier frame carried over
+  /// (`Build::carry_over`): with some standing, `commit` is a build. The
+  /// runner's; the direct `render` export has no hook that would do it.
+  pub fn resume(self) -> Self {
+    Frame { pending: self.pending.resume(), ..self }
+  }
+
   /// Resolve the frame: GPU content damage applied, then either the retained
   /// display list resubmitted (`Reused`) or the build handle. `Err` means the
   /// render thread is gone.
   pub fn commit(self) -> Result<Commit<'a>, ()> {
-    let Frame { pending, tree, platform, atx, present_at, frame } = self;
+    let Frame { pending, tree, platform, atx, demand, animating, present_at, frame } = self;
     let commit = pending.commit(&mut tree.borrow_mut(), platform, atx, present_at, frame)?;
     Ok(match commit {
       rendertree::Commit::Reused { content_changed, damage_px } => Commit::Reused { content_changed, damage_px },
-      rendertree::Commit::Build(builder) => Commit::Build(Build { builder, tree, platform, atx, present_at, frame }),
+      rendertree::Commit::Build(builder) => {
+        Commit::Build(Build { builder, tree, platform, atx, demand, animating, present_at, frame })
+      }
     })
   }
 }
@@ -356,12 +380,17 @@ pub enum Commit<'a> {
 
 /// The rebuild half of a frame: `layout`, then `paint` (which re-runs layout
 /// itself, so writes made between the two are absorbed), then `finish`
-/// builds, retains and submits the display list.
+/// builds, retains and submits the display list. Between the two the runner
+/// may report what the pass changed (`deliver_observations`) and lay out
+/// again; how often is its policy.
 pub struct Build<'a> {
   builder: FrameBuilder<'a>,
   tree: &'a RefCell<RenderTree>,
   platform: &'a PlatformContext,
   atx: &'a alloy::Context,
+  demand: &'a RefCell<Vec<String>>,
+  // The tick found a transition running, so the next frame is asked for.
+  animating: bool,
   present_at: Instant,
   frame: u64,
 }
@@ -371,13 +400,64 @@ impl Build<'_> {
     self.builder.layout(&mut self.tree.borrow_mut(), self.platform, self.atx);
   }
 
+  /// Whether a layout pass would solve anything (`RenderTree::layout_dirty`).
+  pub fn layout_dirty(&self) -> bool {
+    self.tree.borrow().layout_dirty()
+  }
+
+  /// Whether a node with an onResize or onScroll handler has something new
+  /// to hear (`RenderTree::has_observations`).
+  pub fn has_observations(&self) -> bool {
+    self.tree.borrow().has_observations()
+  }
+
+  /// Emit what the observed nodes have to hear, one "nodeScroll" or
+  /// "nodeResize" event each (`tree::emit_observation`). The handlers run
+  /// here, so the tree is not borrowed while they do, and a node that one of
+  /// them took out is not told (`RenderTree::report_observation`).
+  pub fn deliver_observations(&self, ctx: &Ctx<'_>) {
+    let observations = self.tree.borrow_mut().observations();
+    for observation in &observations {
+      if self.tree.borrow_mut().report_observation(observation) {
+        tree::emit_observation(ctx, observation);
+      }
+    }
+  }
+
+  /// Leave work of this frame to the next one, under `reason`: a frame is
+  /// asked for, and the one that takes the work up (`Frame::resume`) is a
+  /// build, whatever is written until then.
+  pub fn carry_over(&mut self, reason: &str) {
+    self.builder.carry_over();
+    self.ask_again(reason.to_string());
+  }
+
+  /// Paint, and ask for the next frame when a transition runs that the
+  /// frame's tick did not see: one a handler's write started since, the
+  /// enter of a node attached since or a layout slide, both of which start
+  /// here. The gate consumed the request their writes made.
   pub fn paint(&mut self) -> PaintStats {
-    self.builder.paint(&mut self.tree.borrow_mut(), self.platform, self.atx)
+    let stats = self.builder.paint(&mut self.tree.borrow_mut(), self.platform, self.atx);
+    if !self.animating {
+      if let Some(node) = self.tree.borrow().running_transition() {
+        self.ask_again(transition_reason(&node));
+      }
+    }
+    stats
+  }
+
+  // Standing demand found past the gate, under `reason` (once).
+  fn ask_again(&self, reason: String) {
+    let mut reasons = self.demand.borrow_mut();
+    if !reasons.contains(&reason) {
+      reasons.push(reason);
+    }
+    self.platform.request_frame();
   }
 
   /// `Err` means the render thread is gone.
   pub fn finish(self) -> Result<(), ()> {
-    let Build { builder, tree, platform, atx, present_at, frame } = self;
+    let Build { builder, tree, platform, atx, present_at, frame, .. } = self;
     let result = builder.finish(&tree.borrow(), platform, atx, present_at, frame);
     result
   }
