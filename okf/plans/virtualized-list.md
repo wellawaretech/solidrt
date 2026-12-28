@@ -904,6 +904,32 @@ Appended during the work.
   and removals against a list with known sizes) found what the tests now hold:
   the pinned anchor, the removal in the step of a scroll, the holes at the
   bound.
+- **Stage B, after the redesign of the centre: what a row costs in a drag.**
+  Release clients on the desktop, one row in and one out in every frame, before
+  and after, and the plain `<For>` that swaps one row. Instructions are those of
+  the UI thread; they repeat to half a percent, where the frame times spread by
+  five.
+
+  | | Before | After | Plain swap |
+  |---|---|---|---|
+  | instructions, thousands, forward / backward | 4,884 / 4,675 | 4,698 / 4,692 | 3,828 |
+  | against the plain swap | 1.25 | 1.23 | 1 |
+  | frame, median ms, forward / backward | 0.93 / 0.89 | 0.89 / 0.86 | 0.68 |
+  | rounds, layout nodes dirtied | 1 and 5 | 1 and 5 | 1 and 4 |
+
+  The goal, 1.15 to 1.2 times the frame, is not met: the frame is at 1.3, as it
+  was. A window slid by hand, with a wrapper per row and two spacers, is at 1.13
+  in instructions, so a tenth of the frame is the list's own and no single part
+  of it is large. What pays, each against the list without it: the rows of a
+  slide taken over from the last ones (1.5 percent), and telling nobody of the
+  sizes while nobody reads them (1.5). Taken out again, at less than half a
+  percent each: signals of a row that are made when they are read, no effect for
+  `itemSize`, one margin prop, the row's props read once for the list. A spacer
+  ahead of the rows instead of the margin of the first one saves 1.8 percent, and
+  needs a second spacer beside a pinned row; it was left out.
+- **Stage B: mutants.** 103 changes of one rule each in the virtualizer, its
+  table, the skin and the scroll handle, against the tests: 101 are found. The
+  two that are not are the two of the point above that change the cost alone.
 
 ## Decided during the work
 
