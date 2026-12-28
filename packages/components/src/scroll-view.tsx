@@ -173,8 +173,12 @@ export function ScrollView(props: ScrollViewProps) {
     // A plain mouse wheel only emits deltaY. On a horizontal scroller, route that
     // vertical delta to the x axis so the wheel still scrolls it (trackpads that
     // emit deltaX take precedence).
-    if (props.horizontal) handle.scrollBy({ x: e.deltaX || e.deltaY })
-    else handle.scrollBy({ x: e.deltaX, y: e.deltaY })
+    let by = props.horizontal ? { x: e.deltaX || e.deltaY, y: 0 } : { x: e.deltaX, y: e.deltaY }
+    if (!fling()) return handle.scrollBy(by)
+    // The wheel stops a fling, as a finger does: it scrolls from where the
+    // content is, not from where the fling was going.
+    let { x, y } = scroll.position()
+    handle.scrollTo({ x: x + by.x, y: y + by.y })
   }
 
   // The viewport owns the scroll offset, the outer box everything else: a

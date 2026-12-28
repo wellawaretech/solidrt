@@ -219,6 +219,33 @@ for (let by of ["scrollTo", "scrollBy"] as const) {
   })
 }
 
+for (let by of [SHIFT, -SHIFT]) {
+  test(`a wheel of ${by} during a fling scrolls from where the content is`, async app => {
+    let scroll!: Scroll
+    let view = app.ref()
+    await app.mount(() => (
+      <ScrollView
+        ref={view}
+        scrollRef={s => (scroll = s)}
+        layout={{ width: VIEWPORT, height: VIEWPORT }}
+      >
+        <view width={VIEWPORT} height={10 * LONG_CONTENT} />
+      </ScrollView>
+    ))
+    scroll.scrollTo({ y: LONG_CONTENT, behavior: "instant" })
+    await app.settle()
+    let { x, y } = view.box
+    let [from, to] = [FLING_FROM, FLING_TO].map(at => ({ x: x + 1, y: y + at }))
+    await app.drag(from!, to!, { durationMs: FLING_MS })
+    await app.frame(SHIFT_FRAME)
+    let painted = scroll.position().y
+    expect(scroll.offset().y - painted).toBeGreaterThan(SHIFT)
+    await app.input([{ type: "wheel", ...to!, deltaX: 0, deltaY: by }])
+    await app.settle()
+    expect(Math.abs(scroll.position().y - painted - by)).toBeLessThan(RUN_SLACK)
+  })
+}
+
 test("a shift under a finger moves the content, and the drag goes on from there", async app => {
   let scroll: Scroll | undefined
   await app.mount(() => (

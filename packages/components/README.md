@@ -400,7 +400,7 @@ API: `createDocumentBuffer`, `plainDocument`, `ATOM`, `Document`, `DocumentRun`,
 
 ### ScrollView
 
-A scrollable region; vertical by default, `horizontal` to flip. Both the wheel and dragging scroll the content: the drag activates after a small movement threshold along the scroll axis, also when it starts on a pressable (the press is cancelled and its feedback retracts), and keeps scrolling when the pointer leaves the box. Scrolling glides: the offset springs to each new target (250 ms, critically damped), so a wheel notch never jumps and a burst of notches reads as one motion; a dragging finger is tracked exactly, without the spring. A lift at speed flings: the content keeps moving from the finger's release speed and decays (iOS's deceleration), as one runtime-side animation to a projected destination, clamped to the range (it slows into an edge, no bounce). A finger landing on a moving list holds it where it is, a tap included. Any other scroll during a fling (the wheel, `scrollTo`, `scrollBy`) ends the fling and glides from there.
+A scrollable region; vertical by default, `horizontal` to flip. Both the wheel and dragging scroll the content: the drag activates after a small movement threshold along the scroll axis, also when it starts on a pressable (the press is cancelled and its feedback retracts), and keeps scrolling when the pointer leaves the box. Scrolling glides: the offset springs to each new target (250 ms, critically damped), so a wheel notch never jumps and a burst of notches reads as one motion; a dragging finger is tracked exactly, without the spring. A lift at speed flings: the content keeps moving from the finger's release speed and decays (iOS's deceleration), as one runtime-side animation to a projected destination, clamped to the range (it slows into an edge, no bounce). A finger landing on a moving list holds it where it is, a tap included. Any other scroll during a fling ends the fling and glides from there. The wheel counts from where the content is, `scrollBy` counts from where the fling was going.
 
 ```jsx
 import { ScrollView, Text } from "@solidrt/components"
@@ -528,6 +528,8 @@ The props `ref`, `layout`, `style`, `transition`, `onTransitionEnd`, `pixelSnap`
 | `scrollToIndex`         | `(index: number, options?: { align?: "start" \| "center" \| "end" \| "nearest"; behavior?: "auto" \| "smooth" \| "instant" }) => void` | Scrolls to a row, mounted or not. `align` is `block` of the web's `scrollIntoView`; the default is `"nearest"`.       |
 | `state`                 | `() => { offset: number; sizes: Map<unknown, number> }`                                                                                | A copy of the measured sizes and of the painted offset among them, for `initialState`.                                |
 
+`visible`, `size` and `rowBox` give new sizes to their readers after the frame that measured the rows.
+
 The `offset` of `state()` is for a list whose other rows have the mean of these sizes. Thus it can be different from `scroll.offset()`. The next list shows the same rows at the same place.
 
 `scrollToIndex` throws a `TypeError` for an `align` that is not in the table. It throws a `RangeError` for an index that is not a whole number, zero or more. It keeps its row as the target until the scroll arrives. Thus the row lands in its place, whatever the rows on the way measure. A gesture or another scroll takes over.
@@ -573,6 +575,7 @@ function Messages() {
 
 **Limits.**
 
+- With an overscan smaller than the default, one frame can scroll all rows in the viewport past the overscan. When the new rows are much smaller than their estimate, rows that left the viewport can come back into it.
 - A fling that is clamped at an end can stop before that end, when the rows on the way are larger than their estimate. Another fling completes it. `scrollToIndex` and an instant scroll to the end always arrive.
 - Layout positions are 32-bit numbers. In content longer than 2^24 px (about 260,000 rows of 64 px) they lose whole pixels.
 - Many rows in sequence that measure zero can leave the viewport blank. Filter such items out of the data.
