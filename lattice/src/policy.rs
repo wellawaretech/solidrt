@@ -13,7 +13,8 @@ use crate::cadence::CadencePolicy;
 // Each is layered (the runtime's default, the app's choice, the environment
 // override); lattice applies the value in force where it acts (alloy for
 // the frame pacing, the cadence hold and the frame threads' placement, the
-// platform for the snapshot raster budget), and the sol:app module (plugins/app.rs) is the write path
+// platform for the snapshot raster budget, collections.rs for the garbage
+// collection), and the sol:app module (plugins/app.rs) is the write path
 // and emits the read path, the sticky `runtimePolicies` event. Core's
 // `runtimePolicies` record adds the JS-side members (the touch tuning, the
 // text rendering source).
@@ -231,6 +232,31 @@ pub fn power_preference_env_override() -> Option<PowerPreference> {
   preference
 }
 
+/// When the runtime collects the app's garbage (collections.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GarbageCollection {
+  /// Collect when the app is at rest and its heap has grown.
+  pub at_rest: bool,
+  /// Bytes the heap may grow after a collection before one runs between two
+  /// frames; None is no bound.
+  pub headroom: Option<usize>,
+}
+
+impl GarbageCollection {
+  /// The headroom as flux takes it (`heap::set_headroom`).
+  pub fn headroom_bytes(self) -> usize {
+    self.headroom.unwrap_or(usize::MAX)
+  }
+}
+
+/// The runtime's default. The headroom tunes the pause of an app that never
+/// rests: a larger one makes it rarer and longer, and the heap larger. On an
+/// SM-T500 tablet a fling of a long list leaves 1.7 MB of garbage, and 32 MB
+/// of it take about 170 ms to collect
+/// (okf/done/garbage-collection-pauses-a-fling.md).
+pub const DEFAULT_GARBAGE_COLLECTION: GarbageCollection =
+  GarbageCollection { at_rest: true, headroom: Some(32 * 1024 * 1024) };
+
 /// The values in force of the native policies and who chose each: what
 /// the `runtimePolicies` event carries.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -242,13 +268,14 @@ pub struct PolicySnapshot {
   pub power_preference: (PowerPreference, PolicySource),
   /// What the power preference came to on this machine.
   pub frame_placement: FramePlacement,
+  pub garbage_collection: (GarbageCollection, PolicySource),
 }
 
 /// Lattice's native runtime policies, one owner: the layers of each, the
 /// application of every value in force (alloy for the frame pacing, the
 /// cadence hold and the frame threads' placement, the platform for the
-/// snapshot raster budget), and the
-/// snapshot the `runtimePolicies` event carries. Shared by the
+/// snapshot raster budget; the frame loop reads the garbage-collection
+/// policy itself), and the snapshot the `runtimePolicies` event carries. Shared by the
 /// input-device arm, the engine loop and every engine's sol:app.
 pub struct RuntimePolicies {
   /// The cadence hold, with its own sender and its controller reset.
@@ -259,6 +286,7 @@ pub struct RuntimePolicies {
   /// None is no budget (alloy's None, JS's Infinity).
   budget: Layered<Option<Duration>>,
   power: Layered<PowerPreference>,
+  collection: Layered<GarbageCollection>,
   alloy_cmd_tx: Sender<AlloyCommand>,
   platform: Arc<PlatformContext>,
 }
@@ -273,6 +301,7 @@ impl RuntimePolicies {
       pacing: Layered::new(FramePacing::VsyncLocked),
       budget: Layered::new(Some(SNAPSHOT_RASTER_BUDGET)),
       power: Layered::new(DEFAULT_POWER_PREFERENCE),
+      collection: Layered::new(DEFAULT_GARBAGE_COLLECTION),
       alloy_cmd_tx,
       platform,
     };
@@ -338,6 +367,18 @@ impl RuntimePolicies {
     changed
   }
 
+  /// When the app's garbage is collected; None hands the choice back. The
+  /// frame loop reads the value in force (`garbage_collection`), and the
+  /// caller tells its engine the headroom.
+  pub fn set_garbage_collection_app(&mut self, collection: Option<GarbageCollection>) -> Changed {
+    self.collection.set_app(collection)
+  }
+
+  /// The garbage-collection policy in force.
+  pub fn garbage_collection(&self) -> GarbageCollection {
+    self.collection.effective()
+  }
+
   /// A new engine: every app layer goes back to the runtime's default. The
   /// cadence hold's always applies (a new app starts unheld).
   pub fn clear_app(&mut self) -> Changed {
@@ -345,7 +386,8 @@ impl RuntimePolicies {
     let pacing = self.apply_pacing(pacing);
     let budget = self.set_snapshot_raster_budget_app(None);
     let power = self.set_power_preference_app(None);
-    pacing | budget | power | self.cadence.set_app(None)
+    let collection = self.set_garbage_collection_app(None);
+    pacing | budget | power | collection | self.cadence.set_app(None)
   }
 
   /// The values in force and their sources.
@@ -356,6 +398,7 @@ impl RuntimePolicies {
       snapshot_raster_budget: (self.budget.effective(), self.budget.source()),
       power_preference: (self.power.effective(), self.power.source()),
       frame_placement: alloy::frame_placement(),
+      garbage_collection: (self.collection.effective(), self.collection.source()),
     }
   }
 

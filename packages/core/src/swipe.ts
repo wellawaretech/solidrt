@@ -19,7 +19,7 @@
 
 import { createPan } from "./pan"
 import type { PointerEvent } from "./types"
-import { createVelocityTracker } from "./velocity"
+import { createVelocityTracker, pushMove } from "./velocity"
 import type { Velocity } from "./velocity"
 import { thresholdFor } from "./touch"
 
@@ -119,7 +119,7 @@ export function createSwipe(options: SwipeOptions) {
       pan.handlers.onPointerDown(e)
     },
     onPointerMove: (e: PointerEvent) => {
-      if (down && down.id === e.pointerId && !e.predicted) finger.push(e.clientX, e.clientY, e.timeStamp)
+      if (down && down.id === e.pointerId) pushMove(finger, e, "client")
       pan.handlers.onPointerMove(e)
     },
     onPointerUp: (e: PointerEvent) => {

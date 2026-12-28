@@ -1,7 +1,7 @@
 import { onSettled } from "@solidjs/signals"
 import type { PointerEvent } from "./types"
 import { arena } from "./arena"
-import { createVelocityTracker, flingVelocity } from "./velocity"
+import { createVelocityTracker, flingVelocity, pushMove } from "./velocity"
 import type { Velocity } from "./velocity"
 import { thresholdFor } from "./touch"
 
@@ -128,7 +128,7 @@ export function createPan(options: PanOptions) {
           armed = null
           origin = { x: parentX, y: parentY }
           tracker.reset()
-          if (!e.predicted) tracker.push(parentX, parentY, e.timeStamp)
+          pushMove(tracker, e, "parent")
           options.onPanStart?.()
         } else {
           // The arena is resolved against us; the drag belongs elsewhere.
@@ -138,7 +138,7 @@ export function createPan(options: PanOptions) {
       }
       if (active === e.pointerId && origin) {
         // The pan follows a predicted position; its velocity does not.
-        if (!e.predicted) tracker.push(parentX, parentY, e.timeStamp)
+        pushMove(tracker, e, "parent")
         options.onPanMove?.(parentX - origin.x, parentY - origin.y)
         origin = { x: parentX, y: parentY }
       }

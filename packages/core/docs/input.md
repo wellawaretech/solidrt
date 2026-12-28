@@ -98,6 +98,7 @@ position in three frames of reference. This makes the code for a drag short:
 | `shiftKey`, `ctrlKey`, `altKey`, `metaKey` | If the user holds this key. |
 | `timeStamp` | When the input occurred, in ms. Compare it only with other events. |
 | `predicted` | `true` for a move that the runtime predicted. Refer to [Predicted moves](/core/#time-and-predicted-moves). |
+| `getCoalescedEvents` | Gives a list of the positions that a move contains. Refer to [All the positions of a move](/core/#all-the-positions-of-a-move). |
 | `target` | The id of the deepest element at the pointer. |
 | `currentTarget` | The id of the element whose handler runs. |
 | `stopPropagation` | Stops the event. The elements around this one do not get it. |

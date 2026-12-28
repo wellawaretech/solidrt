@@ -155,6 +155,9 @@ function ev(localX: number, localY: number, pointerId = 1, extra: Partial<Elemen
     deltaX: 0,
     deltaY: 0,
     stopPropagation() {},
+    getCoalescedEvents() {
+      return [this]
+    },
     preventDefault() {},
     ...extra,
   }

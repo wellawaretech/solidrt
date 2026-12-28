@@ -1,3 +1,5 @@
+use flux::heap::{Collection, CollectionCause, Measured};
+
 use crate::overlay::{text, Badge};
 use crate::stats::StatsSnapshot;
 
@@ -29,4 +31,15 @@ fn the_badge_leads_the_huds_first_line() {
   let first = hud.lines().next().expect("a first line");
   assert!(first.starts_with("MUTED "), "{hud:?}");
   assert!(first.ends_with(&format!("{FPS} FPS")), "{hud:?}");
+}
+
+#[test]
+fn the_hud_shows_the_heap_and_the_last_collection() {
+  let mut s = snapshot();
+  s.heap.used_bytes = 21 * 1024 * 1024;
+  s.heap.collections = 3;
+  assert!(text(&s, None, true, None).lines().any(|line| line == "HEAP 21 GC 3"));
+  let measured = Some(Measured { ms: 51.8, freed_bytes: 0 });
+  s.heap.last = Some(Collection { cause: CollectionCause::Rest, measured });
+  assert!(text(&s, None, true, None).lines().any(|line| line == "HEAP 21 GC 3 52ms"));
 }

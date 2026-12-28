@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use rquickjs::module::ModuleDef;
 
+use crate::heap::Heap;
 use crate::logger::{
   default_logger, report_error, report_job_error, report_thrown, CtxLogger, LogKind, LogLevel, Logger, UncaughtHook,
 };
@@ -245,6 +246,7 @@ pub struct FluxEngineBuilder {
   user_agent: Option<String>,
   stack_size: usize,
   memory_limit: Option<usize>,
+  heap_headroom: Option<usize>,
   isolate_resolver: Option<IsolateResolver>,
   #[cfg(feature = "wasm")]
   wasm: Option<forge::wasm::WasmEngine>,
@@ -351,6 +353,18 @@ impl FluxEngineBuilder {
   /// does not cascade to the isolates it spawns.
   pub fn memory_limit(mut self, limit: usize) -> Self {
     self.memory_limit = Some(limit);
+    self
+  }
+
+  /// Leave the moment of a garbage collection to the host: bytes the heap may
+  /// grow after a collection before the host is to run the next one
+  /// (`heap::grown`, `heap::collect`), usize::MAX for no bound. The engine
+  /// itself then collects only at a multiple of it, for one long piece of
+  /// work. Without it the engine keeps its own rule and collects inside an
+  /// allocation, when the heap has grown by half. So does an engine with a
+  /// `memory_limit`, whatever this says. Per engine, as the memory limit is.
+  pub fn heap_headroom(mut self, bytes: usize) -> Self {
+    self.heap_headroom = Some(bytes);
     self
   }
 
@@ -466,6 +480,7 @@ impl FluxEngineBuilder {
       logger: config.logger,
       stack_size: config.stack_size,
       memory_limit: self.memory_limit,
+      heap_headroom: self.heap_headroom,
       interrupt: self.interrupt,
       on_uncaught: self.on_uncaught,
       busy: self.busy,
@@ -482,6 +497,7 @@ pub struct FluxEngine {
   logger: Logger,
   stack_size: usize,
   memory_limit: Option<usize>,
+  heap_headroom: Option<usize>,
   interrupt: Option<Arc<AtomicBool>>,
   on_uncaught: Option<UncaughtHook>,
   busy: Option<Arc<AtomicBool>>,
@@ -498,6 +514,7 @@ impl FluxEngine {
       user_agent: None,
       stack_size: DEFAULT_JS_STACK_SIZE,
       memory_limit: None,
+      heap_headroom: None,
       isolate_resolver: None,
       #[cfg(feature = "wasm")]
       wasm: None,
@@ -644,13 +661,14 @@ impl FluxEngine {
       }
     };
 
-    let (runtime, context, pending, rejections) = plugins::init_context(
+    let (runtime, context, pending, rejections, heap) = plugins::init_context(
       self.setups,
       self.userdata,
       self.modules,
       self.logger,
       self.stack_size,
       self.memory_limit,
+      self.heap_headroom,
       self.interrupt,
       self.on_uncaught,
       shutdown_hooks.clone(),
@@ -681,6 +699,7 @@ impl FluxEngine {
       // `PendingOps::settled`) is woken from here, outside any pass over
       // the engine's tasks.
       pending.turn();
+      settle_heap(&runtime, &context, &heap).await;
       // Register for the release notification before re-checking the count:
       // Notify stores no permit, so a release landing between the check and
       // the await would otherwise be lost and park the loop for good.
@@ -744,6 +763,19 @@ async fn drain_job_queue(context: &rquickjs::AsyncContext) {
       }
     })
     .await;
+}
+
+/// What the last piece of work left to do for the heap: count a collection
+/// the engine ran in it, and set the engine's threshold where one of ours or
+/// a new headroom moved it. That needs the runtime's lock, which is held
+/// while JS runs.
+async fn settle_heap(runtime: &rquickjs::AsyncRuntime, context: &rquickjs::AsyncContext, heap: &Heap) {
+  if heap.collected() {
+    context.with(|ctx| heap.look(&ctx)).await;
+  }
+  if let Some(threshold) = heap.take_threshold() {
+    runtime.set_gc_threshold(threshold).await;
+  }
 }
 
 /// The microtask checkpoint: the job queue run dry, then the unhandled

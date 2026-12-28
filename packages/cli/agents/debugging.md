@@ -426,7 +426,12 @@ when exactly one client is connected.
   in force, with `source: "env"`);
   `frameWorkMeanMs` / `frameWorkMaxMs` are that work time over the last
   second (frame signal to swap call plus GPU time), what the hold's
-  step-down prediction reads; `videoLatched`, `videoSkipped` and
+  step-down prediction reads; `jsHeapBytes` is the JavaScript heap,
+  garbage included, and `gcCount`, `gcLastCause` (`rest`, `headroom`, `app`
+  or `engine`), `gcLastMs` and `gcMaxMs` the garbage collections of this
+  engine (each one pause of the JS thread; the engine's own have no
+  time) - one of cause `rest` cost no frame, so look at the others for a
+  hitch; `videoLatched`, `videoSkipped` and
   `videoLateLatches` are the texture video path's counters (frames the
   raster thread uploaded into a video texture, due frames it skipped
   because a newer one was due for the same present or the producer ran
@@ -678,15 +683,17 @@ when exactly one client is connected.
   (`"runtime"`, `"platform"`, `"app"` or `"env"`): `{ policies: {
   framePacing: { mode, source }, cadenceHold: { policy, hold, source },
   snapshotRasterBudget: { ms, source }, powerPreference: { mode,
-  placement, source }, touch: { tapSlop, panSlop,
+  placement, source }, garbageCollection: { atRest, headroom, source },
+  touch: { tapSlop, panSlop,
   doubleTapSlop, swipeMinDistance, swipeMinVelocity, source },
   textRendering: { coverage, gamma, contrast, darken, hint, source } } |
   null }`. JSON has no Infinity, so a snapshot raster budget of no budget
-  reads as the string `"Infinity"` here. `policies` is null until the
+  and a garbage-collection headroom of no bound read as the string
+  `"Infinity"` here. `policies` is null until the
   app's core reported (an app without core reports nothing). Read it when
   a frame feels wrong on one device class, or to confirm an app's
   `setFramePacing` / `setCadenceHold` / `setSnapshotRasterBudget` /
-  `setPowerPreference` landed.
+  `setPowerPreference` / `setGarbageCollection` landed.
 - `/wake` - POST `/wake?reason=<reason>&<key>=<value>...` delivers a wake
   the way the OS pokes an app while its window runs (MCP `send_wake`): the
   app's background entry (`solidrt.background`) runs in a JavaScript

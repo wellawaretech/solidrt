@@ -2,7 +2,8 @@
 
 Read this before overriding a runtime default, or reading which value is
 in force: frame pacing, the cadence hold, the snapshot raster budget, the
-power preference, the touch tuning, the text rendering.
+power preference, the garbage collection, the touch tuning, the text
+rendering.
 
 ```ts
 import { For, onSettled } from "solid-js"
@@ -12,6 +13,7 @@ import {
   cadenceHold, setCadenceHold, resetCadenceHold,
   snapshotRasterBudget, setSnapshotRasterBudget,
   powerPreference, setPowerPreference,
+  garbageCollection, setGarbageCollection,
   touch, setTouch,
   textRendering, setTextRendering,
 } from "@solidrt/core"
@@ -53,8 +55,8 @@ The rules every member keeps:
   screen detached) and ends with the app: a reload starts at the
   runtime's defaults, text rendering included.
 - The native members (frame pacing, the cadence hold, the snapshot raster
-  budget, the power preference) are applied by the runtime and come back over the bus: the
-  reader shows the new value after the next flush, not on the line after
+  budget, the power preference, the garbage collection) are applied by the
+  runtime and come back over the bus: the reader shows the new value after the next flush, not on the line after
   the setter. In an app test, `await app.settle()` between the setter and
   the read; never a sleep.
 - An env override (`SOLIDRT_FRAME_PACING`, `SOLIDRT_CADENCE_HOLD`,
@@ -71,7 +73,8 @@ forwarding to the member's reader, so it is reactive in a tracked scope:
 
 ```ts
 Object.keys(runtimePolicies)
-// ["framePacing", "cadenceHold", "snapshotRasterBudget", "powerPreference", "touch", "textRendering"]
+// ["framePacing", "cadenceHold", "snapshotRasterBudget", "powerPreference",
+//  "garbageCollection", "touch", "textRendering"]
 ```
 
 Every value has `source`. It is what a debug HUD, a settings screen and a
@@ -93,6 +96,7 @@ lands.
 | cadence hold | `cadenceHold(): { policy, hold, source }` | `setCadenceHold("off" \| "auto" \| n \| null)`, `resetCadenceHold()` | `"auto"` without a mouse, `"off"` with one (`env.inputDevices.mouse`) | runtime, app, env |
 | snapshot raster budget | `snapshotRasterBudget(): { ms, source }` | `setSnapshotRasterBudget(ms \| null)` | 4 ms (a constant) | runtime, app |
 | power preference | `powerPreference(): { mode, placement, source }` | `setPowerPreference("high-performance" \| "low-power" \| null)` | `"high-performance"` (a constant) | runtime, app, env |
+| garbage collection | `garbageCollection(): { atRest, headroom, source }` | `setGarbageCollection({ atRest?, headroom? } \| null)` | at rest, and after 32 MB of growth (constants) | runtime, app |
 | touch tuning | `touch(): TouchMetrics` | `setTouch(values \| null)` | the platform's values, else the runtime's constants | platform, runtime, app |
 | text rendering | `textRendering(): TextRenderingPolicy` | `setTextRendering(options \| null)` | light hinting and stem darkening below 2x, neither above (`displayScale()`) | runtime, app |
 
@@ -158,6 +162,49 @@ clock, an ambient screen); it can follow the app's phases. The name is the
 web's, where `powerPreference` chooses a GPU adapter; here it chooses CPU
 cores. Env override: `SOLIDRT_POWER_PREFERENCE` (`high-performance` or
 `low-power`).
+
+### Garbage collection
+
+When the runtime frees the objects that refer to each other and that
+nothing else refers to (a reactive scope with its effects, a node with its
+handlers). Everything else is freed the moment its last reference goes, so
+most code makes no such garbage; a list that mounts and drops rows does.
+A collection is ONE PAUSE of the JavaScript thread that cannot be split,
+and it lengthens with the objects the app holds: on a 2020 tablet 12 to
+23 ms with 29,000 objects, 51 to 62 ms with 65,000.
+
+- `atRest` (default `true`): collect while the app is at rest, when the
+  heap grew by a few MB. At rest is 200 ms in which nothing asks for a frame
+  and no finger or button is down, so the pause falls where no one sees it.
+- `headroom` (default 32 MB, in bytes): how far the heap may grow after a
+  collection before one runs between two frames, whatever the app does. It
+  bounds the memory of an app that never rests (an animation without an
+  end). A smaller one makes the pauses shorter and more frequent.
+  `Infinity` is no bound.
+
+The given fields go over the values in force; `null` hands both back.
+Negative, NaN or a non-number `headroom` throws, and so does an unknown
+field.
+
+A game that never rests takes both away and collects behind its loading
+screen:
+
+```ts
+import { collectGarbage } from "flux:process"
+setGarbageCollection({ atRest: false, headroom: Infinity })
+// at a level change:
+let { ms, freedBytes } = collectGarbage()
+```
+
+What happened is in `memoryUsage()` of `flux:process`: `heapUsed`, and
+`collections` with the count, the times and the last one's `cause`
+(`"rest"`, `"headroom"`, `"app"` or `"engine"`). `get_stats` has the same as
+`jsHeapBytes`, `gcCount`, `gcLastCause`, `gcLastMs` and `gcMaxMs`, and the
+stats overlay shows `HEAP` (MB) and `GC` (the count, the last time). An
+`"engine"` collection is the engine's own, inside an allocation: the last
+resort at twice the headroom, for one long piece of work. An isolate has no
+frames to wait for and always keeps the engine's own rule, as the
+background entry does.
 
 ### Touch tuning
 
@@ -239,8 +286,8 @@ Each keeps its own documented contract:
 
 A dev client reports `runtimePolicies` to the dev server:
 `GET /__control__/policies` and the MCP tool `get_policies` answer
-`{ policies: { framePacing, cadenceHold, snapshotRasterBudget, touch,
-textRendering } | null }`, each member as its reader returns it. JSON has
-no Infinity, so a budget of no budget reads as the string `"Infinity"`
-there. `policies` is null until the app's core reported. Read it when a
+`{ policies: { framePacing, cadenceHold, snapshotRasterBudget,
+powerPreference, garbageCollection, touch, textRendering } | null }`, each
+member as its reader returns it. JSON has no Infinity, so no budget and no
+headroom bound read as the string `"Infinity"` there. `policies` is null until the app's core reported. Read it when a
 frame feels wrong on one device class, or to confirm a setter landed.

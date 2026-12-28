@@ -5,7 +5,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::policy::{
-  parse_frame_pacing, Changed, Layered, PolicySource, PowerPreference, RuntimePolicies, SNAPSHOT_RASTER_BUDGET,
+  parse_frame_pacing, Changed, GarbageCollection, Layered, PolicySource, PowerPreference, RuntimePolicies,
+  DEFAULT_GARBAGE_COLLECTION, SNAPSHOT_RASTER_BUDGET,
 };
 use alloy::rendertree::PlatformContext;
 use alloy::{AlloyCommand, FramePacing};
@@ -200,4 +201,17 @@ fn a_queued_record_has_the_choice_made_since() {
   )));
   let lines = lines.lock().unwrap_or_else(PoisonError::into_inner).clone();
   assert_eq!(lines, vec!["low-power app".to_string()]);
+}
+
+#[test]
+fn the_garbage_collection_policy_is_the_apps_until_a_new_engine() {
+  let (mut p, _rx, _platform) = policies();
+  let app = GarbageCollection { at_rest: false, headroom: None };
+  assert_eq!(p.snapshot().garbage_collection, (DEFAULT_GARBAGE_COLLECTION, PolicySource::Runtime));
+  assert_eq!(p.set_garbage_collection_app(Some(app)), BOTH);
+  assert_eq!(p.garbage_collection(), app);
+  assert_eq!(app.headroom_bytes(), usize::MAX, "no bound");
+  assert_eq!(p.snapshot().garbage_collection, (app, PolicySource::App));
+  assert!(p.clear_app().any());
+  assert_eq!(p.garbage_collection(), DEFAULT_GARBAGE_COLLECTION);
 }

@@ -868,6 +868,7 @@ pub(super) async fn try_serve(
                         occlusion,
                         audio,
                         app,
+                        heap: Some(flux::heap::stats(&ctx)),
                       };
                       let _ = reply_tx.send(stats_reply(id, reply));
                     });
@@ -888,6 +889,7 @@ pub(super) async fn try_serve(
                       occlusion: None,
                       audio: None,
                       app: None,
+                      heap: None,
                     };
                     let _ = client.send(tokio_websockets::Message::text(stats_reply(id, reply))).await;
                   }

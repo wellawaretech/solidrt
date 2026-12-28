@@ -6,8 +6,8 @@ declare module "sol:app" {
    * Android the activity finishes). Prefer the @solidrt/core `exit`, which
    * runs `onQuit` first. In the background entry (`solidrt.background`)
    * it ends the run at once; `background`, `setCadenceHold`,
-   * `resetCadenceHold`, `setFramePacing`, `setSnapshotRasterBudget` and
-   * `setPowerPreference` do nothing there.
+   * `resetCadenceHold`, `setFramePacing`, `setSnapshotRasterBudget`,
+   * `setPowerPreference` and `setGarbageCollection` do nothing there.
    */
   export function exit(): void
   /**
@@ -78,12 +78,26 @@ declare module "sol:app" {
    */
   export function setPowerPreference(mode: "high-performance" | "low-power" | null): void
   /**
+   * When the runtime collects the app's garbage. `atRest`: while nothing
+   * demands a frame and nothing is pressed. `headroom`: bytes the
+   * JavaScript heap may grow after a collection before the next one runs,
+   * between two frames (zero or more; `Infinity` is no bound). The given
+   * fields go over the values in force; null hands both back to the
+   * runtime, whose default is `{ atRest: true, headroom: 33554432 }`
+   * (32 MB). Applies at once and ends with the app. Anything else throws a
+   * TypeError naming the accepted values. The policy in force comes back on
+   * the sticky "runtimePolicies" event. Prefer the @solidrt/core
+   * `setGarbageCollection`.
+   */
+  export function setGarbageCollection(options: { atRest?: boolean; headroom?: number } | null): void
+  /**
    * The native runtime policies in force and who chose each: the payload
    * of the sticky "runtimePolicies" bus event, emitted on every engine
    * build and re-sent whole on every change of a value in force, its
    * source or the placement. `source` is "runtime" (the runtime's default), "app" (the
    * setter above) or "env" (a `SOLIDRT_*` measurement override, which wins
-   * over the app). `snapshotRasterBudget.ms` is `Infinity` for no budget.
+   * over the app). `snapshotRasterBudget.ms` is `Infinity` for no budget,
+   * `garbageCollection.headroom` for no bound.
    * `powerPreference.placement` is where the frame threads run: "os" in
    * both modes on a device without fast cores to give, and while the OS
    * refuses them.
@@ -98,5 +112,6 @@ declare module "sol:app" {
       placement: "fastCores" | "os"
       source: "runtime" | "app" | "env"
     }
+    garbageCollection: { atRest: boolean; headroom: number; source: "runtime" | "app" }
   }
 }

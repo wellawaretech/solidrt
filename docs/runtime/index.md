@@ -139,7 +139,7 @@ serve({
 | `flux:discovery` | Announce a service on the local network, and find the services that are there. `Flux.availability("discovery")` tells if this device can do it. Refer to [Services on the local network](#services-on-the-local-network). |
 | `flux:sqlite` | SQLite. It runs on its own thread. |
 | `flux:subprocess` | Start and control processes. |
-| `flux:process` | Arguments, environment, platform, executable path, memory usage, signal handlers, a check if a process runs, and `exit`. |
+| `flux:process` | Arguments, environment, platform, executable path, memory usage, garbage collection, signal handlers, a check if a process runs, and `exit`. |
 | `flux:tty` | Read lines or key presses from the terminal, and set its raw mode. |
 | `flux:wasm` | Run WebAssembly modules. A build has one of two engines. wasmi is an interpreter, and it runs on all targets. On compute, it is 4x to 88x faster than JavaScript. wasmtime (the `wasm-native` feature) compiles a module to machine code. On compute, it is 18x to 960x faster than JavaScript. |
 | `flux:isolate` | Run a module on its own thread, and call it as an object. |

@@ -343,6 +343,8 @@ pub(crate) fn run_engine(
           set_frame_pacing: Box::new(|_| None),
           set_snapshot_raster_budget: Box::new(|_| None),
           set_power_preference: Box::new(|_| None),
+          garbage_collection: Box::new(|| crate::policy::DEFAULT_GARBAGE_COLLECTION),
+          set_garbage_collection: Box::new(|_| None),
         }),
       );
     })

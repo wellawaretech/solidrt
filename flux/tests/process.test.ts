@@ -2,10 +2,12 @@
 import { expect, test } from "flux:test"
 import {
   alive,
+  collectGarbage,
   descendants,
   execPath,
   ignoredAtStart,
   kill,
+  memoryUsage,
   on,
   once,
   pid,
@@ -16,6 +18,53 @@ import { command } from "flux:subprocess"
 test("alive sees its own process and not a free pid", () => {
   expect(alive(pid)).toBe(true)
   expect(alive(4294967294)).toBe(false)
+})
+
+// A buffer large enough to stand out in the heap's size.
+const LARGE_BYTES = 4 * 1024 * 1024
+// Bytes besides the buffer that may come or go meanwhile.
+const HEAP_NOISE_BYTES = 512 * 1024
+
+type Cycle = { self?: unknown; bytes?: ArrayBuffer }
+
+// A buffer in a cycle: once dropped, only a collection frees it.
+function makeCycle(): Cycle {
+  let cycle: Cycle = {}
+  cycle.self = cycle
+  cycle.bytes = new ArrayBuffer(LARGE_BYTES)
+  return cycle
+}
+
+test("collectGarbage frees a cycle, and memoryUsage follows it", () => {
+  collectGarbage()
+  let before = memoryUsage()
+  expect(before.rss).toBeGreaterThan(before.heapUsed)
+  let cycle: Cycle | undefined = makeCycle()
+  // Read with the cycle alive: a script's engine collects as it allocates.
+  let grown = memoryUsage()
+  cycle = undefined
+  expect(grown.heapUsed - before.heapUsed).toBeGreaterThanOrEqual(LARGE_BYTES)
+  let collection = collectGarbage()
+  expect(collection.cause).toBe("app")
+  expect(collection.ms!).toBeGreaterThan(0)
+  expect(collection.freedBytes!).toBeGreaterThanOrEqual(LARGE_BYTES)
+  let after = memoryUsage()
+  expect(after.heapUsed - before.heapUsed).toBeLessThan(HEAP_NOISE_BYTES)
+  expect(after.collections.count).toBeGreaterThan(before.collections.count)
+  expect(after.collections.last).toEqual(collection)
+  expect(after.collections.totalMs).toBeGreaterThan(before.collections.totalMs)
+  expect(after.collections.maxMs).toBeGreaterThanOrEqual(collection.ms!)
+})
+
+// More cycles than the engine lets a script pile up.
+const CYCLES_MAX = 100
+
+test("the engine's own collection is counted, with no time", () => {
+  collectGarbage()
+  let { count } = memoryUsage().collections
+  for (let i = 0; i < CYCLES_MAX && memoryUsage().collections.count === count; i++) makeCycle()
+  expect(memoryUsage().collections.count).toBe(count + 1)
+  expect(memoryUsage().collections.last).toEqual({ cause: "engine", ms: null, freedBytes: null })
 })
 
 // How long the test waits for a child's own child to show up.

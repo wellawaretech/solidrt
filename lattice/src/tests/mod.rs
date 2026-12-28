@@ -1,6 +1,7 @@
 #[cfg(feature = "go")]
 mod asset_fetch;
 mod cadence;
+mod collections;
 #[cfg(feature = "go")]
 mod connection;
 #[cfg(any(feature = "go", feature = "test"))]

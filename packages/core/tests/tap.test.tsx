@@ -165,7 +165,7 @@ test("the same button down again while held is a fresh press: a lost up's claim 
 // A synthetic event at (x, y); no ref is attached, so every position is
 // inside.
 let ev = (pointerId: number, x: number, y: number, button = 0): PointerEvent =>
-  ({ timeStamp: 0, predicted: false, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId, pointerType: "touch", button, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {} }) as PointerEvent
+  ({ timeStamp: 0, predicted: false, clientX: x, clientY: y, localX: x, localY: y, parentX: x, parentY: y, movementX: 0, movementY: 0, currentTarget: 1, target: 1, pointerId, pointerType: "touch", button, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() {}, getCoalescedEvents() { return this.predicted ? [] : [this] } }) as PointerEvent
 
 test("the arena relation: a refused claim, a pointer cancel, a pending double-tap, an unmount", async () => {
   let taps: string[] = []

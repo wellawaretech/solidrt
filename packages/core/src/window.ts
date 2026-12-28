@@ -8,7 +8,7 @@ import { platform } from "flux:process"
 import { openLink as nativeOpenLink, registerProtocolHandler as nativeRegisterProtocolHandler } from "flux:link"
 import type { BufferId, TextureId } from "flux:gpu"
 import { getEventHandler, focusedNode, setFocus, activateTextInput, setInterestRoot } from "./core"
-import type { BoxResizeEvent, ScrollOffset } from "./types"
+import type { BoxResizeEvent, PointerEvent, ScrollOffset } from "./types"
 import { scanForOrphans, getNodePath } from "./renderer"
 import { drainSlices, installSliceDriver, sliceStats } from "./slice"
 import { freshPress } from "./arena"
@@ -953,12 +953,28 @@ export function attachWindow(nodeId: number) {
       localY: (number | null)[]
       parentX: (number | null)[]
       parentY: (number | null)[]
+      // On a move that covers more positions than its own: the earlier
+      // ones, in the frames of the target at `index` of the path.
+      coalesced?: (index: number) => Partial<PointerEvent>[]
       [k: string]: any
+    }
+    // The web's list: a copy of the move for each position it covers, its
+    // own last. The movements add up to the move's. The copies are not
+    // dispatched, so their stopPropagation and preventDefault stop nothing.
+    let coalescedEvents = (e: PointerEvent, earlier: Partial<PointerEvent>[]): PointerEvent[] => {
+      let base: PointerEvent = { ...e, stopPropagation() {}, preventDefault() {}, getCoalescedEvents: () => [] }
+      let events = earlier.map(position => ({ ...base, ...position }))
+      for (let { movementX, movementY } of events) {
+        base.movementX -= movementX
+        base.movementY -= movementY
+      }
+      events.push(base)
+      return events
     }
     // Returns whether a handler called e.preventDefault(), for the one event
     // with a default (the pointer down's focus step below).
     let dispatchPath = (raw: RawPointer, handler: string, reverse: boolean): boolean => {
-      let { targets, localX, localY, parentX, parentY, ...e } = raw
+      let { targets, localX, localY, parentX, parentY, coalesced, ...e } = raw
       let stopped = false
       e.stopPropagation = () => {
         stopped = true
@@ -967,9 +983,11 @@ export function attachWindow(nodeId: number) {
       e.preventDefault = () => {
         prevented = true
       }
+      let i = 0
+      e.getCoalescedEvents = () => (handler === "onPointerMove" && !e.predicted ? coalescedEvents(e as PointerEvent, coalesced?.(i) ?? []) : [])
       let n = targets.length
       for (let k = 0; k < n; k++) {
-        let i = reverse ? n - 1 - k : k
+        i = reverse ? n - 1 - k : k
         e.currentTarget = targets[i]!
         e.localX = localX[i]!
         e.localY = localY[i]!

@@ -292,7 +292,9 @@ pub enum AlloyEvent {
   // same logical units as `x`/`y`); None for producers without one (touch,
   // synthetic input), whose movement is derived from positions instead.
   // The one move that does travel is the resampler's own: the flush ahead
-  // of an up, with `rel` the movement since the last dispatched move.
+  // of an up, with `rel` the movement since the last dispatched move and
+  // `coalesced` the positions it stands for (resample::Sample). A producer's
+  // own move is one position and lists none.
   PointerMove {
     pointer_id: u64,
     pointer_type: PointerType,
@@ -300,6 +302,7 @@ pub enum AlloyEvent {
     y: f32,
     rel: Option<(f32, f32)>,
     modifiers: Modifiers,
+    coalesced: Vec<crate::resample::Coalesced>,
   },
   PointerDown {
     pointer_id: u64,
@@ -561,7 +564,7 @@ impl From<PlatformEvent> for AlloyEvent {
         geometry(pixel_size, display_scale, safe_area).resize_event()
       }
       PlatformEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers } => {
-        AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers }
+        AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers, coalesced: Vec::new() }
       }
       PlatformEvent::PointerDown { pointer_id, pointer_type, button, x, y, modifiers } => {
         AlloyEvent::PointerDown { pointer_id, pointer_type, button, x, y, modifiers }

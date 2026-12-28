@@ -26,8 +26,9 @@ pub(crate) const STATS_WINDOW_DEFAULT_MS: f64 = 5000.0;
 /// (total - mounted: nodes unreachable from the root, i.e. leaked or
 /// intentionally kept detached); `raster` the live raster counters;
 /// `residency` the live residency gate figures; `app` the counters the app
-/// registered through `sol:dev` `registerStat`, read now. Without an
-/// engine the last four are simply absent.
+/// registered through `sol:dev` `registerStat`, read now; `heap` the JS
+/// heap. Without an
+/// engine the last five are simply absent.
 pub(crate) struct StatsQuery<'a> {
   pub(crate) snap: crate::stats::StatsSnapshot,
   pub(crate) time_ms: f64,
@@ -53,6 +54,8 @@ pub(crate) struct StatsQuery<'a> {
   /// The mixer's counters; None until the audio device has been opened.
   pub(crate) audio: Option<forge::audio::mixer::AudioStats>,
   pub(crate) app: Option<serde_json::Map<String, serde_json::Value>>,
+  /// The JS heap and its garbage collections (flux `heap::stats`).
+  pub(crate) heap: Option<flux::heap::HeapStats>,
 }
 
 pub(crate) fn round2_64(v: f64) -> f64 {
@@ -213,6 +216,18 @@ pub(crate) fn stats_data(r: StatsQuery<'_>) -> serde_json::Map<String, serde_jso
     // How far the mix runs ahead of the device: rendered audio waiting in
     // the device stream, in ms at the device rate.
     put("audioDeviceQueuedMs", round2_64(a.device_queued_frames as f64 * 1000.0 / a.device_rate.max(1) as f64).into());
+  }
+  // The engine's heap and the collections of its garbage since it started:
+  // how many, the last one's cause and time (null for the engine's own, which
+  // no one timed), and the longest.
+  if let Some(h) = r.heap {
+    put("jsHeapBytes", h.used_bytes.into());
+    put("gcCount", h.collections.into());
+    if let Some(last) = h.last {
+      put("gcLastCause", last.cause.name().into());
+      put("gcLastMs", last.measured.map(|m| round2_64(m.ms)).into());
+    }
+    put("gcMaxMs", round2_64(h.max_ms).into());
   }
   if let Some(app) = r.app {
     put("app", app.into());

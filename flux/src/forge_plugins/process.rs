@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
+use crate::heap::{self, Collection, CollectionCause};
 use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, emit_event, has_listeners, remove_listener};
 use crate::plugins::marshal::{define_element, define_field, or_null, whole_number, OptArg};
@@ -46,15 +47,39 @@ pub struct ProcessArgs(#[qjs(skip_trace)] pub Vec<String>);
 // flux:process also exposes the host OS and CPU architecture (platform/arch) and
 // current-process memory usage (Node/Bun parity):
 //
-//   import { platform, arch, memoryUsage } from "flux:process"
-//   memoryUsage() // { rss }  - resident set size in bytes
+//   import { platform, arch, memoryUsage, collectGarbage } from "flux:process"
+//   memoryUsage()    // { rss, heapUsed, collections }: the process's resident
+//                    // set and this engine's heap, in bytes, and what its
+//                    // garbage collections did (crate::heap)
+//   collectGarbage() // { cause: "app", ms, freedBytes }: collect now
 //
-// Node returns { rss, heapTotal, heapUsed, external, arrayBuffers }; we expose
-// rss for now (the headline figure). A companion cpuUsage() is deferred until we
-// settle on a portable user/system CPU-time split (getrusage / GetProcessTimes).
+// Node returns { rss, heapTotal, heapUsed, external, arrayBuffers }. A
+// companion cpuUsage() is deferred until we settle on a portable user/system
+// CPU-time split (getrusage / GetProcessTimes).
 fn memory_usage(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
-  let obj = Object::new(ctx)?;
+  let obj = Object::new(ctx.clone())?;
+  let heap = heap::stats(&ctx);
   define_field(&obj, "rss", rss() as f64)?;
+  define_field(&obj, "heapUsed", heap.used_bytes as f64)?;
+  let collections = Object::new(ctx.clone())?;
+  define_field(&collections, "count", heap.collections)?;
+  define_field(&collections, "totalMs", heap.total_ms)?;
+  define_field(&collections, "maxMs", heap.max_ms)?;
+  let last = heap.last.map(|last| collection_object(&ctx, last)).transpose()?;
+  define_field(&collections, "last", or_null(&ctx, last)?)?;
+  define_field(&obj, "collections", collections)?;
+  Ok(obj)
+}
+
+fn collect_garbage(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
+  collection_object(&ctx, heap::collect(&ctx, CollectionCause::App))
+}
+
+fn collection_object<'js>(ctx: &Ctx<'js>, collection: Collection) -> rquickjs::Result<Object<'js>> {
+  let obj = Object::new(ctx.clone())?;
+  define_field(&obj, "cause", collection.cause.name())?;
+  define_field(&obj, "ms", or_null(ctx, collection.measured.map(|m| m.ms))?)?;
+  define_field(&obj, "freedBytes", or_null(ctx, collection.measured.map(|m| m.freed_bytes as f64))?)?;
   Ok(obj)
 }
 
@@ -234,6 +259,7 @@ impl ModuleDef for ProcessModule {
     decl.declare("platform")?;
     decl.declare("arch")?;
     decl.declare("memoryUsage")?;
+    decl.declare("collectGarbage")?;
     decl.declare("pid")?;
     decl.declare("homedir")?;
     decl.declare("execPath")?;
@@ -261,6 +287,7 @@ impl ModuleDef for ProcessModule {
     exports.export("platform", platform())?;
     exports.export("arch", arch())?;
     exports.export("memoryUsage", Function::new(ctx.clone(), memory_usage)?)?;
+    exports.export("collectGarbage", Function::new(ctx.clone(), collect_garbage)?)?;
     exports.export("pid", pid())?;
     exports.export("homedir", Function::new(ctx.clone(), homedir_impl)?)?;
     exports.export("execPath", or_null(ctx, exec_path())?)?;

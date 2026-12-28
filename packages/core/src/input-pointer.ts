@@ -95,7 +95,7 @@ import type { Vec2 } from "./input-axes"
 import { chordName, eventModifiers, mostSpecific, parseModifiers } from "./input-chord"
 import type { Modified, Modifier } from "./input-chord"
 import { pointAt } from "./gesture"
-import { createVelocityTracker } from "./velocity"
+import { createVelocityTracker, pushMove } from "./velocity"
 import type { Velocity } from "./velocity"
 import { classifySwipe, SWIPE_DIRECTIONS } from "./swipe"
 import type { SwipeDirection } from "./swipe"
@@ -469,7 +469,7 @@ export function createPointerFeed(options: PointerFeedOptions = {}): PointerFeed
         transform.handlers.onPointerMove(e)
         hold.move(e)
         taps.move(e)
-        if (opening && opening.id === e.pointerId && !e.predicted) finger.push(e.clientX, e.clientY, e.timeStamp)
+        if (opening && opening.id === e.pointerId) pushMove(finger, e, "client")
       },
       onPointerUp(e) {
         if (downs.get(e.pointerId) !== (e.button ?? PRIMARY)) return

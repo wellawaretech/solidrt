@@ -143,3 +143,82 @@ async fn a_cut_run_with_a_pending_top_level_await_tears_down() {
   assert!(cut.is_err(), "the entry must still be awaiting when it is cut");
   assert!(!sink.captured().has_error());
 }
+
+// The headroom of the heap tests, and the garbage one turn of their script
+// leaves: a quarter of it.
+const HEADROOM: usize = 4 * 1024 * 1024;
+const TURN_BYTES: usize = HEADROOM / 4;
+
+fn heap_plugin(ctx: Ctx<'_>) {
+  let globals = ctx.globals();
+  let grown = Function::new(ctx.clone(), |ctx: Ctx<'_>| flux::heap::grown(&ctx) as f64).expect("create grown");
+  globals.set("grown", grown).expect("set grown");
+  let set_headroom =
+    Function::new(ctx.clone(), |ctx: Ctx<'_>, bytes: f64| flux::heap::set_headroom(&ctx, bytes as usize))
+      .expect("create setHeadroom");
+  globals.set("setHeadroom", set_headroom).expect("set setHeadroom");
+}
+
+// Runs `code` with `leave()`, which drops a cycle of TURN_BYTES, `turn()`,
+// which gives the engine's loop a turn, and the count of the collections.
+async fn run_heap(builder: flux::FluxEngineBuilder, code: &str) -> Vec<String> {
+  let sink = LogSink::new();
+  let engine = builder.logger(sink.logger()).plugin(heap_plugin).build();
+  let code = format!(
+    r#"import {{ memoryUsage, collectGarbage }} from "flux:process"
+    let count = () => memoryUsage().collections.count
+    let turn = () => new Promise(done => setTimeout(done, 1))
+    let leave = () => {{ let c = {{}}; c.self = c; c.bytes = new ArrayBuffer({TURN_BYTES}) }}
+    {code}"#
+  );
+  engine.eval_source(&code).await;
+  let captured = sink.captured();
+  assert!(!captured.has_error(), "{}", captured.errors());
+  captured.lines_at(LogLevel::Log).into_iter().map(str::to_string).collect()
+}
+
+// Six quarters of the headroom, each in a turn of its own.
+const GROW_PAST_THE_HEADROOM: &str = r#"
+  collectGarbage()
+  let before = count()
+  for (let i = 0; i < 6; i++) { leave(); await turn() }
+  console.log(count() - before)
+"#;
+
+#[tokio::test]
+async fn an_engine_with_a_headroom_leaves_the_collection_to_its_host() {
+  let code = format!("{GROW_PAST_THE_HEADROOM} console.log(grown() > {HEADROOM})");
+  assert_eq!(run_heap(FluxEngine::builder().heap_headroom(HEADROOM), &code).await, ["0", "true"]);
+}
+
+#[tokio::test]
+async fn an_engine_without_a_headroom_keeps_its_own_rule() {
+  let ran = run_heap(FluxEngine::builder(), GROW_PAST_THE_HEADROOM).await;
+  assert!(ran[0].parse::<u32>().expect("a count") > 0, "{ran:?}");
+}
+
+#[tokio::test]
+async fn a_memory_limit_keeps_the_engines_rule() {
+  // Far over the limit in total: each cycle is collected as the next comes.
+  let code = "for (let i = 0; i < 20; i++) { leave(); await turn() } console.log(count() > 0)";
+  let builder = FluxEngine::builder().heap_headroom(usize::MAX).memory_limit(2 * HEADROOM);
+  assert_eq!(run_heap(builder, code).await, ["true"]);
+}
+
+#[tokio::test]
+async fn a_host_that_never_collects_meets_the_engines_threshold() {
+  let code = "collectGarbage(); let before = count()
+    for (let i = 0; i < 12; i++) { leave(); await turn() }
+    console.log(count() - before, memoryUsage().collections.last.cause)";
+  assert_eq!(run_heap(FluxEngine::builder().heap_headroom(HEADROOM), code).await, ["1 engine"]);
+}
+
+#[tokio::test]
+async fn a_new_headroom_moves_the_engines_threshold() {
+  let code = format!(
+    "collectGarbage(); let before = count(); setHeadroom({TURN_BYTES}); await turn()
+    for (let i = 0; i < 6; i++) {{ leave(); await turn() }}
+    console.log(count() > before)"
+  );
+  assert_eq!(run_heap(FluxEngine::builder().heap_headroom(usize::MAX), &code).await, ["true"]);
+}

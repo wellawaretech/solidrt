@@ -1,6 +1,7 @@
 mod cadence;
 #[cfg(feature = "go")]
 mod clipboard;
+mod collections;
 mod entry;
 pub mod fonts;
 mod frame;
@@ -891,6 +892,7 @@ fn ui_thread(
       platform.clone(),
       resampler.clone(),
       input_state.clone(),
+      policies.clone(),
     );
 
     // Live input capture (see `--capture` in dev-server.ts): set from the
@@ -1365,7 +1367,10 @@ fn ui_thread(
         // Isolate modules are manifest assets under isolates/ (see
         // okf/done/isolates-and-ports.md), resolved through the assets mount.
         .isolate_resolver(flux::resolve_isolate_from_assets)
-        .busy_flag(ui_busy.clone());
+        .busy_flag(ui_busy.clone())
+        // An engine starts at the runtime's default: the app's choice was the
+        // last one's. The frame loop collects from here on (collections.rs).
+        .heap_headroom(policy::DEFAULT_GARBAGE_COLLECTION.headroom_bytes());
       let builder = match &fetch_cache_dir {
         Some(dir) => builder.cache_dir(dir.clone()),
         None => builder,
@@ -1482,6 +1487,8 @@ fn ui_thread(
         let policies_pacing = policies.clone();
         let policies_budget = policies.clone();
         let policies_power = policies.clone();
+        let policies_collection = policies.clone();
+        let policies_set_collection = policies.clone();
         let policies_reset = policies.clone();
         let own = own_scheme(storage_spec.app_id.as_deref(), display_name.as_deref());
         builder.plugin(move |ctx| {
@@ -1508,6 +1515,13 @@ fn ui_thread(
               set_power_preference: Box::new(move |preference| {
                 let mut policies = policies_power.lock().expect("runtime policies lock poisoned");
                 policies.set_power_preference_app(preference).any().then(|| policies.snapshot())
+              }),
+              garbage_collection: Box::new(move || {
+                policies_collection.lock().expect("runtime policies lock poisoned").garbage_collection()
+              }),
+              set_garbage_collection: Box::new(move |collection| {
+                let mut policies = policies_set_collection.lock().expect("runtime policies lock poisoned");
+                policies.set_garbage_collection_app(collection).any().then(|| policies.snapshot())
               }),
             }),
           );

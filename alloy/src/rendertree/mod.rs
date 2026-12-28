@@ -23,7 +23,7 @@ pub use kinds::{
 };
 pub use layout::{base_style, LayoutContext, LayoutData};
 pub use platform::{FontPayload, PlatformContext};
-pub use router::{InputEvent, PointerKey, PointerRouter, RoutedKind, RoutedPointer};
+pub use router::{CoalescedMove, InputEvent, PointerKey, PointerRouter, RoutedCoalesced, RoutedKind, RoutedPointer};
 pub use text::{
   FontStyle, FontWeight, OverflowWrap, RunOverrides, RunStyle, Span, Text, TextAlignment, TextAnchor, TextOutline,
   TextOverflow, TextRun, ATOM_CHAR,

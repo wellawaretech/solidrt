@@ -747,6 +747,7 @@ fn stats(ctx: Ctx<'_>, window_ms: Option<f64>, window_frames: Option<u32>) -> fl
     occlusion: atx.as_ref().map(|atx| atx.spatial().occlusion_stats()),
     audio: flux::gui::audio_stats(),
     app: Some(crate::plugins::dev::read_stats(&ctx)),
+    heap: Some(flux::heap::stats(&ctx)),
   });
   Ok(serde_json::Value::Object(data).to_string())
 }

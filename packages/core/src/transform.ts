@@ -175,16 +175,19 @@ export function createTransform(options: TransformOptions) {
   let spanRate = 0
   // Motion arrived this frame; measured and emitted at the terminator.
   let dirty = false
-  // A move of the current batch was predicted (see flush).
-  let predicted = false
+  // The velocity history's own view of the pointers, in the parent frame:
+  // where each was last reported (the measure follows predicted positions,
+  // the history does not), the positions this batch's moves stand for, and
+  // the focal point last recorded.
+  let reported = new Map<number, { x: number; y: number }>()
+  let batch: { id: number; x: number; y: number; at: number }[] = []
+  let focal: { x: number; y: number } | null = null
   // The anchor must be retaken at the terminator (activation and set-change
   // rebases): mid-batch the pointer map is mixed-age, so anchoring
   // immediately would bake a jolt into the next delta. A rebase frame
   // emits nothing.
   let rebase = false
-  // Parent-frame focal positions per delivering flush, for the lift's
-  // velocity; a rebase translates the history by the focal jump so a
-  // finger joining or leaving keeps it continuous.
+  // Parent-frame focal positions for the lift's velocity (see record).
   let tracker = createVelocityTracker()
 
   // Centroids in all three frames, the span in window pixels (it feeds the
@@ -224,6 +227,44 @@ export function createTransform(options: TransformOptions) {
     return { cx, cy, px, py, lx, ly, span, angle }
   }
 
+  let forget = () => {
+    reported.clear()
+    batch = []
+    focal = null
+    tracker.reset()
+  }
+
+  let reportedFocal = () => {
+    let x = 0
+    let y = 0
+    for (let p of reported.values()) {
+      x += p.x
+      y += p.y
+    }
+    return { x: x / reported.size, y: y / reported.size }
+  }
+
+  // Record the batch: the focal point at every time one of the pointers was
+  // reported. A finger that joined or left since the last one moves the
+  // focal point without a motion, so the history moves along first and
+  // stays continuous. Pointers reported at one instant are one sample (the
+  // tracker keeps the later, with all of them moved).
+  let record = () => {
+    if (reported.size > 0) {
+      let start = reportedFocal()
+      if (focal) tracker.shift(start.x - focal.x, start.y - focal.y)
+      focal = start
+    }
+    batch.sort((a, b) => a.at - b.at)
+    for (let { id, x, y, at } of batch) {
+      if (!reported.has(id)) continue
+      reported.set(id, { x, y })
+      focal = reportedFocal()
+      tracker.push(focal.x, focal.y, at)
+    }
+    batch = []
+  }
+
   let reset = () => {
     if (active) for (let id of pointers.keys()) arena.release(id, owner)
     pointers.clear()
@@ -232,7 +273,7 @@ export function createTransform(options: TransformOptions) {
     pinch = false
     dirty = false
     rebase = false
-    tracker.reset()
+    forget()
   }
   let cancel = () => {
     let started = active
@@ -242,24 +283,17 @@ export function createTransform(options: TransformOptions) {
   let owner: ArenaOwner = { cancel }
 
   // The per-frame measure point: runs at the pointerFrame terminator, when
-  // every tracked pointer's move of the batch has dispatched: the
-  // terminator's timeStamp (the latest of theirs) is the time of what is
-  // measured here.
-  let flush = (frame: { timeStamp: number }) => {
-    // The measure follows a predicted position; the velocity history takes
-    // real ones only.
-    let real = !predicted
-    predicted = false
+  // every tracked pointer's move of the batch has dispatched.
+  let flush = () => {
+    // While armed too: what the fingers did before the slop is part of the
+    // motion a quick flick is read from.
+    record()
     if (!active) return
     if (rebase) {
       // Anchor from same-age positions; emits nothing - an activation or
       // set change must not produce a jump delta. Motion that arrived in
-      // the same batch folds into the anchor (and into the velocity
-      // history's shift, one frame the fit never sees).
-      let prev = ref
+      // the same batch folds into the anchor.
       ref = measure()
-      if (prev) tracker.shift(ref.px - prev.px, ref.py - prev.py)
-      if (real) tracker.push(ref.px, ref.py, frame.timeStamp)
       spanBase = ref.span
       smoothSpan = ref.span
       rebase = false
@@ -269,7 +303,6 @@ export function createTransform(options: TransformOptions) {
     if (!dirty || !ref) return
     dirty = false
     let m = measure()
-    if (real) tracker.push(m.px, m.py, frame.timeStamp)
     let prevSpan = smoothSpan
     smoothSpan += (m.span - smoothSpan) * SPAN_SMOOTH
     spanRate += (Math.abs(smoothSpan - prevSpan) - spanRate) * QUIET_SMOOTH
@@ -318,18 +351,22 @@ export function createTransform(options: TransformOptions) {
         // the arena refuses (resolved elsewhere) the finger stays out.
         if (!arena.steal(e.pointerId, owner)) return
         pointers.set(e.pointerId, landed)
+        reported.set(e.pointerId, { x: landed.px, y: landed.py })
         rebase = true
         return
       }
       if (pointers.size === 0) pointerType = e.pointerType
       pointers.set(e.pointerId, landed)
+      reported.set(e.pointerId, { x: landed.px, y: landed.py })
       ref = measure()
     },
     onPointerMove: (e: PointerEvent) => {
       let last = pointers.get(e.pointerId)
       if (!last || !ref) return
       pointers.set(e.pointerId, moved(e, last))
-      if (e.predicted) predicted = true
+      for (let p of e.getCoalescedEvents()) {
+        if (p.parentX !== null && p.parentY !== null) batch.push({ id: e.pointerId, x: p.parentX, y: p.parentY, at: p.timeStamp })
+      }
       if (!active) {
         // Arming runs per event: the slop test tolerates a mixed-age
         // measure (8px against <=1 frame of staleness), and the arena
@@ -351,6 +388,7 @@ export function createTransform(options: TransformOptions) {
           // The gesture belongs elsewhere; hand back what we took and disarm.
           for (let id of taken) arena.release(id, owner)
           pointers.clear()
+          forget()
           ref = null
           return
         }
@@ -360,7 +398,6 @@ export function createTransform(options: TransformOptions) {
         pinch = Math.abs(m.span - ref.span) >= threshold
         spanRate = pinch ? 1 : 0
         rebase = true
-        tracker.reset()
         options.onTransformStart?.()
         return
       }
@@ -371,6 +408,7 @@ export function createTransform(options: TransformOptions) {
       if (active) {
         arena.release(e.pointerId, owner)
         pointers.delete(e.pointerId)
+        reported.delete(e.pointerId)
         if (pointers.size === 0) {
           // The lift's own position is not measured (no terminator
           // follows it); the fit over the delivered frames is the speed.
@@ -380,7 +418,7 @@ export function createTransform(options: TransformOptions) {
           pinch = false
           dirty = false
           rebase = false
-          tracker.reset()
+          forget()
           options.onTransformEnd?.(velocity)
         } else {
           rebase = true
@@ -390,6 +428,7 @@ export function createTransform(options: TransformOptions) {
         return
       }
       pointers.delete(e.pointerId)
+      reported.delete(e.pointerId)
       ref = pointers.size > 0 ? measure() : null
     },
     onPointerCancel: (e: PointerEvent) => {
@@ -401,6 +440,7 @@ export function createTransform(options: TransformOptions) {
         return
       }
       pointers.delete(e.pointerId)
+      reported.delete(e.pointerId)
       ref = pointers.size > 0 ? measure() : null
     },
   }

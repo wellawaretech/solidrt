@@ -301,6 +301,16 @@ fn transition_reason(node: &str) -> String {
   format!("a transition on {node}")
 }
 
+/// Whether the app wants another frame, as of now: `demand` has a reason.
+pub fn demanded(ctx: &Ctx<'_>) -> bool {
+  tree::try_state(ctx).is_some_and(|s| requested(&s) || gpu::capture_pending(ctx) || gpu::jobs_ready(ctx))
+}
+
+/// The request latch of the platform.
+fn requested(s: &tree::RenderTreeInner) -> bool {
+  s.gui.platform.frame_request_handle().load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Why the app wants another frame, as of now: empty when it wants none.
 /// A frame is wanted while the request latch is set, a capture waits for
 /// its paint or an async GPU job's result for its delivery. The entries name the standing reasons the last frame found (a
@@ -315,7 +325,7 @@ pub fn demand(ctx: &Ctx<'_>) -> Vec<String> {
   };
   let capture = gpu::capture_pending(ctx);
   let gpu_job = gpu::jobs_ready(ctx);
-  let requested = s.gui.platform.frame_request_handle().load(std::sync::atomic::Ordering::Relaxed);
+  let requested = requested(&s);
   if !requested && !capture && !gpu_job {
     return Vec::new();
   }
