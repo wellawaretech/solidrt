@@ -749,24 +749,35 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     }
   }
 
+  /** The target of an instant scroll that has reached it. */
+  let targetInPlace = (): Target | undefined => {
+    if (target?.behavior !== "instant" || target.asked.length === 0) return undefined
+    return along(untrack(scroll.offset)) === goalOf(target) ? target : undefined
+  }
+
   /** Runs a change of the sizes in the table, and has what is on the screen
-   * stay there, the anchor in its place, or go on to the target. Answers
-   * whether the offset had to move for the anchor. */
+   * stay there: the target in its place, the anchor without one. A target that
+   * is still to be reached is aimed at again. Answers whether the offset had to
+   * move for what stays. */
   let stayWhile = (change: () => void): boolean => {
     let to: number | undefined
     writeOffset(() => {
       let { table, lead } = inUse!
+      let goal = targetInPlace()
       let offset = along(untrack(scroll.position))
-      let anchor = anchorRow(table, lead, offset, inTree.values(), inWindow)
-      let place = () => (anchor < 0 ? 0 : startOf(inUse!, anchor))
+      let anchor = goal ? -1 : anchorRow(table, lead, offset, inTree.values(), inWindow)
+      let place = () => (goal ? goalOf(goal) : anchor < 0 ? 0 : startOf(inUse!, anchor))
       let was = place()
       change()
       let shift = place() - was
       if (shift !== 0) {
+        if (goal) goal.asked.push(place())
         scroll.shiftBy(offsetOf(shift))
         to = along(untrack(scroll.position))
       }
-      aim()
+      // A scroll is held to the range of this layout, which does not have the
+      // spacers that come of the sizes. A shift is not.
+      if (!goal) aim()
     })
     if (to === undefined) return false
     moveTo(to)

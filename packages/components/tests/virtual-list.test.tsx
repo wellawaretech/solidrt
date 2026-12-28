@@ -30,6 +30,16 @@ const GAP = 0.5
 
 // Rows of 30 to 89 px, 59.5 in the mean.
 let actual = (i: number) => 30 + ((i * 37) % 60)
+/** Numbers from 0 to 1, the same ones for a seed. */
+function random(seed: number) {
+  let a = seed
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), a | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
 let numbers = (count: number, from = 0) => Array.from({ length: count }, (_, i) => from + i)
 
 /** What a test reads of a list: its handles, and the painted rows. */
@@ -1033,6 +1043,52 @@ test("small rows where big ones were guessed: no frame of a glide back shows a h
     for (let pass = 0; pass < 3; pass++) {
       probe.scroll.scrollBy({ y: -distance })
       await steps(app, probe, 45)
+    }
+  }
+})
+
+for (let overscan of [0, 250]) {
+  test(`scrollToIndex over rows that were guessed far too big, overscan ${overscan}: the row is there`, async (app) => {
+    let size = (item: number) => [400, 150, 40, 12, 4][Math.floor((item % 30) / 6)]!
+    let probe = await mountList(app, {
+      items: () => numbers(3000),
+      size,
+      estimatedItemSize: 2000,
+      overscan,
+    })
+    for (let row = 200; row < 3000; row += 97) {
+      probe.list.scrollToIndex(row, { align: "end", behavior: "instant" })
+      await app.settle()
+      let end = getBoundingBox(probe.nodes.get(row) ?? { id: -1 })
+      expect({ row, end: Math.round((end?.y ?? NaN) + size(row)) }).toEqual({ row, end: VIEW })
+    }
+  })
+}
+
+test("without an overscan, the rows of a glide back move together whatever they measure", async (app) => {
+  // What this list measures in the last round of a frame, 600 px back.
+  let r = random(6)
+  let sizes = numbers(6000).map(() => {
+    let kind = r()
+    if (kind < 0.1) return 0
+    if (kind < 0.5) return 10 + Math.floor(r() * 30)
+    if (kind < 0.8) return 40 + Math.floor(r() * 160)
+    if (kind < 0.9) return 300 + Math.floor(r() * 600)
+    return 20 + Math.floor(r() * 140)
+  })
+  let known = { offset: 0, sizes: new Map(sizes.entries()) }
+  let list = { items: () => numbers(6000), size: (item: number) => sizes[item]!, overscan: 0 }
+  let probes = await mountLists(app, [{ ...list, initialState: known }, list])
+  for (let { list } of probes) list.scrollToIndex(5900, { align: "start", behavior: "instant" })
+  await app.settle()
+  for (let { scroll } of probes) scroll.scrollBy({ y: -600 })
+  for (let f = 0; f < 40; f++) {
+    await app.frame()
+    let [there, here] = probes.map((probe) => frameOf(app, probe).rows)
+    for (let [item, { at, size }] of here!) {
+      if (at + size <= 0 || at >= VIEW || !there!.has(item)) continue
+      let off = Math.abs(at - there!.get(item)!.at)
+      if (off > GAP) expect({ f, item, off }).toBe("in place")
     }
   }
 })
