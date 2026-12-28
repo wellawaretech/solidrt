@@ -52,6 +52,14 @@ swipes for each recording, the clock and the painted offset taken in each frame.
 - The same was read before for a text append: the work took about 2.5 times
   longer in short, sparse frames, which ran on the small cores, than in long ones
   (text-append-relayout, Findings, "Core and clock").
+- The Pixel 7 shows it too
+  ([cadence-hold-capacity](../notes/cadence-hold-capacity.md)): at hold 1 the UI
+  thread was on a mid or big core in 26 of 40 samples, at hold 3 on a little one
+  in 31 of 40. A hold makes the threads look lighter, so it moves them to slower
+  cores. The little cores there have 158 of 1,024 of the capacity, 572 on the
+  SM-T500.
+- A comparison of two builds on such a device can be off: the build with the
+  shorter frames may run on slower cores (seen in text-append-relayout).
 
 ## Open points
 
