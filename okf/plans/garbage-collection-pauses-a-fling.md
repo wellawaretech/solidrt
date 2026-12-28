@@ -206,14 +206,31 @@ One implementer, one item. No new dependency.
 | Tablet | The maintainer flings the list for 40 s | 2 min |
 | Desktop | The allocator: JS benchmarks before and after | none |
 
+## Readings of the finished build
+
+An SM-T500 tablet, release, the list of 10,000 messages, 2026-12-28. "Before" is
+the build without this change.
+
+| Reading | Before | After |
+|---|---|---|
+| 18 flings in series of three: collections in motion | 6, each a gap of 80 to 99 ms | 0; the heap is collected between the series |
+| Flings that kept their distance | 18 of 18 | 18 of 18 |
+| JS stopped for 20 to 100 ms, 20 or 50 ms after the finger is down | see "The lost fling" above | 12 of 12 flings of 2305 to 2386 px; without a stop 2358 and 2371 px |
+| Most positions in one move after such a stop | 1 | 12 |
+| An endless animation and 48 flings | not read | 2 collections, 177 and 183 ms, at 44 to 46 MB |
+| One frame every 100 ms, with garbage | not read | none while it ran, one at rest after it, 29 ms |
+| JS of a frame in a slow drag, median of 12 | 1.3 ms | 1.4 ms, inside the spread of one build (1.2 to 1.6 ms) |
+
+Gaps of 41 to 58 ms in motion are left in both builds. No collection is in them.
+
 ## Open points
 
 None. By the maintainer, 2026-12-28:
 
 - The default headroom is 32 MB, and the app can set it. That is about 19 flings
-  of the list without 200 ms of rest between them, and then one pause of about 170
-  ms. With 16 MB it is about 100 ms after 10 flings. Both times are interpolated
-  from the readings above, not read.
+  of the list without 200 ms of rest between them, and then one pause: 177 and
+  183 ms in the finished build. With 16 MB it is about 100 ms after 10 flings,
+  which is interpolated from the readings above, not read.
 - `collectGarbage` and the counts are in `flux:process`, where `memoryUsage` is,
   because isolates need them too. The policy is in core, with the others.
 - Fable reviews the code.

@@ -57,7 +57,9 @@ const VELOCITY_MIN_STEP_MS = 1
 // Under the 4.2 ms of a 240 Hz touch panel.
 const VELOCITY_KEEP_STEP_MS = 4
 // Ring capacity: the window at VELOCITY_KEEP_STEP_MS, and room for the
-// second sample of a position that repeats.
+// second sample of a position that repeats. A mouse that reports each pixel
+// more than once keeps both samples of every pixel, so a fast one fits a
+// shorter window: 16 ms at 2000 px/s, which still reads its speed.
 const VELOCITY_SAMPLES = 32
 /** Release speeds under this (px/s, Flutter's kMinFlingVelocity) are not a
  * fling: a recognizer delivers zero for them, so a finger that slowed to a
