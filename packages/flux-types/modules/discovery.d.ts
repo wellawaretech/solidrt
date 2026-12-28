@@ -32,8 +32,10 @@ declare module "flux:discovery" {
     port: number
     /**
      * The name that a person reads, 1 to 63 bytes. Default: the name of the
-     * device. The OS changes a name that is taken (see
-     * {@link Advertisement.name}).
+     * device. The OS changes a name that is taken, and Windows cannot
+     * announce every name: `-` takes the place of `.`, and a name with a
+     * character that is not ASCII is in lower case. Read
+     * {@link Advertisement.name}.
      */
     name?: string
     /**

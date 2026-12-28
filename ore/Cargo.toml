@@ -161,7 +161,7 @@ windows-registry = "=0.101.0"
 # file (src/file_private.rs, `Win32_Security_Authorization`). The crash line (src/crash.rs):
 # the last-chance exception filter, the faulting module's name, and a raw
 # stderr write.
-windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time"] }
 
 # localtime_r for the local zone's offset (src/timezone.rs), the call
 # QuickJS-ng's Date makes; killpg for a child's process group

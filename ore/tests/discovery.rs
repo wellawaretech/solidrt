@@ -1,8 +1,8 @@
 //! Service discovery against the service of the OS, on the network this
-//! machine is on (Linux: Avahi). It fails where that service does not run:
-//! a skipped test would hide a broken arm. Each test has a service type of
-//! its own, so runs side by side do not meet.
-#![cfg(target_os = "linux")]
+//! machine is on (Linux: Avahi, Windows: its DNS Client). It fails where
+//! that service does not run: a skipped test would hide a broken arm. Each
+//! test has a service type of its own, so runs side by side do not meet.
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use std::future::Future;
 use std::process::{Command, Stdio};
@@ -82,8 +82,12 @@ fn a_service_is_found_whole_and_lost_when_it_closes() {
     let browser = browse(&session, &service_type).await;
     assert_eq!(availability::of(Facility::Discovery), Availability::Available);
     let mut events = browser.events();
-    let advertisement = advertise(&session, offer(&service_type, Some("A game: 5 \u{e9}."), PORT)).await;
-    let service = found(&mut events, "A game: 5 \u{e9}.").await;
+    let wanted = "A game: 1.5 \u{c9}.";
+    // Windows cannot announce a dot, nor an upper case past ASCII.
+    let name = if cfg!(windows) { "a game: 1-5 \u{e9}-".to_string() } else { wanted.to_string() };
+    let advertisement = advertise(&session, offer(&service_type, Some(wanted), PORT)).await;
+    assert_eq!(advertisement.name(), name);
+    let service = found(&mut events, &name).await;
     assert_eq!(service.service_type, service_type);
     assert_eq!(service.port, PORT);
     assert!(service.host.ends_with(".local"), "{}", service.host);

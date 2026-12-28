@@ -928,6 +928,8 @@ let advertisement = await advertise({ type: "_mygame._tcp", port, txt: { level: 
 ```
 
 - Without `name`, the service has the name of the device.
+- Windows cannot announce each name. It changes a `.` to a `-`. It changes a
+  name with a character that is not ASCII to lower case.
 - When a different service has the name, the platform changes the name of
   your service. Read `advertisement.name` to get the name that it has. The
   name can also change later: `advertisement.onRename(callback)` tells you.
