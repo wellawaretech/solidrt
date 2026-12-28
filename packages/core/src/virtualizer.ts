@@ -76,8 +76,8 @@ export type VirtualizerOptions = {
   count: () => number
   /** The identity of a row, the index by default: what its size and its nodes
    * stay with when the data changes. Read for every row each time that what
-   * `count` reads changes, and not tracked itself. Give each row a key of its
-   * own; rows that share one are told apart by their order. */
+   * `count` reads or a size option changes, and not tracked itself. Give each
+   * row a key of its own; rows that share one are told apart by their order. */
   key?: (index: number) => unknown
   /** Default "vertical". */
   axis?: "vertical" | "horizontal"
@@ -471,7 +471,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     let gap = (index: number) => (index === start ? sizeBefore(table, start) : 0)
     for (let i = start; i < from; i++) enter(i, gap(i), kept, came)
     let first = came.length
-    for (let [k, row] of kept.entries()) row.move(from + k, gap(from + k))
+    kept.forEach((row, k) => row.move(from + k, gap(from + k)))
     for (let i = to; i < end; i++) enter(i, 0, kept, came)
     return came.slice(0, first).concat(kept, came.slice(first))
   }
@@ -616,7 +616,9 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       for (let row of was?.rows ?? []) row.on = -1
       for (let row of now.rows) row.on = row.at
       // The ones that went, and those that were made and never came.
-      for (let [key, { on }] of byKey) if (on < 0) byKey.delete(key)
+      byKey.forEach(({ on }, key) => {
+        if (on < 0) byKey.delete(key)
+      })
     }
     // Made ahead of a measurement: the space of the rows that are not mounted
     // is counted again.

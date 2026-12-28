@@ -506,7 +506,7 @@ When you take `itemSize` away, the list measures the rows from then on. The firs
 
 A moving list mounts one row in a frame at each end, while half of the overscan is there. When less is there, it mounts all rows that are necessary. The list mounts the other rows 200 ms after the movement stops.
 
-After a jump, the list mounts rows for the estimate and measures them. When they are smaller than the estimate, it mounts more rows in the same frame. The number of layout steps in a frame has a limit. A blank band can show for one frame when the rows of each step are much smaller than the rows of the step before. With the default overscan this is unusual. With `overscan={0}` it can occur, because there are no rows in reserve.
+After a jump, the list mounts rows for the estimate and measures them. When they are smaller than the estimate, it mounts more rows in the same frame. The number of layout steps in a frame has a limit. A blank band can show for one frame when these three conditions are true: the overscan is 20 px or less, one frame scrolls by more than the overscan, and the new rows in each step are much smaller than the rows of the step before. Use the default overscan to prevent this.
 
 **Handles and state.**
 

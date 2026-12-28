@@ -1837,6 +1837,7 @@ for (let far of [false, true]) {
     setGrown(top)
     await app.settle()
     expect(list.rowBox(top).size).toBe(actual(top) + 30)
+    expect(mounted.filter((item) => item === LATE).length).toBe(1)
     let { start } = list.visible()
     let at = far ? undefined : placeOf(probe, start)
     open()
