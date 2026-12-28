@@ -760,9 +760,11 @@ pub(super) async fn try_serve(
                         let started = std::time::Instant::now();
                         let cap = crate::settle::Cap::Wall(wall);
                         let until = if frames { crate::settle::Until::Rest } else { crate::settle::Until::Work };
-                        let left = match crate::settle::settle(&task_ctx, until, cap, None).await {
+                        let outcome = crate::settle::settle(&task_ctx, until, cap, None).await;
+                        let stalled = matches!(outcome, Err(crate::settle::Stopped::Stalled(_)));
+                        let left = match outcome {
                           Ok(()) => None,
-                          Err(crate::settle::Stopped::Cap(left)) => Some(left),
+                          Err(crate::settle::Stopped::Cap(left) | crate::settle::Stopped::Stalled(left)) => Some(left),
                           // Neither wait reads a condition of its own.
                           Err(crate::settle::Stopped::Read) => Some(crate::settle::Unsettled::read(&task_ctx)),
                         };
@@ -781,6 +783,9 @@ pub(super) async fn try_serve(
                             "demand": left.as_ref().map(|left| left.demand.clone()).unwrap_or_default(),
                             "timerDue": left.as_ref().is_some_and(|left| left.timer_due),
                             "idleDue": left.as_ref().is_some_and(|left| left.idle_due),
+                            "stalled": stalled,
+                            "rasterQueue": left.as_ref().map_or(0, |left| left.raster_queue),
+                            "orderSortsPending": left.as_ref().map_or(0, |left| left.sort_queue),
                           },
                         })
                         .to_string();

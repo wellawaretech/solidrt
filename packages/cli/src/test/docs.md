@@ -336,6 +336,10 @@ animation that repeats, or a video that plays. For such an app, `settle()`
 fails after 5000 ms of app time. `app.settle({ maxMs })` sets a different
 limit. The error names what still demanded frames.
 
+`settle()` also waits until the renderer has drawn all frames. This wait has no
+limit while the renderer makes progress. If the renderer makes no progress for
+5 seconds, `settle()` fails.
+
 ### Links, debug commands and gamepads
 
 - `app.link(link)` sends a link to the app, as the OS does.

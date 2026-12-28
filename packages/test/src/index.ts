@@ -593,7 +593,8 @@ export interface TestApp {
    *
    * Throws once `maxMs` of app time (default 5000) have passed without
    * rest, naming what is left: a frame callback that never stops, a looping
-   * animation, a playing video.
+   * animation, a playing video. Frames still being drawn are waited for as
+   * long as the renderer gets on, and throw when it stands still for 5 s.
    *
    * With `frames: false` the wait is for the app's work alone, whatever
    * animates: it ends when nothing is in flight and a frame has run after

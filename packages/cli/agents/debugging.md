@@ -754,7 +754,7 @@ when exactly one client is connected.
   key.
 - `/settle` (`?max=<ms>`, default 5000, at most 30000) - waits until the
   app is at rest and says whether it got there: `{ settled, waitedMs,
-  demand, inFlight, timerDue, idleDue }`. At rest means nothing the app
+  demand, inFlight, timerDue, idleDue, rasterQueue, orderSortsPending, stalled }`. At rest means nothing the app
   started is in flight (a fetch, a file or body read, a query, an isolate
   call or a step of its stream), no timer is due, no idle callback waits for its idle period and no
   frame is demanded. Call it after `/input`, `/debug`,
@@ -764,7 +764,10 @@ when exactly one client is connected.
   under window > column", the node placed under its ancestors so it can be
   found in an outline,
   "a playing video", "requestAnimationFrame", "a write to the tree or to a
-  texture"), `inFlight` counts the work per kind (`{ "fetch": 1 }`). An
+  texture"), `inFlight` counts the work per kind (`{ "fetch": 1 }`),
+  `rasterQueue` counts the frames and uploads that are not drawn yet and
+  `orderSortsPending` the instance sorts. `stalled` is true when the wait
+  ended before the cap because the thread behind them stood still for 5 s. An
   app that animates by itself never settles; freeze it with `/clock`
   instead, or, when something loads behind the animation (a spinner over
   a model load), `?frames=0` waits for the app's work alone: nothing in

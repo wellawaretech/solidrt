@@ -162,7 +162,8 @@ reads the end state. What stands is not waited for: a server, an open
 socket, a timer due later (`advance` reaches it). An app that never rests
 (an `onFrame` loop, a looping animation, a playing video) fails the settle
 after 5000 ms of app time, naming what still wanted frames; `settle({
-maxMs })` sets another cap. Do not settle an app that animates by itself;
+maxMs })` sets another cap. Frames still being drawn are waited for as long
+as the renderer gets on; one that stands still for 5 s fails the settle. Do not settle an app that animates by itself;
 step it with `frame`, or wait for what you are after:
 
 - `settle({ frames: false })` waits for the app's work alone, whatever

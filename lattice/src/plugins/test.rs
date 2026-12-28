@@ -406,13 +406,14 @@ fn debug<'js>(ctx: Ctx<'js>, name: String, args: Option<String>, max_ms: f64) ->
         crate::settle::settle(&task_ctx, Until::Holds(&read), Cap::AppTime { max_ms, now_ms: &now_ms }, Some(&step))
           .await;
       if let Err(stopped) = waited {
-        let doing = match stopped {
-          Stopped::Cap(left) => left.describe(),
+        let doing = match &stopped {
+          Stopped::Cap(left) | Stopped::Stalled(left) => left.describe(),
           // The read above cannot fail.
           Stopped::Read => String::new(),
         };
         let message = format!(
-          "sol:test debug: command '{name}' returned a Promise that did not settle within {max_ms} ms of app time ({})",
+          "sol:test debug: command '{name}' returned a Promise that did not settle {} ({})",
+          stopped.bound(max_ms),
           if doing.is_empty() { "the app is at rest".to_string() } else { doing }
         );
         let rejected =
@@ -566,11 +567,12 @@ fn settle<'js>(ctx: Ctx<'js>, max_ms: f64, frames: bool) -> flux::rquickjs::Resu
     let outcome = crate::settle::settle(&task_ctx, until, Cap::AppTime { max_ms, now_ms: &now_ms }, Some(&step)).await;
     let settled = match outcome {
       Ok(()) => resolve.call::<_, ()>(()),
-      Err(Stopped::Cap(left)) => {
+      Err(ref stopped @ (Stopped::Cap(ref left) | Stopped::Stalled(ref left))) => {
+        let bound = stopped.bound(max_ms);
         let message = if frames {
-          format!("settle: the app did not come to rest within {max_ms} ms of app time: {}", left.describe())
+          format!("settle: the app did not come to rest {bound}: {}", left.describe())
         } else {
-          format!("settle: the app's work did not finish within {max_ms} ms of app time: {}", left.describe_work())
+          format!("settle: the app's work did not finish {bound}: {}", left.describe_work())
         };
         Exception::from_message(task_ctx.clone(), &message).and_then(|error| reject.call::<_, ()>((error,)))
       }
@@ -616,10 +618,11 @@ fn until<'js>(ctx: Ctx<'js>, holds: Function<'js>, max_ms: f64) -> flux::rquickj
         .await;
     let settled = match outcome {
       Ok(()) => resolve.call::<_, ()>(()),
-      Err(Stopped::Cap(left)) => {
+      Err(ref stopped @ (Stopped::Cap(ref left) | Stopped::Stalled(ref left))) => {
         let doing = left.describe();
         let message = format!(
-          "until: the condition did not hold within {max_ms} ms of app time ({})",
+          "until: the condition did not hold {} ({})",
+          stopped.bound(max_ms),
           if doing.is_empty() { "the app is at rest".to_string() } else { doing }
         );
         Exception::from_message(task_ctx.clone(), &message).and_then(|error| reject.call::<_, ()>((error,)))

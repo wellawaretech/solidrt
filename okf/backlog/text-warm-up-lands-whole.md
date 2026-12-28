@@ -56,13 +56,6 @@ Found by the review of this item (2026-12-25), each read in the code:
   lands reads `take_text_atlas_moved` right after, in the same
   `apply_content_changes`, and re-records at once. The latch then brings
   one more frame, a present of the same picture.
-- **The `/settle` reply cannot say that a thread kept it.** `Unsettled`
-  holds `raster_queue`, `sort_queue` and `sort_running`, and `describe()`
-  names them for a test. The reply built in lattice/src/go/connection.rs
-  sends only `demand`, `inFlight`, `timerDue` and `idleDue`: a settle that
-  stopped on a thread answers `settled: false` with no reason. With the
-  glyph worker in the wait, a large warm-up on a slow device reaches that
-  answer.
 - `flux:font` lands a request whole (its jobs wait in `Landing` until the
   last is done, flux/src/alloy_plugins/font.rs), but each cell goes in
   with `insert`, and `FontHandle::land` counts a move per insert. It is
@@ -135,15 +128,17 @@ latch, the wake and the counters settle reads.
   `describe()` and `describe_work()` name both states. `queued_cells`
   goes; the lib tests read the counters. Warm jobs still do not hold the
   engine: windowless runs, `inFlight` and the engine's exit are unchanged.
-- **The drain is bounded by progress, not by a total.** `DRAIN_MAX`
-  becomes the longest the drain waits while no thread makes progress
-  (renamed for that, same 5 s): the deadline starts again whenever
-  `raster_queue`, `sort_running` or `warm_running` went down. One rule for
-  the three threads. A caller's wall cap (`/settle?max=`) still bounds the
-  whole wait.
-- **The `/settle` reply says which thread kept it.** It gains
-  `rasterQueue`, `orderSortsPending` and `textWarmsPending` (the names
-  `/stats` uses for the first two; 0 when settled). `/stats` gains
+- **The drain is bounded by progress, not by a total.** Built for the
+  raster and the sort thread on 2026-12-28 (`Drain` and `STALL_MAX` in
+  lattice/src/settle.rs), because an app test that steps hundreds of frames
+  ahead of a software renderer failed on the old total. A queue counts as
+  getting on when it is shorter than it has been in this drain, not than at
+  the last read: a display's frames feed it meanwhile. This item adds
+  `warm_running` to the same rule. A caller's wall cap (`/settle?max=`)
+  still bounds the whole wait.
+- **The `/settle` reply says which thread kept it.** `rasterQueue` and
+  `orderSortsPending` are there since 2026-12-28 (the names `/stats` uses;
+  0 when settled), and `stalled`. This item adds `textWarmsPending`. `/stats` gains
   `textWarmsPending` beside `orderSortsPending`. The MCP `settle` tool's
   description (packages/cli/src/mcp/main.ts) names them.
 - **The pixel-snap test counts over a settled style.** It calls
@@ -163,8 +158,9 @@ latch, the wake and the counters settle reads.
     font reset.
   - app: `settle` after a `warmText` leaves `textWarmsPending` at 0; the
     pop test as above, 30 of 30 on a debug client.
-  - lattice: the drain outlives `DRAIN_MAX` while a count keeps going
-    down, and stops after it when none does.
+  - lattice: the drain outlives `STALL_MAX` while `warm_running` keeps
+    going down, and stops after it when it does not (as the raster and sort
+    cases in lattice/src/tests/settle.rs).
 - A release measurement before and after (a bulk path): a full type-scale
   warm-up on a slow device, its frames, its moves and its uploads.
 - Docs: the `/settle` paragraph in packages/cli/agents/debugging.md (the

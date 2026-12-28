@@ -101,7 +101,8 @@ moves it. Thus, a test gives the same result each time.
 
 Use `settle` after each step that loads or animates. An app that always
 animates never comes to rest: `settle` fails after 5 seconds of app time. For
-such an app, use `advance`.
+such an app, use `advance`. `settle` also waits until all frames are drawn. It
+fails if the renderer makes no progress for 5 seconds.
 
 ## Replace the network
 

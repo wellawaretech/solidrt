@@ -22,6 +22,8 @@ mod proxy;
 mod quit_deadline;
 #[cfg(feature = "go")]
 mod render_writer;
+#[cfg(any(feature = "go", feature = "test"))]
+mod settle;
 mod storage;
 #[cfg(feature = "go")]
 mod store;

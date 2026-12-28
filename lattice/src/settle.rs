@@ -21,7 +21,7 @@
 // The loop waits for the first and the last two and runs a frame for the
 // other two, until all five hold at once: settling work can start more,
 // and a frame can start work. The two threads are waited out on the wall,
-// never with frames: a frame passes app time (the cap) and costs the
+// for as long as one of them gets on (`STALL_MAX`), and never with frames: a frame passes app time (the cap) and costs the
 // threads the cores they sort and draw on. It owns no frame source: a
 // stepped host passes the step that asks for one, a client on a display
 // passes nothing and the display's frames come by themselves.
@@ -51,16 +51,20 @@ pub(crate) const DEFAULT_MAX_MS: f64 = 5000.0;
 /// How often the raster and sort queues are re-read while they are all
 /// that is left to drain: neither thread signals a waiter on this side,
 /// and a headless frame or a re-sort runs in a few milliseconds.
-const DRAIN_POLL: Duration = Duration::from_millis(1);
+pub(crate) const DRAIN_POLL: Duration = Duration::from_millis(1);
 
-/// The longest a settle on an app-time cap waits for the raster and sort
-/// threads to drain, on the wall: app time does not pass while nothing
-/// runs a frame, so this bounds a thread that never answers (a lost GPU).
-const DRAIN_MAX: Duration = Duration::from_secs(5);
+/// The longest a drain waits with neither thread getting on, on the wall:
+/// app time does not pass while nothing runs a frame, so this ends the wait
+/// for a thread that never answers (a lost GPU). A thread that gets on is
+/// waited for however long its queue takes: a test can step hundreds of
+/// frames ahead of a software renderer. What bounds the whole of that is the
+/// wall cap where there is one, and else the host's own cap: on a test file,
+/// or on the settle before a render.
+pub(crate) const STALL_MAX: Duration = Duration::from_secs(5);
 
 /// What ends a settle (the top of this file).
 pub(crate) enum Until<'a> {
-  /// The app at rest: all four conditions.
+  /// The app at rest: all five conditions.
   Rest,
   /// Its work done, whatever animates: nothing in flight, the raster thread
   /// drained, and one frame run after the last landing in which nothing
@@ -76,8 +80,70 @@ pub(crate) enum Until<'a> {
 pub(crate) enum Stopped {
   /// The cap passed; what was left.
   Cap(Unsettled),
+  /// The raster or the sort thread stood still for `STALL_MAX`; what was
+  /// left.
+  Stalled(Unsettled),
   /// The `Holds` read failed.
   Read,
+}
+
+impl Stopped {
+  /// The bound that ended a settle on `max_ms` of app time, as a sentence
+  /// part: "within 5000 ms of app time".
+  pub(crate) fn bound(&self, max_ms: f64) -> String {
+    match self {
+      Stopped::Stalled(_) => format!("before a thread stood still for {} s", STALL_MAX.as_secs()),
+      Stopped::Cap(_) | Stopped::Read => format!("within {max_ms} ms of app time"),
+    }
+  }
+}
+
+/// One wait for the raster and sort threads to drain: how long to sleep
+/// until the next read of their queues, or why to give up.
+pub(crate) struct Drain {
+  // The shortest each queue has been. Only a shorter one counts as getting
+  // on: a display's frames feed the queue while it drains.
+  raster: usize,
+  sort: usize,
+  since: Instant,
+}
+
+/// Why a drain was given up.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DrainEnd {
+  /// The wall cap of the settle passed.
+  Cap,
+  /// Neither thread got on for `STALL_MAX`.
+  Stalled,
+}
+
+impl Drain {
+  pub(crate) fn new(raster: usize, sort: usize, now: Instant) -> Self {
+    Self { raster, sort, since: now }
+  }
+
+  /// The queues as read at `now`, with `wall_left` of a wall cap.
+  pub(crate) fn wait(
+    &mut self,
+    raster: usize,
+    sort: usize,
+    now: Instant,
+    wall_left: Option<Duration>,
+  ) -> Result<Duration, DrainEnd> {
+    if raster < self.raster || sort < self.sort {
+      self.raster = self.raster.min(raster);
+      self.sort = self.sort.min(sort);
+      self.since = now;
+    }
+    if wall_left.is_some_and(|left| left.is_zero()) {
+      return Err(DrainEnd::Cap);
+    }
+    let left = STALL_MAX.saturating_sub(now.duration_since(self.since));
+    if left.is_zero() {
+      return Err(DrainEnd::Stalled);
+    }
+    Ok(DRAIN_POLL.min(left).min(wall_left.unwrap_or(left)))
+  }
 }
 
 /// What bounds a settle.
@@ -239,7 +305,8 @@ pub(crate) fn next_frame(ctx: &Ctx<'_>) -> oneshot::Receiver<()> {
 }
 
 /// Wait until `until` holds for the app of `ctx` (see the top of this
-/// file), or until `cap` has passed: then what is left is the error.
+/// file), or until `cap` has passed or a thread stands still: then what is
+/// left is the error.
 /// `step` asks for the next frame on a host that steps; a host whose
 /// frames come by themselves passes None. Runs in a task of the engine
 /// (`ctx.spawn`).
@@ -287,16 +354,13 @@ pub(crate) async fn settle(
       Until::Rest => state.threads_only(),
       Until::Work | Until::Holds(_) => state.threads_busy_idle(),
     };
-    let drain_started = Instant::now();
+    let mut drain = Drain::new(state.raster_queue, state.sort_running, Instant::now());
     while draining(&state) {
-      let left = match wall_left(&cap) {
-        Some(left) => left.min(DRAIN_MAX.saturating_sub(drain_started.elapsed())),
-        None => DRAIN_MAX.saturating_sub(drain_started.elapsed()),
-      };
-      if left.is_zero() {
-        return Err(Stopped::Cap(state));
+      match drain.wait(state.raster_queue, state.sort_running, Instant::now(), wall_left(&cap)) {
+        Ok(pause) => tokio::time::sleep(pause).await,
+        Err(DrainEnd::Cap) => return Err(Stopped::Cap(state)),
+        Err(DrainEnd::Stalled) => return Err(Stopped::Stalled(state)),
       }
-      tokio::time::sleep(DRAIN_POLL.min(left)).await;
       state = Unsettled::read(ctx);
     }
     let done = match &until {

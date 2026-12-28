@@ -287,8 +287,8 @@ async fn settle_first(ctx: &Ctx<'_>, stepper: &Stepper) -> Result<(), String> {
       log::info!("[sol] the app came to rest after {} ms of app time", stepper.time_ms());
       Ok(())
     }
-    Ok(Err(settle::Stopped::Cap(left))) => {
-      Err(format!("the app did not come to rest within {} ms of app time: {}", settle::DEFAULT_MAX_MS, left.describe()))
+    Ok(Err(ref stopped @ (settle::Stopped::Cap(ref left) | settle::Stopped::Stalled(ref left)))) => {
+      Err(format!("the app did not come to rest {}: {}", stopped.bound(settle::DEFAULT_MAX_MS), left.describe()))
     }
     // A rest wait reads no condition of its own.
     Ok(Err(settle::Stopped::Read)) => Err("the rest wait failed its read".to_string()),
