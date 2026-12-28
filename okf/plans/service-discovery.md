@@ -88,13 +88,15 @@ Avahi is a separate daemon.
 
 Run on 2026-12-28 with a small program per platform: Windows 11 (the `Dns*`
 calls), an Android 12 tablet (`NsdManager`) and Linux (Avahi), on one
-network. The iOS and macOS rows come from Apple's TN3179, not from a run.
+network. macOS 27 and the iOS 27 simulator (`dns_sd`) ran on a Mac on
+another network, so they are not tested against the other three.
 
 | Question | Answer |
 |---|---|
-| Does each platform see the services of the other two, with port, address and TXT? | Yes. |
+| Do Windows, Android and Linux each see the services of the other two, with port, address and TXT? | Yes. |
+| macOS and the iOS simulator | Advertise, browse, resolve and lost work, also after the advertising process was killed. The Mac resolved services of other devices on its network. The simulator uses the Mac's own service. |
 | Is a lost service reported? | Yes. All three report a clean stop. Linux also saw the service go after its process was killed, on each of the three. Windows reports it as a PTR record with TTL 0, not as an event of its own. |
-| Name conflict | The OS renames, each in its own style: `Same(1)`, `Same (2)`, `Same #2`. |
+| Name conflict | A second name comes out, in the style of the platform: `Same(1)` on Windows, `Same (2)` on Android and macOS, `Same #2` on Linux. On Linux Avahi only reports the collision, and the client asks for the next name and registers again. |
 | Is the name final after registration? | No. A service that held a name was renamed 5 s later, when another host took the name. |
 | Windows: stop after a rename | `DnsServiceDeRegister` with the name that was asked for fails (9701). It needs the instance from the callback. |
 | Windows: events | Raw record batches, many times over for one service. We must keep the state and derive the events. |
@@ -102,6 +104,8 @@ network. The iOS and macOS rows come from Apple's TN3179, not from a run.
 | Android: threads and repeats | Callbacks arrive on a thread of `NsdManager`, and one service can be found twice. |
 | Android: MulticastLock | Not needed with `NsdManager`. |
 | A TXT key without a value | Not portable. Android sends it as an empty value and reads both as null. |
+| macOS: events | One found or lost per interface, the loopback included, and addresses per interface: one service came as three. A link-local address has its zone. |
+| macOS: threads | Everything arrives on the dispatch queue we give, one call for each address, with a "more coming" flag. |
 | Listing all service types | Android gives the type cut in the wrong place, and iOS needs the multicast entitlement. |
 | Reverse lookup, address to name | `NsdManager` has no call for it. |
 
@@ -170,6 +174,17 @@ did not show it again.
    carries the project's name. The player lists what it finds, in
    JavaScript, on every platform. `go/discover.rs`, `mdns-sd`, and
    `discover`, `canDiscover` and `searching` in `sol:dev` go.
+
+## Not tested
+
+- macOS or iOS against another platform. That needs a Mac on the same
+  network as the other machines.
+- The local network permission of macOS and iOS: a program started over ssh
+  is exempt, and the simulator showed no question. The prompt, the answer
+  "no" and a type that `NSBonjourServices` does not name need an app on a
+  real device with somebody at its screen. Until then the Apple arm maps
+  the documented errors, and this stays on the list of
+  [ios-target](../backlog/ios-target.md).
 
 ## Known limits, for the docs
 
