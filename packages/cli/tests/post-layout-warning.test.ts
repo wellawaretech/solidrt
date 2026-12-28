@@ -29,11 +29,15 @@ test("a height that grows in every round", async (app) => {
 `
 
 test("a layout that never settles is logged once, not once a frame", async () => {
-  await withToolProject("post-layout-warning", { "tests/loop.test.tsx": NEVER_SETTLES }, async (project) => {
-    let run = await sol(project, ["test", join("tests", "loop.test.tsx")])
-    appTestPassed(run)
-    let output = `${run.stdout}${run.stderr}`
-    if (output.includes(NO_CLIENT)) return
-    expect(output.split(WARNING).length - 1).toBe(1)
-  })
+  await withToolProject(
+    "post-layout-warning",
+    { "tests/loop.test.tsx": NEVER_SETTLES },
+    async (project) => {
+      let run = await sol(project, ["test", join("tests", "loop.test.tsx")])
+      appTestPassed(run)
+      let output = `${run.stdout}${run.stderr}`
+      if (output.includes(NO_CLIENT)) return
+      expect(output.split(WARNING).length - 1).toBe(1)
+    },
+  )
 })
