@@ -8,10 +8,11 @@
 //! `Conn` / `Listener` / `Udp` in the host's stream / async-iterable types, and
 //! encodes results back to JS.
 //!
-//! Why this exists: it gives the app a cross-platform LAN-discovery floor with no
-//! external binary (`nmap` / `ip`) — a TCP connect-scan for host/port liveness, a
-//! UDP multicast socket for peer beacons, and interface enumeration for subnet
-//! detection. The raw-socket ceiling (no unprivileged ICMP / ARP) is the same as
+//! Why this exists: it gives the app a cross-platform way to look at a network
+//! with no external binary (`nmap` / `ip`) - a TCP connect-scan for host/port
+//! liveness, a UDP multicast socket for peer beacons, and interface enumeration
+//! for subnet detection. To announce and find services an app uses
+//! `flux:discovery`. The raw-socket ceiling (no unprivileged ICMP / ARP) is the same as
 //! Node and Bun; this is ordinary userland sockets.
 //!
 //! Reads are pull-based (`Conn::readable` is a `ByteStream` that advances as it

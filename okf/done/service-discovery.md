@@ -53,7 +53,7 @@ not what DNS-SD calls resolve.
 The tests do not see any of this: `flux/tests/mdns.test.ts` asserts that a
 browse gives an array, and `forge/src/tests/mdns.rs` correlates one complete
 reply. The network tests are not registered on macOS
-([ci-macos-15-runner](../done/ci-macos-15-runner.md)).
+([ci-macos-15-runner](ci-macos-15-runner.md)).
 
 ### Discover (`lattice/src/go/discover.rs`)
 
@@ -182,9 +182,10 @@ did not show it again.
    `solidrt.discovery: ["_mygame._tcp"]`. The way to the engine is the way of
    `uses`: `PROJECT_KEYS` and both manifest writers, `Manifest.discovery`,
    the payload and the go store, and a call into flux beside
-   `exclude_capability`. An isolate gets the list of its parent. In a project without the key the facility is
-   excluded, as with `"notify": false`: it reads "unavailable" and a call
-   rejects with `NotSupportedError`. A type that is not in the list rejects
+   `exclude_capability`. An isolate gets the list of its parent. In a
+   project without the key the facility is excluded, as with
+   `"notify": false`: it reads "unavailable" and a call rejects with
+   `NotSupportedError`. A type that is not in the list rejects
    the same way and the message names the key. A file with no project has no
    check. `sol pack` and `sol run --ios` write the types to
    `NSBonjourServices`. The key with `"internet": false` is a config error.
@@ -194,7 +195,7 @@ did not show it again.
    and starts Avahi, pinned and in `TOOLCHAIN.md`, and its test fails, not
    skips, when Avahi is absent. The other arms run on a device.
 9. **The dev server advertises `_solidrt._tcp` with `--lan` only.** TXT
-   carries the project's name and the computer's name. The p2p ticket stays
+   carries the project's name; the service is named after the computer. The p2p ticket stays
    out: whoever holds it can connect. It prints the name it has, and
    `--no-discovery` turns it off. Where discovery is unavailable the server
    runs on and prints one line. `go/discover.rs`, `mdns-sd`, and
@@ -235,7 +236,7 @@ is no other. No usable record means not shown. A name that starts to show is
 | Arm | Seen and gone | Record, and where a change comes from |
 |---|---|---|
 | Linux | `ServiceBrowser` | a `ServiceResolver` that stays open; its failure is "record gone" |
-| Windows | the PTR records of the browse batches, TTL 0 is gone | the SRV, TXT and address records of the same batches; `DnsServiceResolve` only for what a batch lacks |
+| Windows | the PTR records of the browse batches, TTL 0 is gone | a standing query for the TXT record, and `DnsServiceResolve` for host, port and interface (see Findings) |
 | Apple | `DNSServiceBrowse` | `DNSServiceResolve` and `DNSServiceGetAddrInfo` that stay open |
 | Android 34 and later | `discoverServices` | `registerServiceInfoCallback` |
 | Android before 34 | `discoverServices` | `resolveService` again every 15 s for each service that is shown, and at each repeated "found" |
@@ -271,11 +272,15 @@ port of the old owner for 12 s, until the name was gone.
 
 ## Not tested
 
-- A change on purpose (another port, another TXT) on Windows, Android and
-  Apple, and the owner of an address in a Windows batch. Both are probed
-  before those arms are written.
 - macOS or iOS against another platform. That needs a Mac on the same
   network as the other machines.
+- Android 14 and later against another machine: those versions ran in an
+  emulator only, which has a network of its own.
+- A restart of mDNSResponder itself. The lost connection was forced from our
+  side.
+- The CI jobs on GitHub's machines. The Avahi script ran in a container with
+  Ubuntu 24.04; whether multicast works on the hosted Windows and macOS
+  runners shows with the first run.
 - The local network permission of macOS and iOS: a program started over ssh
   is exempt, and the simulator showed no question. The prompt, the answer
   "no" and a type that `NSBonjourServices` does not name need an app on a
@@ -353,3 +358,60 @@ macOS was seen (two services on one Mac, with different ports), but its
 output was not kept, so it is run again with the Apple arm.
 
 ## Findings
+
+What the build showed that the plan did not know. Each one was seen on a
+machine, not only read.
+
+**Windows**
+
+- A dot in a service name splits the name into DNS labels, on the wire, so
+  other platforms do not find the service. A name we advertise gets `-` for
+  each dot. The dotted names of others are found and shown as they are.
+- A name with a letter outside ASCII comes back in lower case. The arm
+  lowers it before it registers, so `Advertisement.name` is the name that
+  others see.
+- `DnsServiceResolve` cuts an attribute at its second `=`. The attributes
+  come from a standing query (`DnsStartMulticastQuery`) instead, which also
+  reports a change at once. The resolve gives host, port and interface only.
+- Our service keeps its name when another host claims it later. The other
+  platforms rename.
+- A registration that is still probing is stopped with
+  `DnsServiceRegisterCancel`; a deregistration needs an instance that is
+  built again with the name of now.
+
+**Android**
+
+- Before API 34 a resolve of a service that is gone never answers, and the
+  next one fails for as long. Resolves run on an `NsdManager` of their own
+  that is replaced after the timeout.
+- A silent name is asked again less often each time, so a network full of
+  stale names does not hold up the live ones.
+- Android 12 reports a rename late: after it said that the first name was
+  registered.
+- `NsdServiceInfo.getHostname` exists from API 36 only; the call ended the
+  app on Android 15. `Service.host` is therefore `string | null`, and null before Android 16.
+- A service is shown only once its attributes are known, so nobody sees one
+  with an empty `txt` that fills later.
+
+**macOS and iOS**
+
+- On a conflict the registration answers with the asked name first, and the
+  new name follows after about 4 s, through `onRename`. A name that another
+  host claims later is renamed the same way.
+- When the connection to mDNSResponder ends, the arm registers and browses
+  again after 1 s: lost at once, found again, and no loop ends.
+
+**The dev server and the player**
+
+- The name of the service is the computer's name on every platform, so the
+  plan's second attribute with the computer's name said the same thing twice.
+  Only `project` is left.
+- The player is a project with a manifest when it is served, so it declares
+  `_solidrt._tcp` in its package.json as any app does.
+- `--no-discovery` is an error without `--lan`: there is nothing to turn off.
+
+**Tested.** The same integration test (`ore/tests/discovery.rs`) passes on
+Linux, Windows 11 and macOS, and its steps in a small app on Android 12 and
+in an Android 15 emulator. On the desktop the real player listed a real
+server, dropped it when the server stopped, listed it again after the
+restart, and a press connected.

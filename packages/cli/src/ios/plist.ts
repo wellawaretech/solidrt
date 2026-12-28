@@ -1,7 +1,7 @@
 // The pure half of the iOS bundles (bundle.ts): who the Player is, what an
 // executable was built for, the Player's Info.plist template filled in, and
 // a packed app's Info.plist (its id and version rules, the keys its `uses`
-// need, the property list it is written as). No imports, so the tests run
+// and its service types need, the property list it is written as). No imports, so the tests run
 // it on flux.
 
 // A published release's version; a checkout's git describe, and the 0.0.0
@@ -116,6 +116,8 @@ export type AppInfo = {
   platform: string
   /** The `uses` names the app declares. */
   uses: string[]
+  /** The service types the app declares (`solidrt.discovery`). */
+  discovery: string[]
   /** Keys the asset catalog adds (actool's partial Info.plist: the icon). */
   extra: { [key: string]: PlistValue }
 }
@@ -162,5 +164,9 @@ export function appInfo(app: AppInfo): { [key: string]: PlistValue } {
     let usage = USAGE_DESCRIPTIONS[name]
     if (usage) info[usage.key] = `${app.displayName} uses ${usage.what}.`
   }
+  // iOS answers a browse or an announcement of a type that is not in this
+  // list with an error. The purpose string it shows with it is the one of
+  // `internet`, which an app with a type has (lib/discovery.ts).
+  if (app.discovery.length > 0) info.NSBonjourServices = app.discovery
   return { ...info, ...app.extra }
 }

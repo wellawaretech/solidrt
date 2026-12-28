@@ -428,18 +428,13 @@ dependency.
 - `cfg(vpx)` and `cfg(wasm_native)`: build facts that `forge/build.rs`
   emits (where libvpx links, which wasm engine links).
 
-lattice has two files and three lines. They are host concerns (how an
+lattice has one file and three lines. They are host concerns (how an
 app is hosted on a platform), which is lattice's by placement question 5:
 
 - `android.rs`, the whole file: the Android host entry (`main` for the
   activity, `windowless` for the receiver, the three windowless natives
   that reach lattice's own wake registry). Its declaration in `lib.rs`
   is the one gated line of the crate's modules.
-- `go/discover.rs`, the whole file: the dev client's mDNS discovery.
-  `mdns-sd` is not built for Android (receiving multicast there needs a
-  `WifiManager.MulticastLock`), so the gate is a dependency's, and the
-  file holds the answer for Android beside it. It goes with
-  okf/plans/service-discovery.md.
 - `lib.rs`, the quit path (`if cfg!(target_os = "android")`): the
   activity finishes by `SDL_main` returning, a desktop process exits.
 - `entry.rs`, the one line in `android_entry!`: a runtime's cdylib

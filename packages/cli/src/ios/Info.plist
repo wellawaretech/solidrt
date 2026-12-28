@@ -53,6 +53,11 @@
   <!-- The dev server is on the local network, over plain ws and http. -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>Player connects to the SolidRT dev server on your local network.</string>
+  <!-- The type the dev server announces itself with, for the Player's list. -->
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_solidrt._tcp</string>
+  </array>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

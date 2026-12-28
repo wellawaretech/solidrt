@@ -248,7 +248,7 @@ Checked 2026-08-25; each is its own small item and useful on its own:
 
 # Deliberately not in scope
 
-- mDNS: [service-discovery](../plans/service-discovery.md). Port-less servers make the
+- mDNS: [service-discovery](service-discovery.md). Port-less servers make the
   ticket/QR story more important, not less.
 
 # Related

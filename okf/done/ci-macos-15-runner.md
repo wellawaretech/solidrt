@@ -57,5 +57,5 @@ build first runs on `macos-15` at the next release.
 carry the Local Network keys. When macOS bundling arrives, an app that
 uses `flux:mdns` needs `NSLocalNetworkUsageDescription`, and
 `NSBonjourServices` for the service types it browses.
-[service-discovery](../plans/service-discovery.md) is the other open mDNS
+[service-discovery](service-discovery.md) is the other open mDNS
 item.

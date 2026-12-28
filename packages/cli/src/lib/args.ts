@@ -44,6 +44,7 @@ const OPTIONS = {
     project: { type: "boolean", default: false },
     lan: { type: "boolean", default: false },
     "lan-control": { type: "boolean", default: false },
+    "no-discovery": { type: "boolean", default: false },
     folder: { type: "boolean", default: false },
     app: { type: "boolean", default: false },
     apk: { type: "boolean", default: false },
@@ -349,5 +350,9 @@ export function validateArgs() {
   // --lan-control opens the control API to the network --lan lets in.
   if (values["lan-control"] && !(serves && values.lan)) {
     usage("sol <run|server|demo> --lan --lan-control  (--lan-control needs --lan)")
+  }
+  // --no-discovery keeps the server --lan opens out of the Player's list.
+  if (values["no-discovery"] && !(serves && values.lan)) {
+    usage("sol <run|server|demo> --lan --no-discovery  (--no-discovery needs --lan)")
   }
 }

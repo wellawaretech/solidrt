@@ -39,7 +39,7 @@ export let serverAddress = address
 export let isTunneled = tunneled
 export let recentAddresses = recents
 export let isConnected = () => state() === "connected"
-export let isBusy = () => state() === "searching" || state() === "connecting"
+export let isBusy = () => state() === "connecting"
 export let isIdle = () => state() === "idle"
 
 // Dial an address (host:port or p2p ticket), tolerating a scheme/trailing slash.

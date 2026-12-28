@@ -57,7 +57,6 @@ pub mod isolate;
 #[cfg(feature = "ktx2")]
 pub mod ktx2;
 pub mod logger;
-pub mod mdns;
 pub mod mime;
 pub mod multipart;
 pub mod net;

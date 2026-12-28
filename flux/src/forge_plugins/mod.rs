@@ -7,7 +7,6 @@ pub mod host_limit;
 pub mod http_client;
 pub mod image;
 pub mod isolate;
-pub mod mdns;
 pub mod net;
 #[cfg(any(feature = "p2p", feature = "p2p-relay"))]
 pub mod p2p;

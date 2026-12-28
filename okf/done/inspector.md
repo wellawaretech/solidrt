@@ -79,7 +79,7 @@ Server discovery: the machine-wide registry from parallel-dev-servers
 under `~/.solidrt/servers/<port>/`, where only a live answer to
 `/__control__/clients` proves a server. The inspector reads it the same way
 the MCP bridge does. Manual host:port entry covers remote targets (the
-inspector has a human in front of it); `okf/plans/service-discovery.md`
+inspector has a human in front of it); `okf/done/service-discovery.md`
 would later populate the list automatically.
 
 Graceful degradation: `list_clients` reports a `queries` list per client, so

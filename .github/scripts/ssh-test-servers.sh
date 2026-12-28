@@ -13,45 +13,24 @@
 #   SSH_TEST_OPENSSH, SSH_TEST_DROPBEAR                    <address>:<port>
 #   SSH_TEST_OPENSSH_HOST_KEY, SSH_TEST_DROPBEAR_HOST_KEY  the fingerprints
 #
-# The versions are exact, and so is the archive they come from: a dated
-# snapshot keeps a version that the live archive drops with its next update.
-# .github/TOOLCHAIN.md holds the pins.
+# The versions are exact, and so is the archive they come from
+# (snapshot-apt.sh). .github/TOOLCHAIN.md holds the pins.
 set -euo pipefail
 export LC_ALL=C
 
-SNAPSHOT=20261226T000000Z
 OPENSSH_VERSION=1:9.6p1-3ubuntu13.20
 DROPBEAR_VERSION=2022.83-4
 
-# How often the download is tried, and the pause between two tries.
-DOWNLOAD_TRIES=3
-DOWNLOAD_PAUSE_S=15
 # How long a server may take to answer, in steps of 0.1 s.
 START_STEPS=100
 
 : "${GITHUB_ENV:?the file that the settings go to}"
-. /etc/os-release
-if [ "$ID-$VERSION_ID" != ubuntu-24.04 ]; then
-  echo "The packages are those of Ubuntu 24.04, and this is $PRETTY_NAME"
-  exit 1
-fi
+. "$(dirname "$0")/snapshot-apt.sh"
 
-arch=$(dpkg --print-architecture)
 dir=$(mktemp -d /tmp/ssh-test-servers.XXXXXX)
 chmod 755 "$dir"
 
 # ---- The packages ----
-
-# A source and lists of its own: the machine's sources stay as they are, and
-# the installed versions come from the snapshot alone.
-mkdir -p "$dir/lists/partial"
-echo "deb [arch=$arch signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg]" \
-  "https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT noble main universe" > "$dir/snapshot.list"
-echo "deb [arch=$arch signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg]" \
-  "https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT noble-updates main universe" >> "$dir/snapshot.list"
-apt=(sudo env DEBIAN_FRONTEND=noninteractive apt-get
-  -o "Dir::Etc::sourcelist=$dir/snapshot.list" -o Dir::Etc::sourceparts=/dev/null
-  -o "Dir::State::Lists=$dir/lists" -o APT::Sandbox::User=root)
 
 # The package of OpenSSH starts a server of its own on port 22. The tests need
 # none, so services stay down while it installs. A container has a file like
@@ -62,17 +41,9 @@ if [ ! -e "$policy" ]; then
   trap 'sudo rm -f "$policy"' EXIT
 fi
 
-install_servers() {
-  "${apt[@]}" update && "${apt[@]}" install -y --no-install-recommends --allow-downgrades \
-    "openssh-server=$OPENSSH_VERSION" "openssh-client=$OPENSSH_VERSION" \
-    "openssh-sftp-server=$OPENSSH_VERSION" "dropbear-bin=$DROPBEAR_VERSION"
-}
-for try in $(seq "$DOWNLOAD_TRIES"); do
-  if install_servers; then break; fi
-  if [ "$try" = "$DOWNLOAD_TRIES" ]; then echo "The servers could not be installed"; exit 1; fi
-  echo "apt-get failed (try $try), again in $DOWNLOAD_PAUSE_S s"
-  sleep "$DOWNLOAD_PAUSE_S"
-done
+snapshot_install \
+  "openssh-server=$OPENSSH_VERSION" "openssh-client=$OPENSSH_VERSION" \
+  "openssh-sftp-server=$OPENSSH_VERSION" "dropbear-bin=$DROPBEAR_VERSION"
 
 # ---- The user ----
 

@@ -7,7 +7,7 @@ use flux::rquickjs::function::MutFn;
 use flux::rquickjs::module::{Declarations, Exports, ModuleDef};
 use flux::rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Null, Persistent, Value};
 
-// The `sol:dev` module: the dev-server control surface (connect / discover /
+// The `sol:dev` module: the dev-server control surface (connect /
 // stop) used by the default app's connection UI. The actual command plumbing
 // lives in the go layer (connection.rs); here we only marshal it to JS.
 //
@@ -23,9 +23,7 @@ pub struct DevControl(#[qjs(skip_trace)] Rc<DevControlInner>);
 
 pub struct DevControlInner {
   pub connect: Box<dyn Fn(String)>,
-  pub discover: Box<dyn Fn()>,
   pub stop: Box<dyn Fn()>,
-  pub can_discover: bool,
   pub recents: Vec<String>,
   // Dev-server address delivered at launch (sol client --android); the default
   // app auto-connects to it. None when launched without one.
@@ -363,9 +361,7 @@ impl ModuleDef for SolDevModule {
   fn declare<'js>(decl: &Declarations<'js>) -> flux::rquickjs::Result<()> {
     decl.declare("available")?;
     decl.declare("connect")?;
-    decl.declare("discover")?;
     decl.declare("stop")?;
-    decl.declare("canDiscover")?;
     decl.declare("recents")?;
     decl.declare("launchAddress")?;
     decl.declare("registerDebug")?;
@@ -394,15 +390,12 @@ impl ModuleDef for SolDevModule {
     match ctx.userdata::<DevControl>() {
       Some(control) => {
         let connect = control.clone();
-        let discover = control.clone();
         let stop = control.clone();
 
         exports.export("available", true)?;
         exports
           .export("connect", Function::new(ctx.clone(), MutFn::from(move |addr: String| (connect.0.connect)(addr)))?)?;
-        exports.export("discover", Function::new(ctx.clone(), MutFn::from(move || (discover.0.discover)()))?)?;
         exports.export("stop", Function::new(ctx.clone(), MutFn::from(move || (stop.0.stop)()))?)?;
-        exports.export("canDiscover", control.0.can_discover)?;
 
         let recents = Array::new(ctx.clone())?;
         for (i, addr) in control.0.recents.iter().enumerate() {
@@ -417,9 +410,7 @@ impl ModuleDef for SolDevModule {
       None => {
         exports.export("available", false)?;
         exports.export("connect", Function::new(ctx.clone(), MutFn::from(|_: String| {}))?)?;
-        exports.export("discover", Function::new(ctx.clone(), MutFn::from(|| {}))?)?;
         exports.export("stop", Function::new(ctx.clone(), MutFn::from(|| {}))?)?;
-        exports.export("canDiscover", false)?;
         exports.export("recents", Array::new(ctx.clone())?)?;
         exports.export("launchAddress", Null)?;
       }

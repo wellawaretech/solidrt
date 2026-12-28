@@ -89,9 +89,6 @@ pub(crate) async fn init_context(
     loader.add_module("flux:ssh", crate::forge_plugins::ssh::SshModule);
   }
 
-  resolver.add_module("flux:mdns");
-  loader.add_module("flux:mdns", crate::forge_plugins::mdns::MdnsModule);
-
   resolver.add_module("flux:process");
   loader.add_module("flux:process", crate::forge_plugins::process::ProcessModule);
 

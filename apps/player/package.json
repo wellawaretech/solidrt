@@ -9,6 +9,9 @@
     "client": "sol client",
     "android": "sol android"
   },
+  "solidrt": {
+    "discovery": ["_solidrt._tcp"]
+  },
   "dependencies": {
     "@solidrt/core": "workspace:*",
     "@solidrt/components": "workspace:*",

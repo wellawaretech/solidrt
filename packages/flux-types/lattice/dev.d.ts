@@ -2,7 +2,6 @@
 // builds `available` is false and the functions are no-ops.
 declare module "sol:dev" {
   export const available: boolean
-  export const canDiscover: boolean
   export const recents: string[]
   /**
    * The dev-server address the client was launched with (so the player can
@@ -11,7 +10,6 @@ declare module "sol:dev" {
    */
   export const launchAddress: string | null
   export function connect(address: string): void
-  export function discover(): void
   export function stop(): void
   /**
    * Register a named debug command, listable and callable from the dev server

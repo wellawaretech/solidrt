@@ -194,7 +194,7 @@ Done for the simulator; see Findings.
 - **The local network permission with service discovery**: the prompt, the
   answer "no", and a type that `NSBonjourServices` does not name, on a real
   device. The simulator does not show them. From
-  [service-discovery](../plans/service-discovery.md).
+  [service-discovery](../done/service-discovery.md).
 - Still open: a device build signs with the developer's own Apple team and
   installs with `xcrun devicectl`. The bundle for an app developer (what
   `sol` makes from the staged executable) is not designed yet.

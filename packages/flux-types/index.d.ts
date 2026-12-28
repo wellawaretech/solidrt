@@ -11,7 +11,6 @@
 /// <reference path="./modules/net.d.ts" />
 /// <reference path="./modules/ssh.d.ts" />
 /// <reference path="./modules/discovery.d.ts" />
-/// <reference path="./modules/mdns.d.ts" />
 /// <reference path="./modules/wasm.d.ts" />
 /// <reference path="./modules/isolate.d.ts" />
 /// <reference path="./modules/link.d.ts" />

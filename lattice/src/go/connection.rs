@@ -166,9 +166,7 @@ pub enum DevCmd {
   /// Connect through the p2p tunnel by ticket: start a loopback forwarder that
   /// dials the ticket per connection, then connect to it like `Connect`.
   ConnectTicket(String),
-  /// Browse the LAN for a dev server via mDNS, then connect.
-  Discover,
-  /// Stop searching and drop any connection, back to idle.
+  /// Drop any connection and stop trying, back to idle.
   Stop,
 }
 
@@ -176,12 +174,6 @@ pub enum DevCmd {
 #[derive(Clone)]
 pub enum ConnState {
   Idle,
-  // Searching is mDNS (discover.rs, not on Android); the variant + JS state
-  // exist everywhere so the event payload mapping stays uniform. (QR scanning is no longer a
-  // supervisor state: the app scans via the camera module and sends a plain
-  // Connect with the decoded address.)
-  #[cfg_attr(target_os = "android", allow(dead_code))]
-  Searching,
   Connecting(String),
   /// `addr` is the address to display (the server's self-reported LAN address
   /// once known). `recent` is the reconnectable identifier to remember, when it
@@ -201,7 +193,6 @@ impl ConnState {
   pub fn parts(&self) -> (&'static str, Option<&str>, bool) {
     match self {
       ConnState::Idle => ("idle", None, false),
-      ConnState::Searching => ("searching", None, false),
       ConnState::Connecting(addr) => ("connecting", Some(addr), false),
       ConnState::Connected { addr, recent } => ("connected", Some(addr), recent.is_some()),
     }
@@ -209,7 +200,7 @@ impl ConnState {
 }
 
 /// Spawn the dev-server connection supervisor. It parks until JS sends a
-/// `DevCmd` (via the returned sender), so an idle app never browses or connects.
+/// `DevCmd` (via the returned sender), so an idle app never connects.
 pub fn start(
   handle: &tokio::runtime::Handle,
   engine_tx: UnboundedSender<crate::EngineCmd>,
@@ -257,11 +248,6 @@ async fn supervisor(
       DevCmd::ConnectTicket(ticket) => {
         pending =
           run_ticket(ticket, &mut cmd_rx, &engine_tx, &state_tx, &dev_server, &flags, &mut outbound_rx, &queries).await;
-      }
-      DevCmd::Discover => {
-        pending =
-          super::discover::run(&mut cmd_rx, &engine_tx, &state_tx, &dev_server, &flags, &mut outbound_rx, &queries)
-            .await;
       }
     }
   }

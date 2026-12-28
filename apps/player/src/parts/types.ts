@@ -1,7 +1,7 @@
 // Cross-screen types and small helpers shared by the player screens.
 import { theme, type StyleProps } from "@solidrt/components"
 
-export type DevState = "idle" | "searching" | "connecting" | "connected"
+export type DevState = "idle" | "connecting" | "connected"
 
 // The focus-navigation ring for the player's custom pressables (Button
 // draws its own), spread into a style. Present while focused under the
@@ -47,7 +47,6 @@ export const TAP_TARGET = 44
 
 export const STATUS_TEXT: Record<DevState, string> = {
   idle: "Not connected",
-  searching: "Searching...",
   connecting: "Connecting...",
   connected: "Connected",
 }

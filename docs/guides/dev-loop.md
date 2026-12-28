@@ -57,6 +57,9 @@ starts the client, and the client connects to your server. adb is part of
 Android Platform Tools. If Platform Tools is not installed, the command
 can download it into `~/.solidrt`.
 
+You can also start the client on the device yourself. Press Connect. The
+client lists your server under "Nearby". Press it to connect.
+
 After this, when you save a file, the phone and the desktop window load the
 app again at the same time. One server controls all clients that connect to
 it.

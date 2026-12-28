@@ -26,7 +26,6 @@ mod isolate;
 mod ktx2;
 #[cfg(all(feature = "video-encode", vpx))]
 mod live;
-mod mdns;
 mod mime;
 #[cfg(feature = "audio")]
 mod mixer;

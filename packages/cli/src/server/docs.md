@@ -18,8 +18,9 @@ These options are for `sol run` and `sol server`:
 | Option | Description |
 | --- | --- |
 | `--port <N>` | The port of the server. Refer to [Ports and networks](#ports-and-networks). |
-| `--lan` | Lets other devices on your network connect. The terminal shows the address as a QR code. |
+| `--lan` | Lets other devices on your network connect. The terminal shows the address as a QR code, and the Player lists the server under "Nearby". |
 | `--lan-control` | With `--lan`: lets other computers use the control API too. Refer to [The control API](#the-control-api). |
+| `--no-discovery` | With `--lan`: does not announce the server on the network. The Player does not list it. |
 | `--tunnel` | Lets clients with the ticket of the server connect. They must be able to reach an address in the ticket. |
 | `--tunnel-addresses <auto\|all>` | The addresses in the ticket of `--tunnel`. The default is `auto`, the address of the default route. |
 | `--proxy-http` | Sends the `fetch` calls of the app through the dev server, which caches the responses. |
@@ -139,6 +140,14 @@ do not have to select ports. `--port N` sets the port.
 | no option | clients on this computer only |
 | `--lan` | also phones and other devices on your network |
 | `--tunnel` | also clients that have the ticket of the server, over a peer-to-peer connection with no network setup |
+
+With `--lan`, the server also announces itself on the network. The Player then
+lists it on its Connect screen, under "Nearby", with the name of the project,
+the name of the computer and the address. Press it to connect. Thus, you do not
+have to type the address or scan the QR code. The Player does not connect
+without a press. If the server is not in the list, the network possibly does not
+let devices find each other. Then use the address. A Linux computer must run
+Avahi to announce the server. `--no-discovery` stops the announcement.
 
 The ticket of `--tunnel` contains only the IPv4 address of the interface with
 the default route. On a computer without a default route, it contains every IPv4

@@ -3,7 +3,7 @@
 // it or imports it) share, so it takes flags and never a config blob
 // (okf/done/sol-command-folders.md):
 //
-//   flux server.js [file] [--project|--file] [--port N] [--lan [--lan-control]]
+//   flux server.js [file] [--project|--file] [--port N] [--lan [--lan-control] [--no-discovery]]
 //                  [--proxy-http] [--capture f] [--tunnel [--tunnel-addresses auto|all]]
 //                  [--stats] [--minify] [--raw-assets]
 //                  [--client N [--data-root d] [--size WxH]]
@@ -30,6 +30,8 @@ export type ServerArgs = {
   lan: boolean
   /** Answer the control API to other machines too (control-access.ts). */
   lanControl: boolean
+  /** Keep a --lan server out of the Player's Nearby list (announce.ts). */
+  noDiscovery: boolean
   proxyHttp: boolean
   tunnel: boolean
   /** Which direct addresses the tunnel ticket carries (flux:p2p ticket's
@@ -78,6 +80,7 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
     file: false,
     lan: false,
     lanControl: false,
+    noDiscovery: false,
     proxyHttp: false,
     tunnel: false,
     tunnelAddresses: "auto",
@@ -121,6 +124,9 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
         break
       case "lan-control":
         args.lanControl = true
+        break
+      case "no-discovery":
+        args.noDiscovery = true
         break
       case "proxy-http":
         args.proxyHttp = true
@@ -174,6 +180,7 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
     }
   }
   if (args.lanControl && !args.lan) fail("--lan-control needs --lan")
+  if (args.noDiscovery && !args.lan) fail("--no-discovery needs --lan")
   if (tunnelAddressesGiven && !args.tunnel) fail("--tunnel-addresses needs --tunnel")
   if ((iosDevice === undefined) !== (iosBundle === undefined)) fail("--ios-device and --ios-bundle go together")
   if (iosDevice !== undefined && iosBundle !== undefined) {

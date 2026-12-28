@@ -67,7 +67,7 @@ Agents can do these in parallel, one lane per area, each lane in sequence. Withi
 - [isolate-memory-limit-ends-child](../backlog/isolate-memory-limit-ends-child.md): Is every refused allocation fatal; a reserve beyond the limit; does the embedder's `memory_limit` get the same rule?
 - [live-video-link-adaptation](../backlog/live-video-link-adaptation.md): The control channel: part of `record`/`open`, or the app's to wire?
 - [mcp-multi-client-ergonomics](../backlog/mcp-multi-client-ergonomics.md): Not shaped yet: what broadcast and the form-factor signal should look like.
-- [service-discovery](../plans/service-discovery.md): Worth a spike at all, next to tickets and recents? It may be a dead end.
+- [service-discovery](../done/service-discovery.md): Worth a spike at all, next to tickets and recents? It may be a dead end.
 - [p2p-relay-across-nats](../backlog/p2p-relay-across-nats.md): Does anyone need it yet; should `sol run` serve a relay; fail fast with `paths: "relay"`?
 - [production-diagnostics-surface](../backlog/production-diagnostics-surface.md): Which production consumer carries the counters into field reports?
 - [remote-control-input-device](../backlog/remote-control-input-device.md): Tell the remote apart from other pads, or sum all pads as the contract?
@@ -207,7 +207,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [headless-live-take-deadlock](../backlog/headless-live-take-deadlock.md) | devloop | ready | - | M | mechanism known |
 | [mcp-interaction-perf-visibility](../backlog/mcp-interaction-perf-visibility.md) | devloop | investigate | Windows | S | the idle rasterQueue reading |
 | [mcp-multi-client-ergonomics](../backlog/mcp-multi-client-ergonomics.md) | devloop | decide | Pixel | M | not yet shaped |
-| [service-discovery](../plans/service-discovery.md) | devloop | decide | - | M | may be a dead end |
+| [service-discovery](../done/service-discovery.md) | devloop | decide | - | M | may be a dead end |
 | [owner-scoped-register-debug](../backlog/owner-scoped-register-debug.md) | devloop | ready | - | S |  |
 | [player-headless-render-exits](../backlog/player-headless-render-exits.md) | devloop | investigate | - | S |  |
 | [reload-drain-raster-queue](../backlog/reload-drain-raster-queue.md) | devloop | parked | - | S | deferred on purpose |
