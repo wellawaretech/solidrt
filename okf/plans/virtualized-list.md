@@ -1207,6 +1207,28 @@ above, this one holds.
 - **`initialState.sizes` counts for the first rows only**, and not for data that
   fills an empty list again.
 
+After the third review of stage B.
+
+- **A clamp does not end a target before the layout.** `scrollToIndex` in the
+  step that appends its row aims past the range of the last layout. The clamp to
+  that range was taken for the arrival, and a list at its end did not follow a
+  new row. Ahead of the layout only an offset that was asked for is an arrival.
+- **The first rows are made again for data that changes while they wait.** The
+  rows of the data before are dropped, so nothing writes to them, and the list
+  starts at its first row. Rejected: to make them once and take the change in
+  later. Rows inserted ahead then stand above the view, though nobody has seen
+  the rows that they were inserted ahead of.
+- **A wheel in a fling counts from where the content is**, as a finger does and
+  as browsers do. It counted from the destination of the fling, so a wheel
+  backward went on forward. `scrollBy` still counts from `offset()`, as its docs
+  say.
+
+Open, older than this item and the same without a virtual list: content that
+gets shorter under a glide or behind a wheel leaves the painted offset past the
+range, and the view glides back over a blank band. Browsers clamp the painted
+offset at once. This is a change of every `ScrollView`, so the maintainer
+decides it.
+
 ## Related
 
 - [router-per-entry-retention](../backlog/router-per-entry-retention.md):
