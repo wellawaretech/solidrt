@@ -16,6 +16,11 @@ one thing - copy one and adapt it. For core primitives see
   far away and inserts messages ahead of the ones on the screen; a header
   shows `visible()` and `mounted()`.
 
+## Text
+- `rich-text-lists.tsx` - bullets, numbers and three levels in a
+  `RichTextEditor`, with a toolbar that toggles a list (`blockAttributes`,
+  `formatBlock`) and changes the level (`indentBy`).
+
 ## Data
 - `query-list.tsx` - an editable list over a reactive `createQuery`: one
   uncontrolled `TextInput` per row, keyed by the primary key, so the editors

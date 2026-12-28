@@ -1,6 +1,6 @@
 ---
 title: Rich text editor
-description: TextInput edits a string, so styled runs, links, inline atoms and block attributes could not be authored in-app; the editor exists since 2026-08-19 (prepareText over styled runs, a document buffer, the shared EditorField shell, RichTextEditor with range selection since 2026-09-02). Open: inline atoms draw as U+FFFC only, and lists have no marker or indent.
+description: TextInput edits a string, so styled runs, links, inline atoms and block attributes could not be authored in-app; the editor exists since 2026-08-19 (prepareText over styled runs, a document buffer, the shared EditorField shell, RichTextEditor with range selection since 2026-09-02). It draws and edits lists since 2026-12-27. Open: inline atoms draw as U+FFFC only.
 created: 2026-08-18
 ---
 
@@ -8,7 +8,7 @@ created: 2026-08-18
 
 Status 2026-09-23: steps 1-3b below shipped; what remains is inline atoms
 (real atoms need laid-out children in detached text, the open engine
-question) and lists (a left-margin marker and indent in the shell).
+question). Lists are done, see [rich-text-lists](../done/rich-text-lists.md).
 
 ## Symptom
 
@@ -86,10 +86,8 @@ attributes (heading level, list); selection, caret and scrolling as
    carried, not drawn. Verified live: styled render, format on a range,
    typing/caret through mixed sizes (probes/rich-text-probe.tsx).
 
-   Open here: inline
-   atoms draw as U+FFFC only - real atoms need laid-out children in
-   detached text, the open engine question; lists (`list` block attribute)
-   need a left-margin marker and indent in the shell.
+   Open here: inline atoms draw as U+FFFC only - real atoms need laid-out
+   children in detached text, the open engine question.
 
 ## Prerequisite
 

@@ -542,9 +542,10 @@ export function unitInk(prepared: tree.PreparedText, index: number): number {
  * the unit's ink stays within `width` (a hair of slack for float drift
  * included); a hard break ends the line; a unit
  * wider than `width` on its own goes on the line whole and overflows. Draw a
- * line as `<d-text x y w={line.width + 1}>{prepared.text.slice(line.start, line.end)}</d-text>`
- * with the same font options; its words are already shaped, so that is
- * cheap. With `runs`, a unit crossing a run boundary is several glued units
+ * line as `<d-text anchorX="start" x y>{prepared.text.slice(line.start, line.end)}</d-text>`
+ * with the same font options, which never wraps it again (a word that a caller
+ * split can be a hair wider alone than in its place, by the kerning); its words
+ * are already shaped, so that is cheap. With `runs`, a unit crossing a run boundary is several glued units
  * that always land on one line; draw such a line with a <span> per run.
  * Every line at one width, balanced if asked, is breakLines (one native
  * call, the same rule); floats and ellipsis are <text> features.

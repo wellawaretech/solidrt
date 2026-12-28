@@ -75,9 +75,9 @@ export interface TextInputProps extends TransitionProps, EditorKeyboardProps {
 }
 
 // A plain string field over the shared EditorField shell: the buffer is
-// core's createTextBuffer and every line is one d-text of the line's text.
-// Detached text takes its width from the box it is drawn in; +1 so the ink
-// width rounding never wraps a line's own text.
+// core's createTextBuffer and every line is one d-text of the line's text,
+// anchored at its start: a boxed text would wrap again where a line is a hair
+// wider alone than in its place in the word it was split from.
 export function TextInput(props: TextInputProps) {
   return (
     <EditorField
@@ -95,7 +95,7 @@ export function TextInput(props: TextInputProps) {
         })
       }
       renderLine={({ line, font, color }) => (
-        <d-text y={line().y} w={line().width + 1} {...font()} color={color()} maxLines={1}>
+        <d-text anchorX="start" x={line().x} y={line().y} {...font()} color={color()} maxLines={1}>
           {line().text}
         </d-text>
       )}

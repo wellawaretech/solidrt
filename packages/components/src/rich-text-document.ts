@@ -8,6 +8,8 @@
 import { createSignal, flush } from "@solidjs/signals"
 import { createTextBuffer, type TextBuffer, type TextBufferOptions } from "@solidrt/core/text-input"
 
+export { indentBy } from "./rich-text-lists"
+
 /** Formatting as opaque key/values, compared with `===`. */
 export type Attributes = Record<string, string | number | boolean>
 /** A change to apply: a `null` value removes the key. */
@@ -58,14 +60,20 @@ export type DocumentBuffer = TextBuffer & {
    * character before the caret (the ones typed text will take).
    */
   attributes(): Attributes
+  /** Block attributes of the paragraph the caret is in. */
+  blockAttributes(): Attributes
   /**
    * Set or remove (`null`) inline attributes on the selection. On a
    * collapsed selection they become the typing attributes of the next
    * insert instead, dropped when the caret moves.
    */
   format(patch: AttributePatch): void
-  /** Set or remove (`null`) block attributes on the paragraphs the selection touches. */
-  formatBlock(patch: AttributePatch): void
+  /**
+   * Set or remove (`null`) block attributes on the paragraphs the selection
+   * touches. A function gives each paragraph its own patch, from the
+   * attributes it has.
+   */
+  formatBlock(patch: AttributePatch | ((block: Attributes) => AttributePatch)): void
   /** Replace the selection with an inline atom carrying `attributes`. */
   insertAtom(attributes: Attributes): void
   /** Replace the whole document, caret to the end. */
@@ -105,7 +113,8 @@ export function createDocumentBuffer(options: DocumentBufferOptions = {}): Docum
     onReplace: (start, end, inserted) => {
       let doc = current()
       let typing = pending()
-      let attributes = typing && typing.at === start && start === end ? typing.attributes : inherited(start)
+      let attributes =
+        typing && typing.at === start && start === end ? typing.attributes : inherited(start)
       setPending(null)
       let paragraph = countNewlines(doc.text, 0, start)
       let removed = countNewlines(doc.text, start, end)
@@ -146,6 +155,10 @@ export function createDocumentBuffer(options: DocumentBufferOptions = {}): Docum
     },
     document: current,
     attributes,
+    blockAttributes: () => {
+      let doc = current()
+      return doc.blocks[countNewlines(doc.text, 0, text.caret())] ?? {}
+    },
     format: (patch) => {
       let [start, end] = range()
       if (start === end) {
@@ -162,7 +175,16 @@ export function createDocumentBuffer(options: DocumentBufferOptions = {}): Docum
       let doc = current()
       let first = countNewlines(doc.text, 0, start)
       let last = countNewlines(doc.text, 0, end)
-      commit({ ...doc, blocks: doc.blocks.map((b, i) => (first <= i && i <= last ? patched(b, patch) : b)) })
+      let patchOf = typeof patch === "function" ? patch : () => patch
+      // One per paragraph, also where the document came with fewer.
+      let blocks = Array.from(
+        { length: countNewlines(doc.text, 0, doc.text.length) + 1 },
+        (_, i) => doc.blocks[i] ?? {},
+      )
+      commit({
+        ...doc,
+        blocks: blocks.map((b, i) => (first <= i && i <= last ? patched(b, patchOf(b)) : b)),
+      })
       flush()
     },
     insertAtom: (attributes) => {
@@ -173,7 +195,10 @@ export function createDocumentBuffer(options: DocumentBufferOptions = {}): Docum
       text.insertText(ATOM)
     },
     setDocument: (next) => {
+      setPending(null)
       commit(next)
+      // The selection is clamped to the text there is: the new one, from here.
+      flush()
       text.setSelection(next.text.length, next.text.length)
     },
   }
@@ -213,24 +238,41 @@ function normalize(runs: DocumentRun[]): DocumentRun[] {
 }
 
 // Runs after replacing [start, end) by `length` characters in `attributes`.
-function spliceRuns(runs: DocumentRun[], start: number, end: number, length: number, attributes: Attributes): DocumentRun[] {
+function spliceRuns(
+  runs: DocumentRun[],
+  start: number,
+  end: number,
+  length: number,
+  attributes: Attributes,
+): DocumentRun[] {
   let delta = length - (end - start)
   let out: DocumentRun[] = []
   let inserted = false
   for (let run of runs) {
-    if (run.start < start) out.push({ start: run.start, end: Math.min(run.end, start), attributes: run.attributes })
+    if (run.start < start)
+      out.push({ start: run.start, end: Math.min(run.end, start), attributes: run.attributes })
     if (!inserted && run.end >= start) {
       out.push({ start, end: start + length, attributes })
       inserted = true
     }
-    if (run.end > end) out.push({ start: Math.max(run.start, end) + delta, end: run.end + delta, attributes: run.attributes })
+    if (run.end > end)
+      out.push({
+        start: Math.max(run.start, end) + delta,
+        end: run.end + delta,
+        attributes: run.attributes,
+      })
   }
   if (!inserted) out.push({ start, end: start + length, attributes })
   return normalize(out)
 }
 
 // Runs with `patch` applied over [start, end).
-function formatRuns(runs: DocumentRun[], start: number, end: number, patch: AttributePatch): DocumentRun[] {
+function formatRuns(
+  runs: DocumentRun[],
+  start: number,
+  end: number,
+  patch: AttributePatch,
+): DocumentRun[] {
   let out: DocumentRun[] = []
   for (let run of runs) {
     let from = Math.max(run.start, start)
