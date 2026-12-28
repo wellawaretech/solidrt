@@ -927,8 +927,8 @@ Appended during the work.
   `itemSize`, one margin prop, the row's props read once for the list. A spacer
   ahead of the rows instead of the margin of the first one saves 1.8 percent, and
   needs a second spacer beside a pinned row; it was left out.
-- **Stage B: mutants.** 103 changes of one rule each in the virtualizer, its
-  table, the skin and the scroll handle, against the tests: 101 are found. The
+- **Stage B: mutants.** 102 changes of one rule each in the virtualizer, its
+  table, the skin and the scroll handle, against the tests: 100 are found. The
   two that are not are the two of the point above that change the cost alone.
 
 ## Decided during the work
