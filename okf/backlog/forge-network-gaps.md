@@ -9,7 +9,7 @@ created: 2026-12-23
 From the forge review of 2026-12-10 in [okf/review/](../review/forge.md):
 Missing 5. Filed by the triage of 2026-12-23. Landed since the review:
 `redirect: "manual"` in fetch (5e0d6ea2). mDNS advertising is
-[mdns-discovery](mdns-discovery.md).
+[service-discovery](../plans/service-discovery.md).
 
 ## Findings
 

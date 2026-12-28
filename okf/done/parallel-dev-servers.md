@@ -364,6 +364,6 @@ apps) is **not** part of this item - see
 
 Related: `okf/plans/client-storage-updates.md` (the storage decisions this
 builds on), `okf/plans/dev-server-launch-targets.md` (launching clients
-from a running session), `okf/backlog/mdns-discovery.md` (network
+from a running session), `okf/plans/service-discovery.md` (network
 discovery, deliberately separate), `okf/backlog/mcp-agent-loop-improvements.md`,
 `docs/flux-dev-server-plan.md`.

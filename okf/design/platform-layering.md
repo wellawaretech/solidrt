@@ -439,7 +439,7 @@ app is hosted on a platform), which is lattice's by placement question 5:
   `mdns-sd` is not built for Android (receiving multicast there needs a
   `WifiManager.MulticastLock`), so the gate is a dependency's, and the
   file holds the answer for Android beside it. It goes with
-  okf/backlog/mdns-discovery.md.
+  okf/plans/service-discovery.md.
 - `lib.rs`, the quit path (`if cfg!(target_os = "android")`): the
   activity finishes by `SDL_main` returning, a desktop process exits.
 - `entry.rs`, the one line in `android_entry!`: a runtime's cdylib

@@ -94,7 +94,7 @@ commit each, on a lane branch:
   forge build, and filtra, filtra_core and filtra_kernels with resvg into
   the dev client (resvg is `go`-only, for the window icon).
 - mdns-sd 0.23.1: no code change; nothing advertises `_solidrt._tcp`
-  ([mdns-discovery](../backlog/mdns-discovery.md)), so the browse had
+  ([service-discovery](../plans/service-discovery.md)), so the browse had
   nothing live to test against.
 - reqwest 0.13.5, which leaves one reqwest in the tree (iroh already took
   0.13) and drops the old quinn stack and a windows-sys copy. reqwest is

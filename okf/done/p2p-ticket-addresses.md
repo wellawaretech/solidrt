@@ -149,6 +149,6 @@ Where the local rule picks wrong, accepted:
 
 - okf/backlog/p2p-ticket-default-route-on-android.md: verify netwatch's
   default-route read on an Android 8 device and a current phone.
-- okf/backlog/mdns-discovery.md: mDNS could take the address out of local
+- okf/plans/service-discovery.md: mDNS could take the address out of local
   tickets as well, since a responder answers only with the addresses of
   the interface the query arrived on (RFC 6762, section 6.2).

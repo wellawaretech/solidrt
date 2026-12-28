@@ -134,6 +134,13 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   BOOT_COMPLETED, exact-permission change) on a second non-exported receiver,
   flux:wake, exact wakes through ore::permission, and the pack's uses patching
   extended with wake and exact-wake."
+- **[Service discovery through the OS - advertise and live browse, in place of our own mDNS](plans/service-discovery.md)** [2026-08-01]
+  flux:mdns speaks mDNS on its own socket and gives wrong results (services
+  that are gone, entries with no host or port, addresses that change per run,
+  one interface asked), nothing can advertise, and the go client's Discover
+  leaks and can hang; replace all of it with one ore facility over the OS
+  service (Avahi, dns_sd, NsdManager, the Windows DNS-SD API), and let the
+  player list dev servers with it.
 - **[Spatial audio - emitter and listener nodes on the spatial core](plans/spatial-audio-emitters.md)** [2026-08-30]
   A playback bound to a spatial node (or a fixed position) and heard by a
   listener (a node, or a target's view - the camera), the core writing its
@@ -875,13 +882,6 @@ Shaped, not started.
   while the phone sat on its initial screen, indistinguishable from a crash to
   the person holding it; broadcast and form-factor signals would remove the
   incentive to single-thread.
-- **[Service discovery through the OS - advertise and live browse, in place of our own mDNS](backlog/mdns-discovery.md)** [2026-08-01]
-  flux:mdns speaks mDNS on its own socket and gives wrong results (services
-  that are gone, entries with no host or port, addresses that change per run,
-  one interface asked), nothing can advertise, and the go client's Discover
-  leaks and can hang; replace all of it with one ore facility over the OS
-  service (Avahi, dns_sd, NsdManager, the Windows DNS-SD API), and let the
-  player list dev servers with it.
 - **[Media a user brings does not open - no MP3 or FLAC, no EXIF orientation, only the first frame of an animated image](backlog/media-format-gaps.md)** [2026-12-23]
   Audio clips are WAV and Opus only, so a user's own music does not play;
   image decode ignores EXIF orientation, so a phone photo shows on its side,

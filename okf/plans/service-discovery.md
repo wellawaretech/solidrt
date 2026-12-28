@@ -1,0 +1,223 @@
+---
+title: Service discovery through the OS - advertise and live browse, in place of our own mDNS
+description: flux:mdns speaks mDNS on its own socket and gives wrong results (services that are gone, entries with no host or port, addresses that change per run, one interface asked), nothing can advertise, and the go client's Discover leaks and can hang; replace all of it with one ore facility over the OS service (Avahi, dns_sd, NsdManager, the Windows DNS-SD API), and let the player list dev servers with it.
+created: 2026-08-01
+---
+
+# Service discovery through the OS - advertise and live browse, in place of our own mDNS
+
+Rewritten 2026-12-28 after a review of all the mDNS code. The first version
+of this item proposed a responder of our own in `forge::mdns`. That is
+rejected, see "Why not our own responder".
+
+## The problem
+
+An app can look for services on the local network but cannot announce one,
+so two devices that run the same app cannot find each other by DNS-SD (a
+local multiplayer lobby, a companion app). The browse that exists gives
+wrong results. The go client's Discover is parked: nothing advertises
+`_solidrt._tcp` since the dev server moved into flux, and its button is
+commented out (`apps/player/src/parts/connect-panel.tsx`).
+
+There are two mDNS stacks today: `forge::mdns` (behind `flux:mdns`, on
+`hickory-proto`, which nothing else of ours names) and the `mdns-sd` crate
+(lattice, `go/discover.rs`).
+
+## What the review found
+
+"Probe" means reproduced on Linux on 2026-12-28 with a release `flux`,
+against crafted packets, a service published through Avahi, or a network
+namespace. "Read" means found in the code and not reproduced.
+
+### `flux:mdns` (`forge/src/mdns.rs`)
+
+| # | Finding | How |
+|---|---|---|
+| 1 | The correlation reads every section of every message, queries included. A query carries the asker's known answers, so a record another machine only remembers is reported as a live service. The comment in `collect_responses` says that queries carry no answers. | Probe |
+| 2 | A goodbye (a record with TTL 0) is reported as a live service. | Probe |
+| 3 | A reply with only the PTR record gives an instance with `host: ""` and `port: 0`. No follow-up query asks for the SRV, TXT and address records. | Probe |
+| 4 | Addresses are not deduplicated and depend on which packets arrived: three browses of one unchanged service gave 5, 8 (5 unique) and 3 addresses. | Probe |
+| 5 | The query leaves on the default route's interface only, although the socket joins the group on every interface. With a VPN as the default route the LAN is not asked. | Probe |
+| 6 | TXT: the last of two equal keys wins and an entry with no key is kept. RFC 6763 6.4 says the first wins and an entry with no key is ignored. | Probe |
+| 7 | `timeoutMs` of `NaN` or below 0, and an address that is not IPv4, give `[]` and no error. | Probe |
+| 8 | With no network the query rejects; the plugin doc promises an empty array. | Probe |
+| 9 | One query, no retransmission. | Read |
+| 10 | No bound on the replies it collects, and none on `timeoutMs`. | Read |
+| 11 | Failed group joins and a socket error during collection are swallowed, and the caller gets a short or empty list. | Read |
+| 12 | No MulticastLock on Android and no multicast entitlement on iOS, and no error that says so. | Read |
+
+The surface has two faults of its own. There is no live browse with found
+and lost events. `resolve` is a reverse lookup (address to name), which is
+not what DNS-SD calls resolve.
+
+The tests do not see any of this: `flux/tests/mdns.test.ts` asserts that a
+browse gives an array, and `forge/src/tests/mdns.rs` correlates one complete
+reply. The network tests are not registered on macOS
+([ci-macos-15-runner](../done/ci-macos-15-runner.md)).
+
+### Discover (`lattice/src/go/discover.rs`)
+
+| Finding | How |
+|---|---|
+| Dropping the `ServiceDaemon` does not stop it; it needs `shutdown()`. Each Discover leaves one thread and 6 file descriptors behind. The doc on `run` says that the drop stops it. | Probe |
+| After `MAX_FAILURES` it waits for the next `ServiceResolved`. `mdns-sd` sends none for an announcement that did not change, so a server that comes back at the same address without a goodbye can leave it in "Searching...". | Probe for the missing event, read for the hang |
+| It connects to the first server it hears. With several dev servers on the network the user has no choice. | Read |
+| `AVAILABLE` is true on iOS, where raw multicast needs an entitlement. | Read |
+
+The dev server listens on loopback unless it runs with `--lan`
+(`packages/cli/src/server/main.ts`), so advertising has a use only there.
+
+## Why not our own responder
+
+Every desktop and mobile OS already runs a responder. A second one in our
+process, written by us or taken from `mdns-sd`, has these problems:
+
+- Port 5353 can be shared for multicast, but a unicast reply reaches only
+  one of the sockets.
+- Two responders can answer for the same `.local` host name.
+- iOS needs an entitlement that Apple must approve for raw multicast.
+  Registering through Bonjour does not.
+- Android needs a MulticastLock.
+
+The OS service does the probing, the renaming on a conflict, the
+announcement after a network change and the goodbye. The old argument for
+our own stack ("no external binary, no root") holds only on Linux, where
+Avahi is a separate daemon.
+
+## What the probes showed
+
+Run on 2026-12-28 with a small program per platform: Windows 11 (the `Dns*`
+calls), an Android 12 tablet (`NsdManager`) and Linux (Avahi), on one
+network. The iOS and macOS rows come from Apple's TN3179, not from a run.
+
+| Question | Answer |
+|---|---|
+| Does each platform see the services of the other two, with port, address and TXT? | Yes. |
+| Is a lost service reported? | Yes. All three report a clean stop. Linux also saw the service go after its process was killed, on each of the three. Windows reports it as a PTR record with TTL 0, not as an event of its own. |
+| Name conflict | The OS renames, each in its own style: `Same(1)`, `Same (2)`, `Same #2`. |
+| Is the name final after registration? | No. A service that held a name was renamed 5 s later, when another host took the name. |
+| Windows: stop after a rename | `DnsServiceDeRegister` with the name that was asked for fails (9701). It needs the instance from the callback. |
+| Windows: events | Raw record batches, many times over for one service. We must keep the state and derive the events. |
+| Android 12: several services at once | One resolve at a time; the others fail with error 3 (already active). They need a queue. |
+| Android: threads and repeats | Callbacks arrive on a thread of `NsdManager`, and one service can be found twice. |
+| Android: MulticastLock | Not needed with `NsdManager`. |
+| A TXT key without a value | Not portable. Android sends it as an empty value and reads both as null. |
+| Listing all service types | Android gives the type cut in the wrong place, and iOS needs the multicast entitlement. |
+| Reverse lookup, address to name | `NsdManager` has no call for it. |
+
+One run is not explained: with three hosts claiming one name, Avahi never
+listed the Windows service. Two runs with two hosts and one more with three
+did not show it again.
+
+## Decisions
+
+1. **The OS service on every platform, in ore** (`ore/src/discovery.rs` with
+   an arm per platform). flux marshals it in `ore_plugins/discovery.rs`.
+   Rejected: a responder of our own, and `mdns-sd`, for the reasons above.
+
+   | Platform | Reached with | New dependency |
+   |---|---|---|
+   | Linux | Avahi over D-Bus, `zbus` | none |
+   | Windows | `windows-sys`, the feature `Win32_NetworkManagement_Dns` | none |
+   | Android | `NsdManager` by `jni`, with a listener class in the runner | none |
+   | macOS, iOS | `dns_sd` in libSystem, one thin FFI module of our own | none |
+
+   For Apple no crate meets the dependency rule: `async-dnssd` had its last
+   release in 2024, `astro-dnssd` has few users (106,000 downloads in six
+   years), `dns-sd-native` is from 2026 and only registers.
+2. **The module is `flux:discovery`.** It names the job, as `flux:wake` and
+   `flux:notify` do. `flux:mdns` goes, with `services` and the reverse
+   `resolve`: the table shows that neither can work everywhere.
+3. **The surface:**
+
+   | Call | Gives |
+   |---|---|
+   | `advertise({ type, port, name?, txt? })` | `Promise<Advertisement>`, when the OS has registered it |
+   | `Advertisement.name` | the name it has now |
+   | `Advertisement.onRename(callback)` | a function that removes the callback |
+   | `Advertisement.close()` | `Promise<void>`, when the goodbye is handed to the OS |
+   | `browse(type)` | `Promise<Browser>` |
+   | `Browser.services` | the services that are there now |
+   | `for await (let event of browser)` | `{ kind: "found" \| "changed" \| "lost", service }` |
+   | `Browser.close()` | ends the loop |
+
+   A `Service` is `{ name, type, host, port, addresses, txt }`. The async
+   iterator is the shape of `Listener` in `flux:net`; the current set beside
+   the changes is the shape of Apple's `NWBrowser`. Rejected: an answer
+   after a timeout, as `browse` gives today, because it cannot report a
+   lost service.
+4. **A service appears once it can be used**: with a port and at least one
+   address. ore keeps the state per platform, merges interfaces and removes
+   repeats. Addresses are IPv4 first; a link-local IPv6 address carries its
+   zone or is left out. A key with no value reads as `""`.
+5. **An app sees its own service** in its browse, as every platform reports
+   it. The docs show how to leave it out by `Advertisement.name`.
+6. **Errors.** `Flux.availability("discovery")` is a new facility: "unknown"
+   on Linux until Avahi answers, "unavailable" without it. A call where it
+   is unavailable rejects with `NotSupportedError`, a denied permission with
+   `NotAllowedError`, a wrong type, port or TXT entry with a `TypeError`. A
+   service that dies while in use ends the loop with an error.
+7. **The app declares its types** in package.json,
+   `solidrt.discovery: ["_mygame._tcp"]`. `sol pack` writes them to
+   `NSBonjourServices`. A call with a type that is not declared rejects on
+   every platform, so the fault shows on the desktop and not first on iOS.
+   A script with no project has no such check.
+8. **Tests.** Under `sol test` the discovery stays in the engine: an
+   `advertise` is visible to a `browse` of the same test, and nothing
+   reaches the network, as `flux:notify` does it. The Avahi arm is tested
+   for real in the Linux CI job; the other arms on a device.
+9. **The dev server advertises `_solidrt._tcp` with `--lan` only.** TXT
+   carries the project's name. The player lists what it finds, in
+   JavaScript, on every platform. `go/discover.rs`, `mdns-sd`, and
+   `discover`, `canDiscover` and `searching` in `sol:dev` go.
+
+## Known limits, for the docs
+
+- A device that loses power or leaves the network sends no goodbye. It can
+  stay listed until its records expire (the PTR record has 75 minutes).
+- On Linux it needs a running Avahi.
+- Android before API 34 gives one address per service.
+- An app that targets Android 17 (API 37) needs the runtime permission
+  `ACCESS_LOCAL_NETWORK` for all local network use, sockets included. The
+  runner targets 36, where `INTERNET` covers it. That belongs to the move to
+  37, not to this item.
+
+## Order of work
+
+1. The contract in ore with its state table (merge, repeats, events) and its
+   unit tests, the in-engine session, and the Linux arm.
+2. `flux:discovery`: the plugin, the types, the flux tests, the availability
+   facility, the declaration in package.json.
+3. The Windows arm, then the Android arm, each run against Linux.
+4. The Apple arm, run on a Mac and in the iOS simulator.
+5. The dev server and the player's list; remove `forge::mdns`,
+   `hickory-proto`, `go/discover.rs` and `mdns-sd`.
+6. `sol pack`, the reference page, the guides, the permissions table.
+
+The hardest requirement is one meaning of found, changed and lost over four
+services that report differently. It is settled by the state table in ore:
+each arm only feeds it facts (a name seen, a name gone, a resolved record),
+and the table alone makes the events. It is tested without a network, with
+the sequences the probes recorded.
+
+## Done looks like
+
+- An app on one device advertises a service, and an app on a second device
+  sees it appear, change and disappear, on every platform we build for.
+  `avahi-browse` and `dns-sd` see the same service.
+- A rename by the OS reaches the app, and `close()` after a rename removes
+  the service.
+- A machine with no service gives an error that says so.
+- `forge::mdns` and `mdns-sd` are gone, and `hickory-proto` is no dependency
+  of ours.
+- The player lists the dev servers that run with `--lan` and connects to
+  the one that is picked.
+- The reference page, the types, the permissions table of `sol pack` and
+  the guides describe it.
+
+Related: [forge-network-gaps](../backlog/forge-network-gaps.md),
+[module-feature-flags](../backlog/module-feature-flags.md),
+[ios-target](../backlog/ios-target.md),
+[android-dev-server-persistence](../backlog/android-dev-server-persistence.md).
+
+## Findings
