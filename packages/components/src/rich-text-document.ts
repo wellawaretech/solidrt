@@ -5,7 +5,7 @@
 // paragraph. Attributes are opaque key/values here; what {bold: true} or an
 // atom's {atom: "image"} mean is the component's business.
 
-import { createSignal, flush } from "@solidjs/signals"
+import { createSignal, flush, latest } from "@solidjs/signals"
 import { createTextBuffer, type TextBuffer, type TextBufferOptions } from "@solidrt/core/text-input"
 
 export { indentBy } from "./rich-text-lists"
@@ -82,21 +82,26 @@ export type DocumentBuffer = TextBuffer & {
 
 /**
  * An editable rich text document with the contract of createTextBuffer
- * (controlled/uncontrolled, buffer-owned selection, grapheme `step`,
- * synchronous commits) plus formatting. Inserted text takes the inline
+ * (controlled/uncontrolled, buffer-owned selection, grapheme `step`, edits
+ * that observe each other within one task, also while asynchronous work holds
+ * the writes back) plus formatting. Inserted text takes the inline
  * attributes of the character before the caret; a "\n" splits its paragraph
  * into two with the same block attributes, deleting one merges (the first
  * paragraph's attributes win).
  */
 export function createDocumentBuffer(options: DocumentBufferOptions = {}): DocumentBuffer {
   let [internal, setInternal] = createSignal<Document>(options.defaultValue ?? plainDocument())
-  let current = () => options.value?.() ?? internal()
+  // The latest one, as the text buffer reads its text: the offsets of an edit
+  // are of that text, and the runs and the blocks must be too.
+  let current = () => latest(() => options.value?.() ?? internal())
+  let controlled = () => latest(() => options.value?.()) != null
   // Typing attributes set on a collapsed selection, valid while the caret
   // stays where they were set.
-  let [pending, setPending] = createSignal<{ at: number; attributes: Attributes } | null>(null)
+  let [typingAttributes, setPending] = createSignal<{ at: number; attributes: Attributes } | null>(null)
+  let pending = () => latest(typingAttributes)
 
   let commit = (next: Document) => {
-    if (options.value?.() == null) setInternal(next)
+    if (!controlled()) setInternal(next)
     options.onInput?.(next)
   }
 

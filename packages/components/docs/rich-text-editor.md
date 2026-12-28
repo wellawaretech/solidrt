@@ -1,6 +1,6 @@
 # RichTextEditor
 
-Edits a rich text `Document` (styled runs, paragraph attributes) in the same field as `TextInput`: always multiline, same caret, keys, wrapping, scrolling and sizing, and the same font fields on `layout` (the base font the document's runs style from). Controlled via `value`/`onInput`, or uncontrolled via `defaultValue` (start from `plainDocument("")`). `capitalize` and `autocorrect` set the keyboard, as on `TextInput`. Formatting is driven through `editorRef`, which hands you the document buffer - the component ships no toolbar; the app renders its own controls.
+Edits a rich text `Document` (styled runs, paragraph attributes) in the same field as `TextInput`: always multiline, same caret, keys, wrapping, scrolling and sizing, and the same font fields on `layout` (the base font the document's runs style from). Controlled via `value`/`onInput`, or uncontrolled via `defaultValue` (start from `plainDocument("")`). `capitalize` and `autocorrect` set the keyboard, as on `TextInput`. Formatting is driven through `editorRef`, which hands you the document buffer - the component ships no toolbar; the app renders its own controls. What is typed shows at once, also while the rest of the app waits for asynchronous work that the edit started (a search, a query that runs again).
 
 ```jsx
 import { RichTextEditor, plainDocument } from "@solidrt/components"

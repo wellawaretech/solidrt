@@ -4,7 +4,7 @@
 // nothing with a UI opinion. Caret blink, keybindings, placeholder and styling
 // are policy and belong to the component (the "skin") that composes these.
 
-import { createMemo, createSignal, flush, untrack } from "@solidjs/signals"
+import { createMemo, createSignal, flush, latest, untrack } from "@solidjs/signals"
 import { FIT_SLACK, getLayoutBox, layoutNextLine, measureText, prepareText, unitInk } from "./core"
 import type { MeasureTextOptions, PreparedText, TextRunRange } from "flux:rendertree"
 import { onLayout } from "./window"
@@ -78,28 +78,36 @@ export type TextBuffer = {
  * source. Without one it holds the text itself. The selection is always
  * buffer-owned state and is clamped to the current text length on read, so an
  * external truncation of a controlled value cannot leave the caret dangling.
- * Every edit is clamped to `maxLength`. Mutations commit synchronously
- * (flush), so consecutive edits in one task observe each other - required for
- * burst input, where several handlers run with no microtask between them.
+ * Every edit is clamped to `maxLength`. Consecutive edits in one task observe
+ * each other - required for burst input, where several handlers run with no
+ * microtask between them. The text and the selection are the latest ones, also
+ * while asynchronous work (a query that runs again for the edit) holds the
+ * writes back from the rest of the app: a field shows what is typed at once.
  */
 export function createTextBuffer(options: TextBufferOptions = {}): TextBuffer {
   let initial = options.defaultValue ?? ""
   let [internalValue, setInternalValue] = createSignal(initial)
+
+  // Read through `latest`, as the selection is: a write that shares its batch
+  // with one that asynchronous work depends on is held until that work lands,
+  // and a plain read gives the text from before it. The next key of a burst
+  // would edit that one, and drop the character between.
+  let value = () => latest(() => options.value?.() ?? internalValue())
+  let controlled = () => latest(() => options.value?.()) != null
+
   // The caret starts at the end of the current text: for a controlled buffer
   // that is the owner's value, which defaultValue does not reflect. A
   // one-shot read by design, so untracked (the buffer is created in a
   // component body, where a bare reactive read is flagged).
-  let initialCaret = untrack(() => options.value?.() ?? initial).length
+  let initialCaret = untrack(value).length
   let [selectionState, setSelectionState] = createSignal<Selection>({
     anchor: initialCaret,
     focus: initialCaret,
   })
 
-  let value = () => options.value?.() ?? internalValue()
-
   let selection = (): Selection => {
     let len = value().length
-    let s = selectionState()
+    let s = latest(selectionState)
     return { anchor: Math.min(s.anchor, len), focus: Math.min(s.focus, len) }
   }
 
@@ -119,18 +127,18 @@ export function createTextBuffer(options: TextBufferOptions = {}): TextBuffer {
 
   // Every edit is a replace of [start, end) by `text`, caret after it. The
   // inserted text is clamped to what maxLength leaves room for. The flush
-  // commits the writes (including a controlled owner's from onInput) before
-  // returning: edits must observe each other within one task, because event
-  // bursts can dispatch several handlers with no microtask between them
-  // (Android IME input arrives as backspace+commit bursts; see
-  // okf/backlog/event-burst-stale-signal-reads.md).
+  // runs the writes (including a controlled owner's from onInput) before
+  // returning, and `latest` reads them, held back or not: edits must observe
+  // each other within one task, because event bursts can dispatch several
+  // handlers with no microtask between them (Android IME input arrives as
+  // backspace+commit bursts; see okf/done/event-burst-stale-signal-reads.md).
   let replace = (start: number, end: number, text: string) => {
     let v = value()
     let max = options.maxLength?.()
     if (max != null) text = clampText(text, Math.max(0, max - (v.length - (end - start))))
     options.onReplace?.(start, end, text)
     let next = v.slice(0, start) + text + v.slice(end)
-    if (options.value?.() == null) setInternalValue(next)
+    if (!controlled()) setInternalValue(next)
     setCaret(start + text.length)
     options.onInput?.(next)
     flush()
