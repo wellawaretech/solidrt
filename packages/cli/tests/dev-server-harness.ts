@@ -36,7 +36,7 @@ const LEFTOVER = "leftover process(es)"
 export const BUNDLED = "[cli] Reload on save is on"
 
 /** The CLI package: the test's working directory is its sandbox, three
- * levels below (packages/cli/.solidrt-data/test/data). */
+ * levels below (packages/cli/.solidrt-data/test-<pid>/data). */
 async function cliDir(): Promise<string> {
   return realpath("../../..")
 }

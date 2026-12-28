@@ -38,8 +38,12 @@ its own review, and the main checkout untouched:
    project, and a lane at the main checkout's path would clash with the
    maintainer's own server.
 
-6. **One test run per package in each worktree.** Two at the same time wipe
-   each other's files: [test-runs-share-a-data-folder](test-runs-share-a-data-folder.md).
+6. **Test runs can go side by side**, also of one package in one worktree: each
+   `sol test` keeps its files in a folder of its own
+   (`packages/cli/src/test/run-dir.ts`). The machine is still shared. The dev
+   server tests of `packages/cli` wait a bounded time (3 s for a push), and
+   fail when builds fill the machine: run such a file again before you look for
+   a cause in the code.
 
 Integrating: the lanes' commits go onto `main` one lane at a time
 (GUARDRAILS.md section 4). Before a cherry-pick or merge into the main

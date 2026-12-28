@@ -11,7 +11,7 @@
 import { expect, test } from "flux:test"
 import { dir, file } from "flux:fs"
 import { join } from "flux:path"
-import { appTestPassed, assets, cliDir, DATA_DIR, editConfig, sol, textOf, withProject } from "./assets-harness.ts"
+import { appTestPassed, assets, cliDir, editConfig, sol, testRunDir, textOf, withProject } from "./assets-harness.ts"
 import { BUNDLED, get, lineIndex, until, withServer } from "./dev-harness.ts"
 
 const XML_MAP = "assets/hero.xml"
@@ -78,7 +78,7 @@ test("an app test reads the converted map and draws through namedFrames", async 
     let run = await sol(project, ["test", "tests/atlas.test.tsx"])
     // The app's stage (named after the test file) is written before the
     // client is looked for.
-    expect(await file(join(project, DATA_DIR, "test", "atlas", XML_MAP)).text()).toBe(await fixture("hero.frames.json"))
+    expect(await file(join(await testRunDir(project), "atlas", XML_MAP)).text()).toBe(await fixture("hero.frames.json"))
     appTestPassed(run)
   })
 })

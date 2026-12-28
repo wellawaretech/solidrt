@@ -74,7 +74,7 @@ export function clientRequired(): boolean {
 export type Run = { code: number | null; stdout: string; stderr: string }
 
 /** The package a test file belongs to: `sol test` runs the file in the
- * sandbox <package>/.solidrt-data/test/data, three folders below the
+ * sandbox <package>/.solidrt-data/test-<pid>/data, three folders below the
  * package, whose package.json must name `name`. */
 export async function packageDir(name: string): Promise<string> {
   let dir = await realpath(join("..", "..", ".."))

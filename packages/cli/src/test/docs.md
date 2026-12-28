@@ -74,10 +74,14 @@ give a short one.
 
 Each file runs in a new process. The files run one after the other.
 
-**The working folder** is a sandbox in `.solidrt-data/test/` of the package or
+**The working folder** is a sandbox in `.solidrt-data/` of the package or
 project that contains the `tests/` folder. The command empties it before every
 test. Thus, a test can write to relative paths, and no test starts with stored
 data.
+
+Each run has a folder of its own, `.solidrt-data/test-<pid>/`. Thus, you can do
+two runs of the same project at the same time. The next run removes the folders
+of the runs that are completed.
 
 **The files of the project** are available as they are for an app:
 
@@ -399,7 +403,7 @@ rendering layer, for example `flux:rendertree`. A `.test.tsx` file is always
 an app test. A test that imports a `.tsx` file is also an app test.
 
 The command puts the bundle of an app test, and a data folder for that file, in
-`.solidrt-data/test/` of the project.
+the folder of the run, `.solidrt-data/test-<pid>/` of the project.
 
 `--only flux` and `--only app` run one type of test. Use them on a computer
 that has only one of the two binaries.

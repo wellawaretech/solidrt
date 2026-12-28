@@ -11,6 +11,7 @@ import { requireBinary } from "../lib/util"
 import { killTree } from "../lib/kill-tree"
 import { remapPositions } from "../server/remap"
 import { discover, TEST_FILE, TESTS_DIR, type Tree } from "./discover"
+import { FAILURES_DIR, publishFailures, runDir } from "./run-dir"
 
 // sol test: run the test files of a project on the runtime the code ships
 // on (okf/done/test-harness.md). Each `tests/*.test.ts` is bundled on its
@@ -33,12 +34,6 @@ const HARNESS_FRAME = "(flux:test:"
 // the project's runtime has). A test file whose bundle imports one runs on
 // the dev client, the project's own when it has one (lib/runtime.ts).
 const APP_MODULE = /^sol:|^runtime:|^flux:(rendertree|camera|microphone|audio|gpu|spatial|video|test\/gui)$/
-// Where an app test's staged bundle and its data root live, test's subdir of
-// the project's tool state (the .solidrt-data the dev server keeps its own
-// in: volatile, rewritten by every run), and the folder in it a failed
-// test's snapshot lands in.
-const STAGE_DIR = join(".solidrt-data", "test")
-const FAILURES_DIR = "failures"
 // The layers `--only` selects: a flux test runs on the flux binary, an app
 // test on the dev client.
 const LAYERS = ["flux", "app"] as const
@@ -208,7 +203,7 @@ async function stageApp(
   let result = await bundleWith({ entry: file, dev: true, minify: false, project, isolateRoot })
   if (!result) return "See the compile error above"
   let built = await projectAssets(project)
-  let stage = join(dir, STAGE_DIR, basename(file).replace(/\.test\.tsx?$/, ""))
+  let stage = join(runDir(dir), testName(file))
   rmSync(stage, { recursive: true, force: true })
   let path = join(stage, "test.sol.js")
   await Bun.write(path, result.code)
@@ -220,6 +215,11 @@ async function stageApp(
     cpSync(asset.file, dest)
   }
   return { path, stage, map: result.map, projectModules: result.projectModules }
+}
+
+// A test file's name without its ending: its stage and its snapshots go by it.
+function testName(file: string): string {
+  return basename(file).replace(TEST_FILE, "")
 }
 
 // The directory a test file runs in: the package or project that holds its
@@ -266,10 +266,12 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
   if (seed !== undefined) hostArgs.push("--seed", String(seed))
   let proc
   let map = bundled.map
+  let stage: string | null = null
   if (bundled.app) {
     let staged = await stageApp(file)
     if (typeof staged === "string") return unbundled(staged)
     map = staged.map
+    stage = staged.stage
     // A data root of the file's own, empty at the start, and a folder for
     // the snapshots of failed tests; the calendar's zone is fixed so that
     // local-time methods read the same everywhere.
@@ -292,13 +294,13 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
       stderr: "pipe",
     })
   } else {
-    // The sandbox: a folder under the package's test stage that the host
-    // enters and empties before every engine, so a test writes relative
-    // paths and starts from no stored state. One per package: files run
-    // one after another, and the wipe is per engine. The package's own
+    // The sandbox: a folder of this run in the package that the host enters
+    // and empties before every engine, so a test writes relative paths and
+    // starts from no stored state. One per run and package: files run one
+    // after another, and the wipe is per engine. The package's own
     // files are mounted as an app's are: `assets/...` reads its assets
     // folder, read-only, wherever the cwd is.
-    let sandbox = join(workingDir(file), STAGE_DIR, "data")
+    let sandbox = join(runDir(workingDir(file)), "data")
     mkdirSync(sandbox, { recursive: true })
     // "-": the bundle on stdin.
     proc = Bun.spawn([await testHost("flux"), ...hostArgs, "--data-root", sandbox, "--assets", workingDir(file), "-", ...appArgs], {
@@ -346,6 +348,8 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
   let stderr: string[] = []
   await Promise.all([lines(proc.stdout, onLine), lines(proc.stderr, (line) => stderr.push(line)), proc.exited])
   clearTimeout(timer)
+  // The stage goes with the next run; the snapshots in it stay.
+  let failures = stage === null ? null : { from: join(stage, FAILURES_DIR), to: publishFailures(workingDir(file), testName(file), stage) }
 
   // Source positions for the bundle's, and no frames of the harness.
   let cited = (text: string) =>
@@ -357,9 +361,14 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
     if (!test.error) continue
     test.error.message = cited(test.error.message)
     test.error.stack = cited(test.error.stack)
-    // A snapshot's path as the host wrote it is absolute; here it reads
-    // from where the command runs.
-    test.details = test.details?.map(([label, text]) => [label, label === "Snapshot" && isAbsolute(text) ? relative(process.cwd(), text) : text])
+    // A snapshot's path as the host wrote it is absolute and in the stage;
+    // here it reads from where the command runs, to where the file is now.
+    test.details = test.details?.map(([label, text]) => [
+      label,
+      label === "Snapshot" && failures !== null && isAbsolute(text)
+        ? relative(process.cwd(), join(failures.to, relative(failures.from, text)))
+        : text,
+    ])
   }
 
   let last = outcome.tests.at(-1)?.name

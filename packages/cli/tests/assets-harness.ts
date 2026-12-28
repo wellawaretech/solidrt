@@ -20,7 +20,7 @@ import { clientRequired, msLeft, REQUIRE_DEV_CLIENT_ENV, runSol, type Run } from
 export { msLeft, RUNNER_TEST_MS, TEARDOWN_MS } from "./run-harness.ts"
 
 /** The CLI package: the test's working directory is its sandbox, three
- * levels below (packages/cli/.solidrt-data/test/data). */
+ * levels below (packages/cli/.solidrt-data/test-<pid>/data). */
 export async function cliDir(): Promise<string> {
   return realpath("../../..")
 }
@@ -28,6 +28,15 @@ export async function cliDir(): Promise<string> {
 /** The folder of a project's build state (the asset cache, test stages),
  * which a copy of the fixture never takes. */
 export const DATA_DIR = ".solidrt-data"
+
+/** The folder of the one `sol test` run a project of its own has seen
+ * (src/test/run-dir.ts). */
+export async function testRunDir(project: string): Promise<string> {
+  let data = join(project, DATA_DIR)
+  let runs = (await dir(data).entries()).filter((entry) => /^test-\d+$/.test(entry.name))
+  if (runs.length !== 1) throw new Error(`${data} holds the folders of ${runs.length} test runs, not of one`)
+  return runs[0]!.path
+}
 
 /** The fixture's bun tool (fixtures/assets-app/scripts/upper.ts), as a
  * rule names it. */

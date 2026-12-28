@@ -4806,12 +4806,6 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   harness work surfaced and that hold without it - where tests run, what a
   never-settling promise does, Math.random, the fail() trap, the select! bias,
   a fake backend's deadlock under settle.
-- **[Two test runs in one package wipe each other's files](notes/test-runs-share-a-data-folder.md)** [2026-12-28]
-  The flux tests of a package share one data folder that is emptied before
-  every engine, so two `sol test` runs in the same package and checkout at the
-  same time fail with missing files; how to split a slow suite without that,
-  and how to recognise it. Read before running tests side by side or in the
-  background.
 - **[What the glyph engine and the text layer found](notes/text-rasterizer-findings.md)** [2026-10-08]
   Facts the own-rasterizer work surfaced that hold without it - harfrust
   against Impeller's shaper, the per-device cost of a paragraph op versus a

@@ -11,7 +11,7 @@ import { dir, file, realpath, rm } from "flux:fs"
 import { join } from "flux:path"
 import { sha256Hex } from "@solidrt/core/convert"
 import { stripGlslComments } from "../src/bundle/glsl-comments.ts"
-import { appTestPassed, copyProject, DATA_DIR, editConfig, sol, withProject } from "./assets-harness.ts"
+import { appTestPassed, copyProject, DATA_DIR, editConfig, sol, withProject, testRunDir } from "./assets-harness.ts"
 
 // The .solapp trailer (src/pack/trailer.ts): the table offset (u64), the
 // section count (u32) and the magic, at the end of the file.
@@ -99,7 +99,7 @@ test("the fixture's app test reads the converted assets under sol test, on a cop
     await file(join(project, "tests", "assets.test.tsx")).write(await file(join(project, "app-tests", "assets.test.tsx")).bytes())
     let run = await sol(project, ["test", "tests/assets.test.tsx"])
     // The app's stage is written before the client is looked for.
-    let stage = join(project, DATA_DIR, "test", "assets")
+    let stage = join(await testRunDir(project), "assets")
     let manifest = (await file(join(stage, "manifest.json")).json()) as Manifest
     await expectManifestMatches(manifest, (path) => file(join(stage, path)).bytes())
     expect(await file(join(stage, "assets/a.txt")).text()).toBe("ALPHA\nPART\n")
