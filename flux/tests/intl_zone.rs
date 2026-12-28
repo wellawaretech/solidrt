@@ -262,12 +262,13 @@ const CHANGE_SCRIPT: &str = r#"
   }
   show("before")
   await file(globalThis.READY).write("ready")
-  let poll = setInterval(async () => {
-    if (await file(globalThis.CHANGED).exists()) {
-      clearInterval(poll)
-      show("after")
-    }
-  }, 20)
+  // How often the marker is looked for. One look at a time: an interval
+  // starts the next look while a slow one runs, and both see the marker.
+  const POLL_MS = 20
+  while (!(await file(globalThis.CHANGED).exists())) {
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+  }
+  show("after")
 "#;
 
 #[cfg(unix)]
