@@ -209,8 +209,9 @@ pub enum AlloyEvent {
     hold: u32,
   },
   // Where the frame threads run, when that changed without a
-  // `place_frame_threads`: the OS refused the fast cores at a renewal, or gave
-  // them after a refusal. It carries no value: `frame_placement` has the one
+  // `place_frame_threads`: the OS refused the fast cores at a renewal or to a
+  // thread that started since, or gave them after a refusal. It carries no
+  // value: `frame_placement` has the one
   // of the moment, which a call since may have changed.
   FramePlacement,
   // The window surface needs a repaint without any visibility change: SDL

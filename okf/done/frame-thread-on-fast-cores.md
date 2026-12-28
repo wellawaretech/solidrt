@@ -163,8 +163,11 @@ setPowerPreference(mode: PowerPreference | null): void
    `REPLACE_INTERVAL` (500 ms) old, or was refused. That covers the start of a
    motion, the return from the background and a change in the middle of an
    animation. It is two system calls for each half second with frames, and none at
-   rest. When the outcome changes, `AlloyEvent::FramePlacement` tells lattice, and
-   the app's `placement` follows.
+   rest; while the OS refuses, it is two for each frame and each batch of input.
+   When the outcome changes, `AlloyEvent::FramePlacement` tells lattice, and the
+   app's `placement` follows. The event has no value, and lattice reads the policies
+   when the engine runs the emit: a setter called while either waits in a queue must
+   not be overwritten.
 4. **A thread does not inherit the pin.** `ore::threads::spawn_worker(name, work)`
    starts a thread on all cores, and every worker of the workspace starts with it;
    a thread with a need of its own (an engine's stack size) calls `release()`

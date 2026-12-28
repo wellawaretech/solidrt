@@ -1,11 +1,12 @@
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flux::rquickjs::module::{Declarations, Exports, ModuleDef};
 use flux::rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
 use flux::ExecHandle;
 
-use crate::policy::{PolicySnapshot, PowerPreference};
+use crate::policy::{PolicySnapshot, PowerPreference, RuntimePolicies};
 
 // The `sol:app` module: the running application's own surface. exit() ends
 // the current app instance, background() leaves it to the OS without ending
@@ -76,10 +77,17 @@ fn background_impl(ctx: Ctx<'_>) -> flux::rquickjs::Result<()> {
 
 // The runtime policies in force (policy.rs) on the sticky
 // "runtimePolicies" event, from the engine loop (an engine build, an
-// input-device change). A JS object, not JSON text, so a budget of no
-// budget is a real Infinity.
-pub fn emit_runtime_policies(exec: &ExecHandle, snapshot: PolicySnapshot) {
-  exec.exec(move |ctx| emit_runtime_policies_in(&ctx, snapshot));
+// input-device change, a new placement of the frame threads). They are read
+// when the engine runs the emit, not when it is queued: a setter the app
+// calls in between emits at once, and an older record would overwrite its
+// answer for good. A JS object, not JSON text, so a budget of no budget is a
+// real Infinity.
+pub fn emit_runtime_policies(exec: &ExecHandle, policies: &Arc<Mutex<RuntimePolicies>>) {
+  let policies = policies.clone();
+  exec.exec(move |ctx| {
+    let snapshot = policies.lock().expect("runtime policies lock poisoned").snapshot();
+    emit_runtime_policies_in(&ctx, snapshot)
+  });
 }
 
 // `{ framePacing: { mode, source }, cadenceHold: { policy, source },

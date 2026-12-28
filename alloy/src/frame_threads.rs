@@ -169,8 +169,9 @@ pub fn place_frame_threads(placement: FramePlacement) -> FramePlacement {
   with(|threads| threads.set(placement, Instant::now()))
 }
 
-/// Where the frame threads run: the answer `place_frame_threads` would give
-/// now.
+/// Where the frame threads run: what the last placement came to, a call of
+/// `place_frame_threads`, a renewal or a thread that started since. The OS can
+/// have moved them after it; the next renewal finds out.
 pub fn frame_placement() -> FramePlacement {
   with(|threads| threads.outcome())
 }

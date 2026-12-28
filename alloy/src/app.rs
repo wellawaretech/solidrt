@@ -509,8 +509,8 @@ impl App {
       };
       let events = platform.wait(remaining, &window);
       // Input starts a motion, so the frame threads are where they belong
-      // before its first frame; the presents below keep them there. A loop
-      // that only wakes at rest renews nothing.
+      // before its first frame (the pads' are read below); the presents keep
+      // them there. A loop that only wakes at rest renews nothing.
       if !events.is_empty() {
         renew_placement();
       }
@@ -530,6 +530,7 @@ impl App {
       if let Some(g) = platform.gamepads() {
         g.set_muted(muted);
         if let Some(pads) = g.take_snapshot_if_dirty() {
+          renew_placement();
           event_tx.send(AlloyEvent::Gamepads { pads }).ok();
         }
         if g.take_back_edge() {

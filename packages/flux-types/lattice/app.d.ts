@@ -80,12 +80,13 @@ declare module "sol:app" {
   /**
    * The native runtime policies in force and who chose each: the payload
    * of the sticky "runtimePolicies" bus event, emitted on every engine
-   * build and re-sent whole on every change of a value in force or its
-   * source. `source` is "runtime" (the runtime's default), "app" (the
+   * build and re-sent whole on every change of a value in force, its
+   * source or the placement. `source` is "runtime" (the runtime's default), "app" (the
    * setter above) or "env" (a `SOLIDRT_*` measurement override, which wins
    * over the app). `snapshotRasterBudget.ms` is `Infinity` for no budget.
    * `powerPreference.placement` is where the frame threads run: "os" in
-   * both modes on a device without fast cores to give.
+   * both modes on a device without fast cores to give, and while the OS
+   * refuses them.
    * Prefer the @solidrt/core `runtimePolicies` record.
    */
   export interface RuntimePoliciesEvent {

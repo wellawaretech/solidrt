@@ -2,7 +2,7 @@
 // chose it, what a write changed, and which changes reach alloy.
 
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::policy::{
   parse_frame_pacing, Changed, Layered, PolicySource, PowerPreference, RuntimePolicies, SNAPSHOT_RASTER_BUDGET,
@@ -164,4 +164,40 @@ fn the_power_preference_env_override_wins() {
   assert_eq!(p.set_power_preference_env(PowerPreference::LowPower), BOTH);
   assert_eq!(p.set_power_preference_app(Some(PowerPreference::HighPerformance)), Changed::default());
   assert_eq!(p.snapshot().power_preference, (PowerPreference::LowPower, PolicySource::Env));
+}
+
+// An emit waits in the engine's queue behind the app's own code. A setter
+// that runs there emits its answer first, so the queued record must have it
+// too: the last record is the one the app keeps.
+#[test]
+fn a_queued_record_has_the_choice_made_since() {
+  let (policies, _rx, _platform) = policies();
+  let policies = Arc::new(Mutex::new(policies));
+  let lines = Arc::new(Mutex::new(Vec::new()));
+  let engine = {
+    let lines = lines.clone();
+    flux::FluxEngine::builder()
+      .module("sol:events", crate::plugins::events::SolEventsModule)
+      .logger(move |_, _, message| lines.lock().unwrap_or_else(PoisonError::into_inner).push(message.to_string()))
+      .build()
+  };
+  let exec = engine.exec_handle();
+  let entry = r#"
+    import { on } from "sol:events"
+    let off = on("runtimePolicies", ({ powerPreference: { mode, source } }) => { off(); console.log(`${mode} ${source}`) })
+  "#;
+  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+  let local = tokio::task::LocalSet::new();
+  runtime.block_on(local.run_until(engine.eval_module_or(
+    flux::ENTRY_MODULE.to_string(),
+    flux::ModuleCode::Source(entry.to_string()),
+    // The app has subscribed: an emit is queued, and its setter runs before it.
+    move |_, _| {
+      crate::plugins::app::emit_runtime_policies(&exec, &policies);
+      policies.lock().unwrap_or_else(PoisonError::into_inner).set_power_preference_app(Some(PowerPreference::LowPower));
+    },
+    |_| {},
+  )));
+  let lines = lines.lock().unwrap_or_else(PoisonError::into_inner).clone();
+  assert_eq!(lines, vec!["low-power app".to_string()]);
 }

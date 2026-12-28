@@ -1097,22 +1097,20 @@ fn ui_thread(
               log::info!(
                 "[sol] input devices: keyboard={keyboard} mouse={mouse} touch={touch} screen_keyboard={screen_keyboard} -> pacing default {pacing:?}, cadence hold default {hold:?}"
               );
-              let (changed, snapshot) = {
+              let changed = {
                 let mut policies = policies_events.lock().expect("runtime policies lock poisoned");
-                let changed = policies.set_frame_pacing_default(*touch) | policies.cadence.set_default(hold);
-                (changed, policies.snapshot())
+                policies.set_frame_pacing_default(*touch) | policies.cadence.set_default(hold)
               };
               if changed.any() {
                 if let Some(exec) = current_exec_policies.borrow().as_ref() {
-                  plugins::app::emit_runtime_policies(exec, snapshot);
+                  plugins::app::emit_runtime_policies(exec, &policies_events);
                 }
               }
             }
             AlloyEvent::FramePlacement => {
-              let snapshot = policies_events.lock().expect("runtime policies lock poisoned").snapshot();
-              log::info!("[sol] the frame threads' placement is now {:?}", snapshot.frame_placement);
+              log::info!("[sol] the frame threads' placement is now {:?}", alloy::frame_placement());
               if let Some(exec) = current_exec_policies.borrow().as_ref() {
-                plugins::app::emit_runtime_policies(exec, snapshot);
+                plugins::app::emit_runtime_policies(exec, &policies_events);
               }
             }
             _ => {}
@@ -1631,14 +1629,13 @@ fn ui_thread(
       // previous app's choices and the hold it learned were its own. The
       // policies in force go to the new engine's sticky cache here, on
       // every build, so a late reader in core always finds them.
-      let snapshot = {
+      {
         let mut policies = policies.lock().expect("runtime policies lock poisoned");
         policies.clear_app();
         policies.cadence.reset();
-        policies.snapshot()
-      };
+      }
       platform.set_text_rendering(alloy::rendertree::text::glyphs::TextRendering::default());
-      plugins::app::emit_runtime_policies(&engine.exec_handle(), snapshot);
+      plugins::app::emit_runtime_policies(&engine.exec_handle(), &policies);
       alloy_cmd_tx.send(alloy::AlloyCommand::EmitInitEvents).ok();
       // The window icon and title follow the app like the sandbox and fonts
       // do: the installed manifest's icon and displayName, or the client's

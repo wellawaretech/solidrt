@@ -96,8 +96,17 @@ fn a_refusal_is_told_and_tried_again_at_once() {
   TAKEN.set(false);
   assert!(threads.renew(now + REPLACE_INTERVAL));
   assert_eq!(threads.outcome(), FramePlacement::Os);
-  // A choice made before the news is read is what a read answers.
-  TAKEN.set(true);
-  threads.set(FramePlacement::FastCores, now);
-  assert_eq!(threads.outcome(), FramePlacement::FastCores);
+}
+
+#[test]
+fn a_refusal_to_a_late_thread_is_news() {
+  let (ui, raster) = two_threads();
+  let now = Instant::now();
+  let mut threads = FrameThreads::new(record);
+  threads.register(Role::Ui, ui, now);
+  assert_eq!(threads.set(FramePlacement::FastCores, now), FramePlacement::FastCores);
+  TAKEN.set(false);
+  threads.register(Role::Raster, raster, now);
+  assert_eq!(threads.outcome(), FramePlacement::Os, "a read does not wait for the news");
+  assert!(threads.renew(now), "the embedder has not heard it");
 }
