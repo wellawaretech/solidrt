@@ -927,8 +927,8 @@ Appended during the work.
   `itemSize`, one margin prop, the row's props read once for the list. A spacer
   ahead of the rows instead of the margin of the first one saves 1.8 percent, and
   needs a second spacer beside a pinned row; it was left out.
-- **Stage B: mutants.** 102 changes of one rule each in the virtualizer, its
-  table, the skin and the scroll handle, against the tests: 100 are found. The
+- **Stage B: mutants.** 103 changes of one rule each in the virtualizer, its
+  table, the skin and the scroll handle, against the tests: 101 are found. The
   two that are not are the two of the point above that change the cost alone.
 
 ## Decided during the work
@@ -1166,6 +1166,13 @@ above, this one holds.
   frame that scrolls it in pushed the rows below it for a frame. Rejected: a
   second flag for rows that were painted in the overscan. No test and no random
   run needed it.
+  One limit stays, as before: when a frame scrolls all that was in view past the
+  overscan, and the rows it brings in are much smaller than their estimate, the
+  rows that just left can come back into view at its end. Rejected for it: an
+  anchor that is not mounted any more. The distance of the scroll is right then,
+  but in random lists without an overscan the frames at the round bound went from
+  66 to 83 and the holes from 2 to 4, and a glide from tall rows into short ones
+  stopped at the bound at the default overscan too.
 - **After a batch the viewport is enough.** The rule was half of the overscan
   after the first batch, and the viewport after the second. Evidence: 300 random
   lists had the same number of holes (none) and fewer rounds with one rule.
