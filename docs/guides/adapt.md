@@ -193,7 +193,8 @@ render(() => <App />)
 ```
 
 Then the arrow keys, Tab, a gamepad and the remote control move the focus
-between the components. Enter selects.
+between the components. Enter and the south button of a gamepad select. Escape
+and the east button go back.
 
 ## Functions that a device does not have
 

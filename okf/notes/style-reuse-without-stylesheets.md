@@ -32,8 +32,8 @@ resolves in JS at the renderer, and each `<text>` under the provider gets
 the values as its own per-element property writes, so it stays inside that
 constraint. The components `Window` provides the theme's body style.
 
-One thing genuinely missing, scoped by the same constraint:
-[state-variant-selection](../backlog/state-variant-selection.md).
+The states a control draws by (hover, press, focus) carry their rules in
+`createPress` ([state-variant-selection](../done/state-variant-selection.md)).
 
 Extracted 2026-08-13 from a deferred item that mixed this answer with the two
 gaps. Deliberately not flagged on the website.

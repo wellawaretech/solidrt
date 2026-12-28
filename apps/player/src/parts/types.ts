@@ -1,5 +1,5 @@
 // Cross-screen types and small helpers shared by the player screens.
-import { theme, policy, type StyleProps } from "@solidrt/components"
+import { theme, type StyleProps } from "@solidrt/components"
 
 export type DevState = "idle" | "searching" | "connecting" | "connected"
 
@@ -7,8 +7,8 @@ export type DevState = "idle" | "searching" | "connecting" | "connected"
 // draws its own), spread into a style. Present while focused under the
 // focusRing policy; empty otherwise. Text-colored rather than primary so it
 // stays visible on primary-filled surfaces.
-export function focusRing(focused: boolean, radius?: number): StyleProps {
-  if (!focused || !policy.focusRing) return {}
+export function focusRing(focusVisible: boolean, radius?: number): StyleProps {
+  if (!focusVisible) return {}
   return {
     borderWidth: 2,
     borderColor: theme.color.text,

@@ -22,8 +22,9 @@ has to know how a remote travels through SDL on Android:
   code "Select", key "Unidentified").
 - A mapped pad's buttons come from SDL's Android auto-mapping, built from
   `InputDevice.hasKeys` (`SDLControllerManager.getButtonMask`; DPAD_CENTER
-  sets the "a" bit). Remotes routinely fail that probe for BACK, which is
-  why alloy's `take_back_edge` reads raw button 4 on Android. A remote that
+  sets the "a" bit). A device can fail that probe for BACK, so ore's
+  `take_back_edge` reads raw button 4 on Android, and SDL maps the Back key of
+  a device without a B button to "b", which ore corrects to "back". A remote that
   fails it for DPAD_CENTER too delivers its OK press to neither a key event
   nor `gamepads()`: the app cannot see it at all.
 - Nothing tells the app which connected pad is the remote. `gamepad()` with

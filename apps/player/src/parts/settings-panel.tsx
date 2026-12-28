@@ -101,14 +101,14 @@ export function SettingsPanel() {
               style={(s: PressState) => ({
                 backgroundColor: s.hovered ? theme.color.overlayHover : "transparent",
                 borderRadius: theme.radius.md,
-                ...focusRing(s.focused),
+                ...focusRing(s.focusVisible),
               })}
             >
               <Icon src={fullscreen() ? MINIMIZE_SVG : MAXIMIZE_SVG} size={22} />
             </Pressable>
           </View>
           <DetailCard title="Appearance">
-            <Pressable focusable onPress={cycleMode} style={(s: PressState) => focusRing(s.focused)}>
+            <Pressable focusable onPress={cycleMode} style={(s: PressState) => focusRing(s.focusVisible)}>
               <SegmentedControl
                 options={[
                   { value: "system", label: "System" },

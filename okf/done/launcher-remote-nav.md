@@ -122,6 +122,15 @@ Bonus: any joystick-classified device sending KEYCODE_BACK (e.g. a
 keyboard/mouse dongle that got opened as a pad) lands on the same
 back intent.
 
+Corrected 2026-12-28: the reason that `pad.button(Button::Back)` never went
+true is in SDL, not in the probe. For a device with a Back key and no B button,
+SDL's Android auto-mapping binds the Back key to "b"
+(`SDL_CreateMappingForAndroidGamepad`), so the remote's Back read as "east",
+seen on a TV. ore now gives such a pad the mapping "back" before it opens it
+(`back_as_back` in `ore/src/gamepad.rs`). The raw read stays for a
+pad whose mapping has no entry for button 4: SDL's database has pads whose left
+stick clicks as that button, and there it is no Back.
+
 ## Superseded analysis (kept for the record)
 
 First TV round: remote dpad/center navigate (they arrive as GAMEPAD

@@ -1,13 +1,26 @@
 import { createSignal, createMemo, createTap, onSettled, focusedNode } from "@solidrt/core"
 import type { PointerEvent, KeyEvent } from "@solidrt/core"
 import { registerNavAction } from "./focus-nav"
+import { policy } from "./policy"
 import { theme } from "./theme"
 
 // A live view of a recognizer's state, not a snapshot: the fields are getters,
 // so a consumer that reads one inside a JSX prop or child expression tracks that
 // signal there and nothing else re-runs. Read them in those positions, not
 // eagerly into a local, or the read lands in whatever scope destructured it.
-export type PressState = { pressed: boolean; hovered: boolean; focused: boolean; pending: boolean }
+//
+// The states are the ones to draw. `pressed` and `hovered` are false while the
+// control is disabled, and `hovered` is false for a finger, which rests on
+// nothing, and under the touch interaction policy. `focused` is the plain fact,
+// for behaviour; `focusVisible` is the one to draw a ring by (CSS
+// :focus-visible): focused, under the focusRing policy.
+export type PressState = {
+  pressed: boolean
+  hovered: boolean
+  focused: boolean
+  focusVisible: boolean
+  pending: boolean
+}
 
 export interface PressOptions {
   // A returned promise marks the press `pending` until it settles - further
@@ -47,7 +60,7 @@ export interface PressOptions {
 // onPress as the node's nav action, and the focus navigation's `select`
 // action (Enter, Space, the remote center key, the pad's south button, or
 // whatever the app bound) runs it while the node holds focus (see
-// focus-nav.ts). `focused` mirrors the node's focus for styling (a ring).
+// focus-nav.ts).
 // A nav activation shows the pressed state briefly (theme.motion.fast, the
 // feedback timing), so a key or pad press reads like a tap: the `select`
 // edge carries no hold to track, so the flash is timed, not held.
@@ -56,7 +69,7 @@ export interface PressOptions {
 // root on it exactly as Button and Switch do, instead of wrapping Pressable
 // (okf/plans/component-gestures.md).
 export function createPress(options: PressOptions) {
-  let [hovered, setHovered] = createSignal(false)
+  let [over, setOver] = createSignal(false)
   let [flashing, setFlashing] = createSignal(false)
   let node: { id: number } | null = null
   let unregisterNav: (() => void) | null = null
@@ -86,7 +99,8 @@ export function createPress(options: PressOptions) {
   let tap = createTap({ onTap: activate })
   // Pressed while a pointer holds the tap inside the node, or while a nav
   // activation's flash runs.
-  let pressed = createMemo(() => tap.pressed() || flashing())
+  let pressed = createMemo(() => (tap.pressed() || flashing()) && !options.disabled)
+  let hovered = createMemo(() => over() && !options.disabled && policy.interaction !== "touch")
 
   // Focus is derived from core's reactive focus rather than tracked through
   // the onFocus/onBlur handlers - one source of truth. Memoized so a focus
@@ -98,6 +112,7 @@ export function createPress(options: PressOptions) {
     let id = focusedNode()
     return id != null && id === node?.id
   })
+  let focusVisible = createMemo(() => focused() && policy.focusRing)
 
   // One stable object of getters, handed out as-is. Returning a fresh snapshot
   // instead would read both signals at call time, making them dependencies of
@@ -116,6 +131,9 @@ export function createPress(options: PressOptions) {
     },
     get focused() {
       return focused()
+    },
+    get focusVisible() {
+      return focusVisible()
     },
     get pending() {
       return pending()
@@ -177,11 +195,11 @@ export function createPress(options: PressOptions) {
       options.onPointerCancel?.(e)
     },
     onPointerEnter: (e: PointerEvent) => {
-      setHovered(true)
+      if (e.pointerType !== "touch") setOver(true)
       options.onPointerEnter?.(e)
     },
     onPointerLeave: (e: PointerEvent) => {
-      setHovered(false)
+      if (e.pointerType !== "touch") setOver(false)
       options.onPointerLeave?.(e)
     },
     onKeyDown: (e: KeyEvent) => {
@@ -195,5 +213,5 @@ export function createPress(options: PressOptions) {
     },
   }
 
-  return { pressed, hovered, focused, pending, state, ref, handlers, cancel }
+  return { pressed, hovered, focused, focusVisible, pending, state, ref, handlers, cancel }
 }

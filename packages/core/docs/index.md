@@ -258,6 +258,10 @@ prevent it, the default of the platform applies. On Android, the default is
 `background()`: the system keeps the app behind the other apps. On the other
 platforms, the default is `exit()`.
 
+To go back from a control of the app, call `requestBack()`. It runs the same
+handlers without the default of the platform. It returns `false` if no handler
+prevented the event.
+
 **`onSuspend`.** This hook runs when the user goes to a different app on
 Android or iOS. It never runs on a desktop. Save the state of the session
 here. The handler can be async: the runtime waits for the promise that it

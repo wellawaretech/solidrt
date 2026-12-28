@@ -101,7 +101,7 @@ export function Select<T>(props: SelectProps<T>) {
       >
         <PressFeedback
           pressed={press.pressed()}
-          hovered={(press.hovered() && policy.interaction !== "touch") || (press.focused() && policy.focusRing)}
+          hovered={press.hovered() || press.focusVisible()}
         />
         <text transition={colorFade()} {...bodyText(p.option.value === value() ? theme.color.primary : theme.color.text)}>{p.option.label}</text>
       </view>
@@ -267,6 +267,9 @@ export function Select<T>(props: SelectProps<T>) {
     onPress: () => {
       setOpen(!open())
     },
+    get disabled() {
+      return props.disabled
+    },
   })
   // Theme-level per-component overrides merged under the instance style.
   let styled = () => ({ ...theme.components.select, ...props.style })
@@ -277,7 +280,7 @@ export function Select<T>(props: SelectProps<T>) {
     backgroundColor: theme.color.surface,
     ...theme.components.select,
     ...props.style,
-    ...(press.focused() && policy.focusRing ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
+    ...(press.focusVisible() ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
   })
   // The chevron flips while the picker is open; travel motion, so it snaps
   // under reduced motion (the flip itself stays).
@@ -323,8 +326,8 @@ export function Select<T>(props: SelectProps<T>) {
         radius={style().borderRadius}
         material={style().material}
         glow={style().glow}
-        pressed={press.pressed() && !props.disabled}
-        hovered={press.hovered() && !props.disabled && policy.interaction !== "touch"}
+        pressed={press.pressed()}
+        hovered={press.hovered()}
         outline={(style().borderWidth ?? 0) > 0 ? { color: style().borderColor ?? "transparent", width: style().borderWidth! } : null}
         fillTransition={split().background}
         onFillTransitionEnd={transitionEndFor("background", props.onTransitionEnd)}

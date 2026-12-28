@@ -1,7 +1,6 @@
 import { Show, children, untrack, withAlpha } from "@solidrt/core"
 import { createPress } from "./press"
 import { theme } from "./theme"
-import { policy } from "./policy"
 import { space } from "./spacing"
 import { typeStyle } from "./typography"
 import { Spinner } from "./spinner"
@@ -95,13 +94,11 @@ export function Button(props: ButtonProps) {
   let isText = () => typeof resolved() === "string" || typeof resolved() === "number"
   // props (not a literal) so a swapped-in onPress is read at event time.
   let press = createPress(props)
-  let pressed = () => !props.disabled && press.pressed()
-  let hovered = () => !props.disabled && press.hovered() && policy.interaction !== "touch"
   // A face with depth sinks on press; a flat one shrinks instead.
   let sinks = () => surfaceSinks(role(), elevation(), styled().material)
   let style = () => ({
     ...styled(),
-    ...(press.focused() && policy.focusRing ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
+    ...(press.focusVisible() ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
     backgroundColor: bg(),
     borderRadius: radius(),
     // Always a number: a scale that flips from a number back to undefined
@@ -151,9 +148,9 @@ export function Button(props: ButtonProps) {
         radius={radius()}
         material={styled().material}
         glow={props.disabled ? null : styled().glow}
-        chrome={variant() !== "ghost" || pressed() || hovered()}
-        pressed={pressed()}
-        hovered={hovered()}
+        chrome={variant() !== "ghost" || press.pressed() || press.hovered()}
+        pressed={press.pressed()}
+        hovered={press.hovered()}
         outline={(style().borderWidth ?? 0) > 0 ? { color: style().borderColor ?? "transparent", width: style().borderWidth! } : null}
         fillTransition={split().background}
         onFillTransitionEnd={transitionEndFor("background", props.onTransitionEnd)}

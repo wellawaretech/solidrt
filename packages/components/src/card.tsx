@@ -48,16 +48,20 @@ export function Card(props: CardProps) {
   let hasBorder = () => styled().borderWidth != null || styled().borderColor != null
 
   let node: { id: number } | undefined
-  // Pointer position over the card, 0..1 per axis; null when not over it.
+  // Position of a pointer that hovers over the card, 0..1 per axis; null when
+  // none does. A finger does not hover (createPress's rule).
   let [pointer, setPointer] = createSignal<[number, number] | null>(null)
   let lifts = () => props.lift === true && policy.interaction !== "touch"
   let track = (e: PointerEvent) => {
     // Without a point on the card (behind the eye of a perspective, under a
     // scale of 0) the glare stays where it is.
-    if (!lifts() || !node || e.localX === null || e.localY === null) return
+    if (e.pointerType === "touch" || !lifts() || !node || e.localX === null || e.localY === null) return
     let box = getLayoutBox(node)
     if (!box || box.width === 0 || box.height === 0) return
     setPointer([e.localX / box.width, e.localY / box.height])
+  }
+  let leave = (e: PointerEvent) => {
+    if (e.pointerType !== "touch") setPointer(null)
   }
   let glare = () => {
     let p = pointer()
@@ -97,7 +101,7 @@ export function Card(props: CardProps) {
       opacity={styled().opacity}
       onPointerMove={lifts() ? track : undefined}
       onPointerEnter={lifts() ? track : undefined}
-      onPointerLeave={lifts() ? () => setPointer(null) : undefined}
+      onPointerLeave={lifts() ? leave : undefined}
     >
       <Surface
         role="surface"

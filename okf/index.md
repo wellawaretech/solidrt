@@ -1193,10 +1193,6 @@ Shaped, not started.
   breaks the standard; move them to the captured-intrinsics helper the en-US
   Intl item added, after a release measurement of what it costs on the
   per-call paths.
-- **[Every widget hand-wires its own hover/pressed/disabled variants](backlog/state-variant-selection.md)** [2026-07-26]
-  Button picks fill/hover/label with a switch over its variant and derives the
-  background from press state by hand, and every other widget repeats the
-  pattern; a helper that selects a prop bundle from state would collapse it.
 - **[The stats window has no present-interval jank counter, so a repeated frame can pass every figure clean](backlog/stats-present-interval-jank.md)** [2026-08-31]
   missedPresents (raster-side, demand-gated, run-based counting) is
   implemented and is the figure probes quote; remaining are maxPresentGapMs
@@ -3851,6 +3847,13 @@ Finished, kept for the reasoning.
   navigate, with a test per starter in CI; --with picks the extensions without
   a terminal; the dev server's control API answers its own machine only, --lan
   or not, unless --lan-control opens it.
+- **[Every widget hand-wires its own hover/pressed/disabled variants](done/state-variant-selection.md)** [2026-12-28]
+  Done 2026-12-28 - createPress reported raw states, so every control repeated
+  the same rules (no hover for touch, nothing while disabled, a ring only
+  under the focusRing policy). The states now carry those rules, and a new
+  focusVisible is the one to draw a ring by. Beside it, core has
+  requestBack(), and the focus navigation has a cancel action on the pad's
+  east button.
 - **[Do not embolden a static face that is already bold](done/static-bold-face-double-bold.md)** [2026-12-18]
   A static 700 face registered under its own alias and drawn with fontWeight
   700 gets synthetic bold on top of its own, because Face::synthetic_bold

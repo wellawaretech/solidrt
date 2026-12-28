@@ -135,7 +135,7 @@ export function ScanScreen() {
                 style={(s: PressState) => ({
                   backgroundColor: s.hovered ? SCRIM_HOVER : SCRIM,
                   borderRadius: TAP_TARGET / 2,
-                  ...focusRing(s.focused, TAP_TARGET / 2),
+                  ...focusRing(s.focusVisible, TAP_TARGET / 2),
                 })}
               >
                 <Icon src={CLOSE_SVG} size={22} color="white" />

@@ -25,7 +25,7 @@ export function BackButton(props: { onPress: () => void }) {
       style={(s: PressState) => ({
         backgroundColor: s.hovered ? theme.color.overlayHover : "transparent",
         borderRadius: theme.radius.md,
-        ...focusRing(s.focused),
+        ...focusRing(s.focusVisible),
       })}
     >
       <Icon src={ARROW_LEFT_SVG} size={22} />

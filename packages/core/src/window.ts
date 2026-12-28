@@ -792,7 +792,8 @@ let backHandlers: ((e: BackEvent) => void)[] = []
  * elsewhere. Apps without a handler get the platform's behavior, which is
  * the correct zero-effort default. An Escape keydown that no key handler
  * consumed (`stopPropagation`) runs the same stack without the default
- * action: Escape closes the topmost overlay and never leaves the app.
+ * action: Escape closes the topmost overlay and never leaves the app. So does
+ * `requestBack()`, for a control of the app's own.
  *
  * Handlers form a stack: the most recently registered runs first and the first
  * to prevent ends the dispatch, so each screen or overlay owns one step of the
@@ -811,6 +812,35 @@ export function onBack(fn: (e: BackEvent) => void) {
   }
   if (getOwner()) onCleanup(cleanup)
   return cleanup
+}
+
+// The back stack: top down, stopping at the first handler that prevents.
+// Returns whether one did.
+function dispatchBack(): boolean {
+  let prevented = false
+  let e: BackEvent = {
+    preventDefault: () => {
+      prevented = true
+    },
+  }
+  // Copy first: a handler may unregister (itself or others) mid-dispatch.
+  let stack = [...backHandlers]
+  for (let i = stack.length - 1; i >= 0 && !prevented; i--) stack[i]!(e)
+  return prevented
+}
+
+/**
+ * Runs the back stack from the app: offers a back to the `onBack` handlers, the
+ * most recent first, as the user's back does. For a control of the app's own
+ * that closes what is open or goes back (a gamepad button, a gesture). Without
+ * the platform's default action, as Escape does, so it never leaves the app.
+ *
+ * Returns whether a handler took it (`preventDefault`). With false there was
+ * nothing to go back from, and the app decides: `background()`, `exit()`, or
+ * nothing.
+ */
+export function requestBack(): boolean {
+  return dispatchBack()
 }
 
 // ------ Window ----------------
@@ -1059,24 +1089,6 @@ export function attachWindow(nodeId: number) {
       observed("onScroll", e.target, { x: e.x, y: e.y }),
     )
 
-    // The back stack: top down, stopping at the first handler that prevents.
-    // The native triggers (the Android button, the pad's back, the dev chord)
-    // carry the platform default when none does; an unconsumed Escape runs
-    // the same stack without it, since Escape closes what is open and never
-    // leaves the app.
-    let dispatchBack = (platformDefault: boolean) => {
-      let prevented = false
-      let e: BackEvent = {
-        preventDefault: () => {
-          prevented = true
-        },
-      }
-      // Copy first: a handler may unregister (itself or others) mid-dispatch.
-      let stack = [...backHandlers]
-      for (let i = stack.length - 1; i >= 0 && !prevented; i--) stack[i]!(e)
-      if (!prevented && platformDefault) backDefault()
-    }
-
     // Key events dispatch along the focused node's ancestor chain, leaf->root
     // (the pointer bubbling contract), so a container hears keys from focused
     // descendants and the window root hears everything: <window onKeyDown> is
@@ -1099,14 +1111,19 @@ export function attachWindow(nodeId: number) {
         getEventHandler(id, handler)?.(e)
         if (stopped) break
       }
-      if (!stopped && handler === "onKeyDown" && e.key === "Escape") dispatchBack(false)
+      if (!stopped && handler === "onKeyDown" && e.key === "Escape") dispatchBack()
     }
 
     unsubKeyDown = on("keydown", (raw: any) => dispatchKey(raw, "onKeyDown"))
 
     unsubKeyUp = on("keyup", (raw: any) => dispatchKey(raw, "onKeyUp"))
 
-    unsubBack = on("back", () => dispatchBack(true))
+    // The native triggers (the Android button, the pad's back, the dev chord)
+    // carry the platform default when no handler prevents it. The unconsumed
+    // Escape above and requestBack() run the same stack without it.
+    unsubBack = on("back", () => {
+      if (!dispatchBack()) backDefault()
+    })
 
     unsubTextInput = on("textInput", (e: any) => {
       let id = focusedNode()

@@ -22,7 +22,7 @@ export function ScanButton(props: { onPress: () => void }) {
       style={(s: PressState) => ({
         backgroundColor: s.hovered ? theme.color.overlayHover : "transparent",
         borderRadius: theme.radius.md,
-        ...focusRing(s.focused),
+        ...focusRing(s.focusVisible),
       })}
     >
       <Icon src={QR_SVG} size={22} />

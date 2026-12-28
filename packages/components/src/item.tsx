@@ -2,7 +2,6 @@ import { Show, children, untrack } from "@solidrt/core"
 import type { LayoutProps } from "@solidrt/core"
 import { createPress } from "./press"
 import { theme } from "./theme"
-import { policy } from "./policy"
 import { space } from "./spacing"
 import { typeStyle } from "./typography"
 import { Surface } from "./surface"
@@ -58,7 +57,7 @@ export function Item(props: ItemProps) {
   let elevation = (): ElevationLevel => styled().elevation ?? "flat"
   let hasBorder = () => styled().borderWidth != null || styled().borderColor != null
   let pressed = () => interactive() && press.pressed()
-  let hovered = () => interactive() && press.hovered() && policy.interaction !== "touch"
+  let hovered = () => interactive() && press.hovered()
 
   // Resolved once via children(): the typeof probe and the mount site must
   // share one build (see Button).
@@ -112,7 +111,7 @@ export function Item(props: ItemProps) {
         pressed={pressed()}
         hovered={hovered()}
         outline={
-          press.focused() && policy.focusRing
+          press.focusVisible()
             ? { color: theme.color.ring, width: theme.borderWidth.focus }
             : hasBorder()
               ? { color: styled().borderColor ?? theme.color.border, width: styled().borderWidth ?? theme.borderWidth.sm }

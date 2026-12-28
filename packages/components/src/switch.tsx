@@ -2,7 +2,6 @@ import { createSignal } from "@solidrt/core"
 import type { LayoutProps } from "@solidrt/core"
 import { createPress } from "./press"
 import { pill, theme } from "./theme"
-import { policy } from "./policy"
 import { densityScale } from "./density"
 import { Surface, surfaceSinks } from "./surface"
 import type { ElevationLevel, StyleProps, TransitionProps, TransitionStyleProp, TransitionViewProp } from "./types"
@@ -44,10 +43,14 @@ export function Switch(props: SwitchProps) {
     if (props.value === undefined) setInternal(next)
     props.onChange?.(next)
   }
-  let press = createPress({ onPress: toggle })
-  // Widens the glow; hover counts only where a pointer can hover (the
-  // tint's rule).
-  let active = () => press.pressed() || (press.hovered() && policy.interaction !== "touch")
+  let press = createPress({
+    onPress: toggle,
+    get disabled() {
+      return props.disabled
+    },
+  })
+  // Widens the glow.
+  let active = () => press.pressed() || press.hovered()
 
   let w = () => Math.round(W * densityScale())
   let h = () => Math.round(H * densityScale())
@@ -58,7 +61,7 @@ export function Switch(props: SwitchProps) {
     borderRadius: pill(h()),
     ...theme.components.switch,
     ...props.style,
-    ...(press.focused() && policy.focusRing ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
+    ...(press.focusVisible() ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
   })
   let thumbElevation = (): ElevationLevel => style().elevation ?? "raised"
   let sinks = () => surfaceSinks("control", thumbElevation(), style().material)

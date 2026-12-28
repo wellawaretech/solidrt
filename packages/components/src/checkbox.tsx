@@ -2,7 +2,6 @@ import { createSignal, Show } from "@solidrt/core"
 import type { LayoutProps } from "@solidrt/core"
 import { createPress } from "./press"
 import { theme } from "./theme"
-import { policy } from "./policy"
 import { densityScale } from "./density"
 import { Icon } from "./icon"
 import { Surface } from "./surface"
@@ -37,10 +36,14 @@ export function Checkbox(props: CheckboxProps) {
     if (props.checked === undefined) setInternal(next)
     props.onChange?.(next)
   }
-  let press = createPress({ onPress: toggle })
-  // Widens the glow; hover counts only where a pointer can hover (the
-  // tint's rule).
-  let active = () => press.pressed() || (press.hovered() && policy.interaction !== "touch")
+  let press = createPress({
+    onPress: toggle,
+    get disabled() {
+      return props.disabled
+    },
+  })
+  // Widens the glow.
+  let active = () => press.pressed() || press.hovered()
 
   let size = () => Math.round(SIZE * densityScale())
   // The checkmark in box-relative fractions, so it scales with the density.
@@ -56,7 +59,7 @@ export function Checkbox(props: CheckboxProps) {
     borderRadius: theme.radius.sm,
     ...theme.components.checkbox,
     ...props.style,
-    ...(press.focused() && policy.focusRing ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
+    ...(press.focusVisible() ? { borderWidth: theme.borderWidth.focus, borderColor: theme.color.ring } : {}),
   })
 
   let split = () => splitTransition(props.transition)

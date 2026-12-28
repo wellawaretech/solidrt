@@ -2,7 +2,6 @@ import { createMemo, createSignal, For, Show, getBoundingBox, onCleanup, onLayou
 import type { LayoutProps } from "@solidrt/core"
 import { createPress } from "./press"
 import { theme } from "./theme"
-import { policy } from "./policy"
 import { space } from "./spacing"
 import { typeStyle } from "./typography"
 import { Surface, facePaint } from "./surface"
@@ -123,7 +122,7 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
       elevation: elevation(),
       material: styled().material,
       glow: indicator() && !props.disabled ? styled().glow : null,
-      pressed: pressedValue() !== undefined && pressedValue() === value(),
+      pressed: !props.disabled && pressedValue() !== undefined && pressedValue() === value(),
     })
 
   let split = () => splitTransition(props.transition, ["indicator"])
@@ -219,6 +218,9 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
             onPointerDown: () => setPressedValue(() => opt.value),
             onPointerUp: () => setPressedValue(undefined),
             onPointerCancel: () => setPressedValue(undefined),
+            get disabled() {
+              return props.disabled
+            },
           })
           onCleanup(() => segs.delete(opt))
           return (
@@ -242,10 +244,10 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
             >
               <PressFeedback
                 pressed={press.pressed()}
-                hovered={press.hovered() && !props.disabled && policy.interaction !== "touch"}
+                hovered={press.hovered()}
                 radius={corners(i())}
               />
-              <Show when={press.focused() && policy.focusRing}>
+              <Show when={press.focusVisible()}>
                 <d-rect drawStyle="stroke" color={theme.color.ring} strokeWidth={theme.borderWidth.focus} radius={corners(i())} />
               </Show>
               <text

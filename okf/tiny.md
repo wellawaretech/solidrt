@@ -30,13 +30,6 @@ symptom shows. A heading that outgrows this file splits into its own.
 
 - `/dialog` and the `get_dialog`/`answer_dialog` tools have no automated test over the HTTP hop (the plugin and the harness are tested; the route was verified by hand on 2026-10-15): add one beside packages/test/tests/debug.test.tsx.
 
-## Components
-
-`packages/components`.
-
-- A pad's east button (B) as a cancel: consoles close menus and leave fields with it, but the only pad back trigger today is the back/select button (alloy's `take_back_edge`), and east is a game action on most pads, so it needs a decision (a `uiBindings` entry the app can drop, or nothing) rather than a default.
-
-
 ## 3d
 
 `packages/3d`.

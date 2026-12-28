@@ -268,7 +268,9 @@ than one entry, and at the root leaves the event to the platform default
 (background on Android, exit elsewhere). With tabs the step is the one
 described above. It registers before anything it
 renders, so a dialog or a screen that registers its own `onBack` gets the
-event first, as before.
+event first, as before. Core's `requestBack()` runs the same step without
+the platform default; the east button of a gamepad does so under
+`createFocusNav`.
 
 `useBlocker(fn)` guards leaving the current entry while the component is
 mounted: back, navigate and replace ask it first. Return `false` to stay,

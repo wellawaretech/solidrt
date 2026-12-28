@@ -79,7 +79,7 @@ export function NavShell(props: NavShellProps) {
           material={styled().material}
           glow={null}
           pressed={press.pressed()}
-          hovered={(press.hovered() && policy.interaction !== "touch" && p.item.value !== value()) || (press.focused() && policy.focusRing)}
+          hovered={(press.hovered() && p.item.value !== value()) || press.focusVisible()}
         />
         {p.item.icon}
         <text transition={colorFade()} color={labelColor(p.item)} {...typeStyle("caption")}>
@@ -140,7 +140,7 @@ export function NavShell(props: NavShellProps) {
                   material={styled().material}
                   glow={null}
                   pressed={press.pressed()}
-                  hovered={(press.hovered() && policy.interaction !== "touch" && item.value !== value()) || (press.focused() && policy.focusRing)}
+                  hovered={(press.hovered() && item.value !== value()) || press.focusVisible()}
                 />
                 {item.icon}
                 <text

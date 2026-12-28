@@ -1,4 +1,30 @@
-use crate::gamepad::{GamepadCommand, Gamepads, PressLatch};
+use crate::gamepad::{back_as_back, raw_back_unmapped, GamepadCommand, Gamepads, PressLatch};
+
+// The strings are as SDL hands them out: guid, name, entries, crc.
+#[test]
+fn a_back_key_that_sdl_maps_to_b_is_back() {
+  let remote = "05000000aabb0000ccdd000011780000,*,a:b0,b:b4,dpup:b11,dpdown:b12,crc:1a2b,";
+  let corrected = back_as_back(remote).expect("the back key is on b");
+  assert_eq!(corrected, "05000000aabb0000ccdd000011780000,*,a:b0,back:b4,dpup:b11,dpdown:b12,crc:1a2b,");
+  assert_eq!(back_as_back(&corrected), None, "corrected once");
+}
+
+#[test]
+fn a_pad_with_a_b_button_keeps_its_mapping() {
+  assert_eq!(back_as_back("05000000aabb0000ccdd00001f780000,*,a:b0,b:b1,back:b4,crc:1a2b,"), None);
+  // Another button on "b", and an index that only starts with a 4.
+  assert_eq!(back_as_back("05000000aabb0000ccdd00001f780000,*,a:b13,b:b12,crc:1a2b,"), None);
+  assert_eq!(back_as_back("05000000aabb0000ccdd00001f780000,*,a:b0,b:b40,crc:1a2b,"), None);
+}
+
+#[test]
+fn the_raw_back_button_counts_only_where_the_mapping_is_silent() {
+  assert!(raw_back_unmapped("05000000aabb0000ccdd000001780000,*,a:b0,dpup:b11,dpdown:b12,crc:1a2b,"));
+  assert!(raw_back_unmapped("05000000aabb0000ccdd000001780000,*,a:b0,leftx:a4,guide:b14,crc:1a2b,"));
+  // The mapping has it as back, and as the left stick's click.
+  assert!(!raw_back_unmapped("05000000aabb0000ccdd00001f780000,*,a:b0,b:b1,back:b4,crc:1a2b,"));
+  assert!(!raw_back_unmapped("05000000aabb0000ccdd0000fffe3f80,Pad,a:b1,b:b17,back:b15,leftstick:b4,crc:1a2b,"));
+}
 
 #[test]
 fn a_down_and_an_up_in_one_read_give_one_pressed_snapshot_then_a_released_one() {
@@ -120,17 +146,16 @@ fn a_latched_press_then_its_level_is_one_edge() {
   assert!(back_edge(&mut latch, RELEASED), "a short press after it");
 }
 
-// On Android a mapped pad whose mapping has Back sends two down events for
-// one press (the gamepad button's, then the joystick button's), and the
-// drain can split them over two turns.
+// Two pads whose back buttons go down together are one press, and the drain
+// can split their events over two turns.
 #[test]
-fn two_down_events_of_one_press_split_over_two_turns_are_one_edge() {
+fn two_pads_down_together_split_over_two_turns_are_one_edge() {
   let mut latch = PressLatch::default();
   latch.press_back();
   assert!(back_edge(&mut latch, PHYSICAL), "the first down event");
   latch.press_back();
-  assert!(!back_edge(&mut latch, PHYSICAL), "the second down event is the same press");
-  // Released and pressed again between two reads, two events each.
+  assert!(!back_edge(&mut latch, PHYSICAL), "the second pad's down event is the same press");
+  // Both released and pressed again between two reads.
   latch.release_back();
   latch.release_back();
   latch.press_back();
@@ -139,7 +164,7 @@ fn two_down_events_of_one_press_split_over_two_turns_are_one_edge() {
 }
 
 #[test]
-fn two_downs_and_two_ups_in_one_drain_are_one_edge() {
+fn two_pads_down_and_up_in_one_drain_are_one_edge() {
   let mut latch = PressLatch::default();
   latch.press_back();
   latch.press_back();

@@ -1,7 +1,7 @@
 // What every pane draws with: the icons (Lucide paths, inlined so the source
 // stays ASCII), the focus ring this app's own pressables wear (Button draws
 // its own), and the icon button the pane headers use.
-import { Icon, Pressable, Text, policy, space, theme, type PressState, type StyleProps } from "@solidrt/components"
+import { Icon, Pressable, Text, space, theme, type PressState, type StyleProps } from "@solidrt/components"
 import { clientLabel, type Client } from "./servers"
 
 const LUCIDE = (body: string) =>
@@ -31,8 +31,8 @@ export const TAP_TARGET = 44
 
 // The focus-navigation ring, spread into a style. Text-colored so it stays
 // visible on any fill.
-export function focusRing(focused: boolean, radius?: number): StyleProps {
-  if (!focused || !policy.focusRing) return {}
+export function focusRing(focusVisible: boolean, radius?: number): StyleProps {
+  if (!focusVisible) return {}
   return {
     borderWidth: 2,
     borderColor: theme.color.text,
@@ -54,7 +54,7 @@ export function IconButton(props: { icon: string; onPress: () => void }) {
       style={(state: PressState) => ({
         backgroundColor: state.hovered ? theme.color.overlayHover : "transparent",
         borderRadius: theme.radius.md,
-        ...focusRing(state.focused),
+        ...focusRing(state.focusVisible),
       })}
     >
       <Icon src={props.icon} size={22} />
@@ -78,7 +78,7 @@ export function ClientChoice(props: { client: Client; active: boolean; onPress: 
             ? theme.color.overlayHover
             : "transparent",
         borderRadius: theme.radius.md,
-        ...focusRing(state.focused),
+        ...focusRing(state.focusVisible),
       })}
     >
       <Text>{clientLabel(props.client)}</Text>

@@ -28,7 +28,7 @@ export interface PressableProps extends InputProps, TransitionProps {
 // A pressable box: the createPress semantics (see press.ts) on a styled view.
 // When disabled, it takes no pointer events at all. Focus navigation is
 // opt-in via `focusable` (Button turns it on by default): a focused Pressable
-// activates on Enter/Space/remote-select and exposes `focused` through the
+// activates on Enter/Space/remote-select and exposes `focusVisible` through the
 // press state for the caller's ring styling.
 export function Pressable(props: PressableProps) {
   let press = createPress(props)

@@ -92,7 +92,7 @@ export function ContextMenu(props: ContextMenuProps) {
       >
         <PressFeedback
           pressed={press.pressed()}
-          hovered={(press.hovered() && policy.interaction !== "touch") || (press.focused() && policy.focusRing)}
+          hovered={press.hovered() || press.focusVisible()}
         />
         <text transition={colorFade()} {...bodyText(p.item.disabled ? theme.color.textMuted : theme.color.text)}>{p.item.label}</text>
       </view>

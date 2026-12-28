@@ -11,6 +11,7 @@ import {
   keyboard,
   onCleanup,
   onLayout,
+  requestBack,
   setFocus,
   untrack,
 } from "@solidrt/core"
@@ -30,10 +31,10 @@ import type { Binding, GamepadDevice, InputMap, KeyboardDevice, Scroll, Vec2 } f
 //   shuffle) silently scrambles.
 //
 // The nav reads no device (ARCHITECTURE.md: controls through an
-// abstraction, never direct event handling). It consumes the three UI
-// actions of an input map - `navigate` (vec2), `cycle` (axis), `select`
-// (button) - the way Flutter's focus widgets consume intents and Godot's
-// controls the ui_* actions. A component library must work with nothing
+// abstraction, never direct event handling). It consumes the four UI
+// actions of an input map - `navigate` (vec2), `cycle` (axis), `select` and
+// `cancel` (buttons) - the way Flutter's focus widgets consume intents and
+// Godot's controls the ui_* actions. A component library must work with nothing
 // wired, as those two do, so a nav created bare binds the standard set
 // itself (uiBindings over the keyboard and every pad) on a map of its own,
 // reachable as `nav.input` for rebinding; given `input`, it consumes the
@@ -47,9 +48,10 @@ import type { Binding, GamepadDevice, InputMap, KeyboardDevice, Scroll, Vec2 } f
 // NAV_REPEAT_INTERVAL), so pads and remotes walk the way keyboards used to
 // through key repeat. Activation is one path: the `select` press runs the
 // focused node's action from the registry below, for Enter, Space, the
-// remote's center key and the pad's south button alike. Purely additive to
-// pointer input: nothing is focused until the first navigation press, and
-// pointer presses work unchanged throughout.
+// remote's center key and the pad's south button alike. `cancel` is a back
+// within the app (core's requestBack): it closes what is open, and never
+// leaves the app. Purely additive to pointer input: nothing is focused until
+// the first navigation press, and pointer presses work unchanged throughout.
 
 type Direction = "up" | "down" | "left" | "right"
 
@@ -64,9 +66,15 @@ const NAV_THRESHOLD = 0.5
 /** The UI actions the focus navigation consumes: `navigate` (vec2, the
  * direction to move focus in the screen convention, x right and y down),
  * `cycle` (axis: +1 steps to the next candidate in reading order, -1 to
- * the previous) and `select` (button: activate the focused control). An
- * app's own map declares them by spreading this object. */
-export const uiActions = { navigate: "vec2", cycle: "axis", select: "button" } as const
+ * the previous), `select` (button: activate the focused control) and `cancel`
+ * (button: close what is open or go back, as Escape does). An app's own map
+ * declares them by spreading this object. */
+export let uiActions = {
+  navigate: "vec2",
+  cycle: "axis",
+  select: "button",
+  cancel: "button",
+} as const
 export type UiActions = typeof uiActions
 
 export type UiDevices = { keyboard?: KeyboardDevice; gamepad?: GamepadDevice }
@@ -74,9 +82,11 @@ export type UiDevices = { keyboard?: KeyboardDevice; gamepad?: GamepadDevice }
 /**
  * The standard UI bindings: the arrows on `navigate`, Tab and Shift+Tab
  * on `cycle`, Enter, Space and the remote's center key (code "Select") on
- * `select` for the keyboard; the dpad and the left stick on `navigate` and
- * the south button on `select` for a pad. What a bare createFocusNav
- * binds; an app with its own map applies it with `input.bind(...)`.
+ * `select` for the keyboard; the dpad and the left stick on `navigate`, the
+ * south button on `select` and the east button on `cancel` for a pad. The
+ * keyboard has no `cancel`: an Escape that nothing consumed is a back already.
+ * What a bare createFocusNav binds; an app with its own map applies it with
+ * `input.bind(...)`.
  */
 export function uiBindings(devices: UiDevices): Binding[] {
   let out: Binding[] = []
@@ -92,7 +102,12 @@ export function uiBindings(devices: UiDevices): Binding[] {
   }
   let pad = devices.gamepad
   if (pad) {
-    out.push({ action: "navigate", source: pad.dpad }, { action: "navigate", source: pad.leftStick }, { action: "select", source: pad.button("south") })
+    out.push(
+      { action: "navigate", source: pad.dpad },
+      { action: "navigate", source: pad.leftStick },
+      { action: "select", source: pad.button("south") },
+      { action: "cancel", source: pad.button("east") },
+    )
   }
   return out
 }
@@ -201,8 +216,8 @@ export function pushNavScope(node: { id: number }): () => void {
 export interface FocusNavOptions {
   /**
    * The input map to consume the UI actions from: it must declare
-   * `navigate`, `cycle` and `select` with the kinds of `uiActions`, and the
-   * app binds it (uiBindings or its own) and spreads its handlers on the
+   * `navigate`, `cycle`, `select` and `cancel` with the kinds of `uiActions`,
+   * and the app binds it (uiBindings or its own) and spreads its handlers on the
    * window. Without one the nav makes its own map bound to the standard set
    * over the keyboard and every pad, which `nav.input` exposes for
    * rebinding.
@@ -221,25 +236,27 @@ export interface FocusNavOptions {
 
 type Placed = { id: number; x: number; y: number }
 
-/**
- * Creates focus navigation over the `focusable` elements: spatial movement on
- * `navigate`, sequential on `cycle`, activation on `select`, consumed from an
- * input map (see FocusNavOptions.input). Spread the map's handlers on the
- * window - keys arrive there only when no focused component consumed them,
- * so a TextInput being edited keeps its caret keys:
- *
- *   let nav = createFocusNav()
- *   <window {...nav.handlers}>...
- *
- * Call it inside a component/root scope: its effects and repeat timers live
- * there. move/tab/activate are the verbs, for custom triggers.
- */
 let defaultMap = (): InputMap<UiActions> => {
   let map = createInputMap(uiActions)
   map.bind(uiBindings({ keyboard, gamepad: gamepad() }))
   return map
 }
 
+/**
+ * Creates focus navigation over the `focusable` elements: spatial movement on
+ * `navigate`, sequential on `cycle`, activation on `select`, a back within the
+ * app on `cancel`, consumed from an input map (see FocusNavOptions.input).
+ * Spread the map's handlers on the window - keys arrive there only when no
+ * focused component consumed them, so a TextInput being edited keeps its caret
+ * keys:
+ *
+ *   let nav = createFocusNav()
+ *   <window {...nav.handlers}>...
+ *
+ * Call it inside a component/root scope: its effects and repeat timers live
+ * there. One per app: each nav alive runs every press, so with two a `cancel`
+ * goes back twice. move/tab/activate are the verbs, for custom triggers.
+ */
 export function createFocusNav(options?: FocusNavOptions) {
   let currentScope = () => options?.scope?.() ?? scopeStack()[scopeStack().length - 1]
 
@@ -416,6 +433,7 @@ export function createFocusNav(options?: FocusNavOptions) {
   repeating(direction, move)
   repeating(cycleStep, tab)
   onCleanup(input.onPress("select", activate))
+  onCleanup(input.onPress("cancel", () => requestBack()))
 
   return { input, handlers: input.handlers, move, tab, activate }
 }

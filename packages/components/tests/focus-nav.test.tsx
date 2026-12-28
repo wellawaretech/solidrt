@@ -5,9 +5,9 @@
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
-import { For, focusedNode, onCleanup, setFocus } from "@solidrt/core"
+import { For, Show, createSignal, focusedNode, gamepad, onBack, onCleanup, onQuit, setFocus } from "@solidrt/core"
 import type { Scroll, Virtualizer } from "@solidrt/core"
-import { Button, NavShell, ScrollView, Text, TextInput, VirtualList, createFocusNav, createPress, theme } from "../src/index.ts"
+import { Button, Modal, NavShell, ScrollView, Text, TextInput, VirtualList, createFocusNav, createPress, theme } from "../src/index.ts"
 
 // A viewport three rows tall over ten rows.
 const ROW = 40
@@ -376,4 +376,89 @@ test("a focused cell of a list in a row of a list keeps both its cell and its ro
   await app.settle()
   expect(focusedName()).toBe("cell 0/1")
   expect(app.find({ label: "cell 0/1" }).visible).not.toBe(false)
+})
+
+/** A press of one button of a synthetic pad. */
+let padPress = (app: TestApp, button: string) =>
+  app.input([{ type: "gamepad", action: "set", slot: 0, buttons: [button], holdMs: 100 }])
+
+test("the pad's east button closes what is open, one step a press, and never leaves the app", async (app) => {
+  let steps: string[] = []
+  let offBack = onBack((e) => {
+    steps.push("screen")
+    if (steps.filter((step) => step === "screen").length === 1) e.preventDefault()
+  })
+  // An exit runs these first.
+  let quits = 0
+  let offQuit = onQuit(() => {
+    quits++
+  })
+  let [open, setOpen] = createSignal(false)
+  try {
+    await app.mount(() => {
+      let nav = createFocusNav()
+      return (
+        <window {...nav.handlers}>
+          <Text>under</Text>
+          <Show when={open()}>
+            <Modal
+              onClose={() => {
+                steps.push("modal")
+                setOpen(false)
+              }}
+            >
+              <Button>Fine</Button>
+            </Modal>
+          </Show>
+        </window>
+      )
+    })
+    await app.input([{ type: "gamepad", action: "connect" }])
+    setOpen(true)
+    await app.settle()
+    await padPress(app, "east")
+    await app.settle()
+    expect(steps).toEqual(["modal"])
+    expect(app.find({ text: "Fine" }).visible).toBe(false)
+    await padPress(app, "east")
+    expect(steps).toEqual(["modal", "screen"])
+    // Nothing takes this one: the app stays.
+    await padPress(app, "east")
+    await app.settle()
+    expect(steps).toEqual(["modal", "screen", "screen"])
+    expect(quits).toBe(0)
+    // An Escape is one back, not one more through the nav.
+    await app.key("Escape")
+    expect(steps).toEqual(["modal", "screen", "screen", "screen"])
+  } finally {
+    offBack()
+    offQuit()
+  }
+})
+
+test("an app takes the east button off cancel", async (app) => {
+  let backs = 0
+  let presses = 0
+  let offBack = onBack((e) => {
+    backs++
+    e.preventDefault()
+  })
+  try {
+    await app.mount(() => {
+      let nav = createFocusNav()
+      nav.input.disable("cancel")
+      nav.input.bind("select", gamepad().button("east"))
+      return (
+        <window {...nav.handlers}>
+          <Button onPress={() => presses++}>Go</Button>
+        </window>
+      )
+    })
+    await app.input([{ type: "gamepad", action: "connect" }])
+    await app.key("Tab")
+    await padPress(app, "east")
+    expect([presses, backs]).toEqual([1, 0])
+  } finally {
+    offBack()
+  }
 })

@@ -85,8 +85,8 @@ the app applies and edits, never a default.
   back reads at once (Unreal keeps, Unity resets). Edge callbacks see the
   switch as a release or a press.
 - **The UI layer binds a default; app controls do not.** Focus navigation
-  in components consumes `navigate` (vec2), `cycle` (axis) and `select`
-  (button) - Flutter's intents, Godot's ui_* actions, Unity's UI module -
+  in components consumes `navigate` (vec2), `cycle` (axis), `select` and
+  `cancel` (buttons) - Flutter's intents, Godot's ui_* actions, Unity's UI module -
   and, created bare, binds `uiBindings` over the keyboard and every pad on
   a map of its own (`nav.input`), because a component library must work
   with nothing wired, as all three do. The cameras stay inert without a

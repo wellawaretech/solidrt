@@ -195,12 +195,16 @@ struct SyntheticPad {
 // or through the raw joystick API otherwise - SDL refuses to guess a layout
 // it doesn't know, but for an app's purposes a plain 2-button stick is a pad.
 //
-// A mapped pad also keeps a raw joystick handle to the same device (SDL
-// refcounts the open): Android's auto-mapping is built from a hasKeys probe
-// that TV remotes routinely fail for their Back key, so the mapping can lack
-// the back entry even though the press arrives as raw button 4 - the Android
-// driver sends gamepad-button enum values as joystick button indices. The
-// raw handle lets take_back_edge read past that gap.
+// `raw_back` is for one gap in Android's auto-mapping. It is built from a
+// hasKeys probe, so for a device that fails it for its Back key the mapping
+// has no entry for raw button 4, though the press arrives as that button -
+// the Android driver sends gamepad-button enum values as joystick button
+// indices. For such a pad this holds a raw handle to the same device (SDL
+// refcounts the open), and take_back_edge reads the button there. A mapping
+// that names the button has its say: most give it "back", some of SDL's
+// database the left stick's click (see `raw_back_unmapped`). None elsewhere,
+// where raw indices are device-arbitrary. The other gap, a Back key that the
+// auto-mapping calls "B", is closed before the open (see `back_as_back`).
 //
 // A synthetic pad (the dev tools' input injection) sits in the same slots
 // with a held state, so the snapshot, the coalescing, the sticky replay
@@ -208,15 +212,43 @@ struct SyntheticPad {
 // being the mapped vocabulary. It has no events, so nothing of it is
 // latched (see `PressLatch`).
 enum Pad {
-  Mapped { pad: Gamepad, joystick: Option<Joystick> },
+  Mapped { pad: Gamepad, raw_back: Option<Joystick> },
   Raw(Joystick),
   Synthetic(SyntheticPad),
 }
 
 // SDL_GAMEPAD_BUTTON_BACK: on the Android joystick driver, raw button
-// indices are the gamepad-button enum values.
-#[cfg(target_os = "android")]
+// indices are the gamepad-button enum values, for a pad whose mapping does
+// not say otherwise.
 const RAW_BACK_INDEX: u32 = 4;
+
+/// `mapping` with the Back key as "back", or None when it needs no change.
+/// Android only: for a device with a Back key and no B button, a TV remote,
+/// SDL's auto-mapping binds the Back key to "b", for UI navigation by "b"
+/// (SDL_CreateMappingForAndroidGamepad). Here the raw Back button is the back
+/// trigger already (see `Gamepads::take_back_edge`), so one press would be a
+/// back and an "east" too, and an app that goes back on "east" would go back
+/// twice. The snapshot names the button for what it is.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn back_as_back(mapping: &str) -> Option<String> {
+  let as_b = format!("b:b{RAW_BACK_INDEX}");
+  let as_back = format!("back:b{RAW_BACK_INDEX}");
+  if !mapping.split(',').any(|entry| entry == as_b) {
+    return None;
+  }
+  let entries: Vec<&str> =
+    mapping.split(',').map(|entry| if entry == as_b { as_back.as_str() } else { entry }).collect();
+  Some(entries.join(","))
+}
+
+/// Whether `mapping` has no entry for the raw Back button. With one, the
+/// mapping says what the button is, and it is not Back for every pad: SDL's
+/// Android database has pads whose left stick clicks as that index.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn raw_back_unmapped(mapping: &str) -> bool {
+  let raw = format!("b{RAW_BACK_INDEX}");
+  !mapping.split(',').any(|entry| entry.split_once(':').is_some_and(|(_, source)| source == raw))
+}
 
 impl Pad {
   fn id(&self) -> u32 {
@@ -299,21 +331,16 @@ impl Pad {
 ///   again between two reads; without one, the edge is the level's rise, as
 ///   for a back button already held when its pad connects.
 ///
-/// One physical back press can come as more than one down event, and the
-/// level and the events are two channels. On Android a mapped pad whose
-/// mapping has Back sends two down events for one press (the gamepad
-/// button's, then the joystick button's), and two up events for its
-/// release; one drain can split them. SDL sets a button's level before it
-/// queues its event, and on Android's own driver it does so on the Java
-/// thread, so a read can find the level of a press whose down event comes
+/// The level and the events are two channels. SDL sets a button's level
+/// before it queues its event, and on Android's own driver it does so on the
+/// Java thread, so a read can find the level of a press whose down event comes
 /// out of a later wait (and a pad that connects with back held reads it at
 /// its open). So the latch keeps whether a back press is in progress: the
 /// first back down event, or a rise of a physical pad's back level, starts
 /// one; a back up event ends it. Only the down event that starts a press
-/// is latched; a down event while one is in progress is that press's own
-/// and is dropped. For one press the events come down, down, up, up, so
-/// the press after a release is latched and is a second edge however the
-/// drains split them.
+/// is latched; a down event while one is in progress is that press's own, or
+/// a second pad's in the same press, and is dropped. The press after a
+/// release is latched and is a second edge however the drains split them.
 ///
 /// The mute clears the presses (`clear`), and the table latches nothing
 /// while muted; a back up event reaches the latch muted too. Axes are not
@@ -345,8 +372,7 @@ impl PressLatch {
 
   /// A down event of a pad's back button: latched when it starts a press,
   /// which is then in progress; dropped while one is in progress already
-  /// (its twin down event, or a press the level's rise reported; see the
-  /// type).
+  /// (see the type).
   pub(crate) fn press_back(&mut self) {
     if !self.back_in_progress {
       self.back = true;
@@ -573,12 +599,27 @@ impl Gamepads {
         if self.slot_of(which.raw()).is_some() {
           return; // already open (SDL can re-announce)
         }
-        let Some((gamepad, joystick)) = &self.sdl else {
+        let Some((gamepad, joystick)) = &mut self.sdl else {
           return;
         };
         let id = *which;
+        #[cfg(target_os = "android")]
+        let raw_back = {
+          let mapping = gamepad.mapping_for_id(id).unwrap_or_default();
+          match back_as_back(&mapping).map(|corrected| gamepad.set_mapping(id, &corrected)) {
+            // The back edge must not go with it.
+            Some(Err(e)) => {
+              log::warn!("[ore] pad mapping not corrected, its back button reads as east: {e}");
+              true
+            }
+            _ => raw_back_unmapped(&mapping),
+          }
+        };
+        #[cfg(not(target_os = "android"))]
+        let raw_back = false;
         let opened = if gamepad.is_gamepad(id) {
-          gamepad.open(id).map(|pad| Pad::Mapped { pad, joystick: joystick.open(id).ok() }).map_err(|e| e.to_string())
+          let raw_back = if raw_back { joystick.open(id).ok() } else { None };
+          gamepad.open(id).map(|pad| Pad::Mapped { pad, raw_back }).map_err(|e| e.to_string())
         } else {
           joystick.open(id).map(Pad::Raw).map_err(|e| e.to_string())
         };
@@ -619,11 +660,10 @@ impl Gamepads {
               self.latch.press(slot, name);
             }
           }
-          // Android: the raw back button of a mapped pad, for the back edge
-          // only (see take_back_edge); its other joystick buttons come as
-          // gamepad events.
-          #[cfg(target_os = "android")]
-          Some(Pad::Mapped { .. }) if index == RAW_BACK_INDEX => self.latch.press_back(),
+          // The back button that a pad's mapping lacks, for the back edge
+          // only (see `Pad`); its other joystick buttons come as gamepad
+          // events.
+          Some(Pad::Mapped { raw_back: Some(_), .. }) if index == RAW_BACK_INDEX => self.latch.press_back(),
           _ => {}
         }
       }
@@ -659,13 +699,11 @@ impl Gamepads {
         }
       }
       SdlEvent::JoyButtonUp { which, button_idx, .. } => {
-        // Android: the raw back button of a mapped pad (see the down arm).
-        #[cfg(target_os = "android")]
-        if u32::from(*button_idx) == RAW_BACK_INDEX && self.is_mapped(which.raw()) {
+        // The back button that a pad's mapping lacks (see the down arm).
+        let slot = self.slot_of(which.raw()).and_then(|slot| self.slots[slot].as_ref());
+        if u32::from(*button_idx) == RAW_BACK_INDEX && matches!(slot, Some(Pad::Mapped { raw_back: Some(_), .. })) {
           self.latch.release_back();
         }
-        #[cfg(not(target_os = "android"))]
-        let _ = (which, button_idx);
         if !self.muted {
           self.dirty = true;
         }
@@ -743,28 +781,14 @@ impl Gamepads {
   /// `PressLatch`), so a press shorter than one read of the pads is still
   /// one request, or the rise of the back level, read now; holding is one
   /// request, and a press the rise reported is not one again when its down
-  /// event comes out of a later wait, nor a press whose second down event
-  /// does (Android's mapped pads). On Android the latch also takes the
-  /// raw back button of a mapped pad (see the Pad doc comment). Muted, no
+  /// event comes out of a later wait. On Android the back button of a pad
+  /// whose mapping lacks it counts too (see the Pad doc comment). Muted, no
   /// physical press is an edge; a synthetic one is.
   pub fn take_back_edge(&mut self) -> bool {
     let physical = self.slots.iter().flatten().any(|p| match p {
-      Pad::Mapped { pad, joystick } => {
-        if pad.button(Button::Back) {
-          return true;
-        }
-        // Android: read the raw button too - the auto-mapping may lack the
-        // back entry for TV remotes (see the Pad doc comment). Elsewhere raw
-        // indices are device-arbitrary, so only the mapping is trusted.
-        #[cfg(target_os = "android")]
-        {
-          joystick.as_ref().is_some_and(|j| j.button(RAW_BACK_INDEX).unwrap_or(false))
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-          let _ = joystick;
-          false
-        }
+      Pad::Mapped { pad, raw_back } => {
+        pad.button(Button::Back)
+          || raw_back.as_ref().is_some_and(|joystick| joystick.button(RAW_BACK_INDEX).unwrap_or(false))
       }
       Pad::Raw(_) | Pad::Synthetic(_) => false,
     });

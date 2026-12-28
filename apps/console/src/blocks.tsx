@@ -139,7 +139,7 @@ function Row(props: { text: string; indent?: number; onPress: () => void }) {
       style={(state: PressState) => ({
         backgroundColor: state.hovered ? theme.color.overlayHover : "transparent",
         borderRadius: theme.radius.sm,
-        ...focusRing(state.focused, theme.radius.sm),
+        ...focusRing(state.focusVisible, theme.radius.sm),
       })}
     >
       <Text variant="caption">{props.text}</Text>
@@ -232,7 +232,7 @@ const BLOCKS: { [K in Block["kind"]]: Renderer<K> } = {
       <Pressable
         focusable
         onPress={() => ctx.zoom(entry)}
-        style={(state: PressState) => focusRing(state.focused)}
+        style={(state: PressState) => focusRing(state.focusVisible)}
       >
         <Image
           src={entry.png}

@@ -2,7 +2,6 @@ import { createSignal, createContext, useContext, Show, children } from "@solidr
 import type { LayoutProps } from "@solidrt/core"
 import { createPress } from "./press"
 import { pill, theme } from "./theme"
-import { policy } from "./policy"
 import { densityScale } from "./density"
 import { typeStyle } from "./typography"
 import { Surface } from "./surface"
@@ -92,11 +91,15 @@ export function Radio(props: RadioProps) {
 
   // Theme-level per-component overrides merged under the instance style.
   let styled = () => ({ ...theme.components.radio, ...props.style })
-  let press = createPress({ onPress: () => ctx.select(props.value) })
+  let press = createPress({
+    onPress: () => ctx.select(props.value),
+    get disabled() {
+      return disabled()
+    },
+  })
   // The circle doubles as the focus ring: ring color at the focus width.
-  let focusRing = () => press.focused() && policy.focusRing
-  let ringColor = () => (focusRing() ? theme.color.ring : selected() ? theme.color.primary : theme.color.border)
-  let ringWidth = () => (focusRing() ? theme.borderWidth.focus : 2)
+  let ringColor = () => (press.focusVisible() ? theme.color.ring : selected() ? theme.color.primary : theme.color.border)
+  let ringWidth = () => (press.focusVisible() ? theme.borderWidth.focus : 2)
   let boxed = () => styled().backgroundColor != null || styled().borderRadius != null || (styled().borderWidth ?? 0) > 0
 
   let split = () => splitTransition(props.transition)

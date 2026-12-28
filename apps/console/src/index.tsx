@@ -93,7 +93,7 @@ function ServerCard(props: {
     <Pressable
       focusable
       onPress={props.onPress}
-      style={(state: PressState) => focusRing(state.focused, theme.radius.lg)}
+      style={(state: PressState) => focusRing(state.focusVisible, theme.radius.lg)}
     >
       {(state: PressState) => (
         <Card

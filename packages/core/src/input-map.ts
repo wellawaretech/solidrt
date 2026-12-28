@@ -165,6 +165,9 @@ export interface InputMap<A extends ActionsDecl> {
    * preset's return). Returns the remover for what this call bound. */
   bind<N extends keyof A & string>(action: N, ...sources: InputSource[]): () => void
   bind(bindings: Binding[]): () => void
+  /** Drops a bound source, by identity: the one bind() was given or
+   * bindings() lists. Another source of the same button is not bound here,
+   * and does nothing. */
   unbind(action: keyof A & string, source: InputSource): void
   /** Current bindings, of one action or all, in binding order. */
   bindings(action?: keyof A & string): Binding[]

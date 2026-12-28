@@ -117,7 +117,7 @@ function AppCard(props: {
     <Pressable
       focusable
       onPress={props.onPress}
-      style={(s: PressState) => focusRing(s.focused, theme.radius.lg)}
+      style={(s: PressState) => focusRing(s.focusVisible, theme.radius.lg)}
     >
       {(s: PressState) => (
         <Card
@@ -604,7 +604,7 @@ export function HomeScreen() {
                     style={(s: PressState) => ({
                       backgroundColor: s.hovered ? theme.color.overlayHover : "transparent",
                       borderRadius: theme.radius.md,
-                      ...focusRing(s.focused),
+                      ...focusRing(s.focusVisible),
                     })}
                   >
                     <Icon src={GEAR_SVG} size={22} />
