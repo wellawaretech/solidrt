@@ -1449,6 +1449,23 @@ test("a change that waits: a row that shrinks in a glide leaves the rows in view
   expect(Math.abs(placeOf(probe, 501) - (placeOf(probe, 500) + actual(500))) < ROUNDING).toBe(true)
 })
 
+for (let more of [false, true]) {
+  test(`a change that waits${more ? ", and one more with it" : ""}: scrolled past where it is, it moves nothing in view`, async (app) => {
+    let { probe, setItems, open } = await waitingList(app)
+    // The new row is behind the first one in view then.
+    probe.scroll.scrollBy({ y: -200, behavior: "instant" })
+    await app.settle()
+    let { start } = probe.list.visible()
+    expect(start < 499).toBe(true)
+    let at = placeOf(probe, start)
+    if (more) setItems((now) => now.filter((item) => item !== 600))
+    open()
+    await steps(app, probe, 3)
+    expect(app.find({ label: "late" }).exists).toBe(true)
+    expect(Math.abs(placeOf(probe, start) - at) < ROUNDING).toBe(true)
+  })
+}
+
 test("a change that waits: scrollToIndex lands on the row, whatever changes size on the way", async (app) => {
   let { probe, setExtra, setBehind } = await waitingList(app)
   probe.list.scrollToIndex(504, { align: "start" })

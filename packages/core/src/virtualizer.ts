@@ -328,8 +328,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   let measuredNow = new Set<number>()
   // Whether the offset moved in it.
   let moving = false
-  // Whether the flush that runs carries an offset that the list wrote itself.
-  let correcting = false
   let target: Target | undefined
 
   // ---- What there is ----
@@ -446,10 +444,11 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     return covers(overscan() * OVERSCAN_KEPT) || (batches > 1 && covers(0))
   }
 
-  /** The painted offset in the content of a basis. */
+  /** The painted offset in the content of a basis. The signal can wait with a
+   * change of the data, where a read outside of tracking wants it as it is. */
   let offsetIn = (now: Basis) => {
-    let { at, basis } = place()
-    return basis === now ? at : at + now.shift
+    let { at: offset, basis } = getObserver() ? place() : { at, basis: placedIn }
+    return basis === now ? offset : offset + now.shift
   }
   /** The mounted rows; `short` when more are to come in, one in a frame. */
   type Window = IndexRange & { short?: boolean }
@@ -640,13 +639,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
 
   // ---- Taking it into use ----
 
-  /** Counts the shift of a basis anew, by where the rows are now. */
-  let reshift = (next: Basis) => {
-    next.shift = 0
-    next.pastEnd = false
-    keepInPlace(inUse!, next, next.movesInUse)
-  }
-
   /** Brings a basis up to date that takes the place of the one in use. The rows
    * can have been measured since it was made: a change of the data waits while
    * a new row does, and sizes that the app gives are not measured ones. Answers
@@ -663,7 +655,9 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     // the step of the change made too.
     let waited = next.since !== frames
     if (!inUse || !painted || !(late || waited)) return late
-    reshift(next)
+    next.shift = 0
+    next.pastEnd = false
+    keepInPlace(inUse, next, next.movesInUse)
     return true
   }
 
@@ -741,12 +735,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     // What this round wrote is of the sizes as they were.
     flush()
     write()
-    correcting = true
-    try {
-      flush()
-    } finally {
-      correcting = false
-    }
+    flush()
   }
 
   /** The target of an instant scroll that has reached it. */
@@ -806,7 +795,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       if (first) learn(table)
     })
     if (!news) return
-    if (next) reshift(next)
     batches++
     // Rows that moved nothing in view and are enough leave the layout as it
     // is; the window takes their sizes behind the frame (`afterFrame`).
@@ -929,7 +917,6 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       lastOffset = offset
       // Another scroll than the target's own, a finger's or the app's, takes
       // over.
-      if (correcting) target?.asked.push(offset)
       if (target && target.asked.length > 0 && !ownOffset(target, offset)) target = undefined
       if (!inUse) return
       // The view has the write already. One that it glides to is painted
@@ -961,10 +948,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     if (target.asked.length === 0) return true
     let offset = along(untrack(scroll.offset))
     if (along(untrack(scroll.position)) !== offset) return false
-    if (!ownOffset(target, offset)) return false
-    if (inUse!.table.fixed) return true
-    for (let { size } of inTree.values()) if (size === undefined) return false
-    return true
+    return ownOffset(target, offset)
   }
 
   // ---- The rounds and the end of a frame ----
@@ -1001,7 +985,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     if (!inUse) return
     round++
     if (reported.size > 0) measure()
-    else if (target) writeOffset(aim)
+    else aim()
     if (!restored && inUse.table.count > 0) setLaidOut(true)
     expectPaint()
   })

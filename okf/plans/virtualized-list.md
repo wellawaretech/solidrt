@@ -1080,14 +1080,19 @@ a drag cost twice what it does in a plain list.
   target**, when the destination shows the row. The rows between are not
   measured, and an offset alone would miss it now that the estimate stands.
 - **A change of the data that waits for a new row does not stop the list.**
-  What is written together with a signal that a waiting change depends on
-  waits too, so a row that was measured meanwhile held the scroll offset back:
-  the list did not scroll until the data was there. The shift goes in a flush
-  of its own then. When the change is taken into use, it is brought up to date
-  first: the sizes measured meanwhile, and a shift by where the rows are on
-  the screen now. The same path keeps the first row in place when `itemSize`
-  is taken away. A read of a range outside of tracking computes it, so that it
-  does not throw while a change waits.
+  What is written together with a signal that a waiting change depends on waits
+  too, so a row that was measured meanwhile held the scroll offset back: the
+  list did not scroll until the data was there. While a change waits, the
+  offset goes in a flush of its own, and what is measured goes in both tables,
+  the one on the screen and the waiting one. When the change is taken into use,
+  its shift is counted by where the rows are then. The same path keeps the
+  first row in place when `itemSize` is taken away. A range that is read
+  outside of tracking is computed, so that it is of now and does not throw.
+  One limit stays: rows that come into the window come from the same memo as
+  the new row, so they wait with it while that row is in the window. A scroll
+  further than the overscan shows a blank band then. A `<Loading>` in the row
+  avoids all of it, and the docs say so. Rejected: two chains of memos, one for
+  the data on the screen and one for the next, in every list for this case.
 - **Only a row that a frame painted in the window can be the anchor.** A row
   that the focus kept mounted far away counted as one once a jump brought it
   into the window, and pushed the row that the jump went to.
