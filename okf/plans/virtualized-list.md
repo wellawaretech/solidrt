@@ -888,9 +888,18 @@ Appended during the work.
   Backward with an estimate that is off, a frame has 2 rounds and 1 shift: the
   row is ahead of the anchor. With `itemSize` the layout cache reads are 97.
   On the desktop with release clients the JS of a frame went from 0.86 to
-  0.70 ms and the frame from 1.55 to 0.97 ms (medians), where the plain swap
+  0.69 ms and the frame from 1.55 to 0.95 ms (medians), where the plain swap
   has 0.48 and 0.69 ms. A window slid by hand, with a wrapper per row and two
-  spacers, has 0.56 and 0.75 ms: that much is the shape of a list.
+  spacers, has 0.56 and 0.75 ms: that much is the shape of a list. The goal of
+  the round, 1.25 times the JS of the plain swap, is not met: it is 1.4 times,
+  and 1.27 times in instructions of the process. What is left is the scroll
+  itself (the props of the view, its effect), the memo of the window and the
+  write of the sizes.
+- **Stage B: a cut of the offset is forgotten when its frame stops at the
+  round bound.** The next frame starts from what the clamp left. The bound is
+  not told to the JS side, so `createScroll` cannot know that the frame was
+  not finished. It was not seen in 4,200 frames of changes at the end of a
+  list, of which one stops at the bound now.
 - **Stage B: a fuzz of the reviewer** (random scrolls, drags, resizes, inserts
   and removals against a list with known sizes) found what the tests now hold:
   the pinned anchor, the removal in the step of a scroll, the holes at the
