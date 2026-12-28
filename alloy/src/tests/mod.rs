@@ -18,6 +18,7 @@ mod effects;
 mod fonts;
 mod frame;
 mod frame_spans;
+mod frame_threads;
 mod frame_timestamps;
 mod glyphs;
 mod gpu_gate;

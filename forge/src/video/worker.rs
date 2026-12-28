@@ -29,7 +29,6 @@
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use super::audio::{AudioOutput, AudioTrack};
@@ -220,67 +219,65 @@ impl Player {
     let thresholds = reader.live().map_or(Thresholds::FILE, |live| live.thresholds());
     let (controls, rx, shared) = Controls::new();
     let worker_shared = shared.clone();
-    thread::Builder::new()
-      .name(name.to_string())
-      .spawn(move || {
-        let shared = worker_shared;
-        let mut host = match make() {
-          Ok(host) => host,
-          Err(e) => {
-            log::warn!("[forge::video] presenter: {e}");
-            shared.set_error(e);
-            shared.set_finished(true);
-            drop(reader);
-            shared.set_exited();
-            return;
-          }
-        };
-        let audio = match (audio_info, audio) {
-          (Some(info), Some(output)) => match AudioTrack::new(&info, start_us, output) {
-            Ok(track) => Some(track),
-            Err(e) => {
-              log::warn!("[forge::video] {e} (playing silent)");
-              reader.set_tracks(true, false);
-              None
-            }
-          },
-          _ => None,
-        };
-        Worker {
-          presenter: host.presenter(),
-          reader,
-          audio,
-          audio_running: false,
-          rx,
-          shared: shared.clone(),
-          clock,
-          anchor: Anchor::new(),
-          sync: AudioSync::new(),
-          lost,
-          playing: false,
-          input_eos: false,
-          output_eos: false,
-          failed: false,
-          skip_until: None,
-          show_one: false,
-          epoch: 0,
-          resume_pending: false,
-          buffering: Buffering::new(thresholds),
-          catching_up: false,
-          input_stalled_since: None,
-          pending: VecDeque::new(),
-          dropped: 0,
-          releasing: false,
+    ore::threads::spawn_worker(name, move || {
+      let shared = worker_shared;
+      let mut host = match make() {
+        Ok(host) => host,
+        Err(e) => {
+          log::warn!("[forge::video] presenter: {e}");
+          shared.set_error(e);
+          shared.set_finished(true);
+          drop(reader);
+          shared.set_exited();
+          return;
         }
-        .run();
-        // The worker has dropped (the presenter, the audio track with its
-        // sink handle, the reader after joining its thread); the host goes
-        // now (its codec stopped and deleted, its surface released after
-        // it). Only then is the exit published.
-        drop(host);
-        shared.set_exited();
-      })
-      .map_err(|e| format!("spawn {name}: {e}"))?;
+      };
+      let audio = match (audio_info, audio) {
+        (Some(info), Some(output)) => match AudioTrack::new(&info, start_us, output) {
+          Ok(track) => Some(track),
+          Err(e) => {
+            log::warn!("[forge::video] {e} (playing silent)");
+            reader.set_tracks(true, false);
+            None
+          }
+        },
+        _ => None,
+      };
+      Worker {
+        presenter: host.presenter(),
+        reader,
+        audio,
+        audio_running: false,
+        rx,
+        shared: shared.clone(),
+        clock,
+        anchor: Anchor::new(),
+        sync: AudioSync::new(),
+        lost,
+        playing: false,
+        input_eos: false,
+        output_eos: false,
+        failed: false,
+        skip_until: None,
+        show_one: false,
+        epoch: 0,
+        resume_pending: false,
+        buffering: Buffering::new(thresholds),
+        catching_up: false,
+        input_stalled_since: None,
+        pending: VecDeque::new(),
+        dropped: 0,
+        releasing: false,
+      }
+      .run();
+      // The worker has dropped (the presenter, the audio track with its
+      // sink handle, the reader after joining its thread); the host goes
+      // now (its codec stopped and deleted, its surface released after
+      // it). Only then is the exit published.
+      drop(host);
+      shared.set_exited();
+    })
+    .map_err(|e| format!("spawn {name}: {e}"))?;
     Ok(Player { controls, info, reader: handle })
   }
 

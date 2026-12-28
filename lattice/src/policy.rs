@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use alloy::rendertree::PlatformContext;
-use alloy::{AlloyCommand, CadenceHold, FramePacing};
+use alloy::{AlloyCommand, CadenceHold, FramePacing, FramePlacement};
 
 use crate::cadence::CadencePolicy;
 
@@ -12,8 +12,8 @@ use crate::cadence::CadencePolicy;
 // a device fact or a constant, which the app may override and read back.
 // Each is layered (the runtime's default, the app's choice, the environment
 // override); lattice applies the value in force where it acts (alloy for
-// the frame pacing and the cadence hold, the platform for the snapshot
-// raster budget), and the sol:app module (plugins/app.rs) is the write path
+// the frame pacing, the cadence hold and the frame threads' placement, the
+// platform for the snapshot raster budget), and the sol:app module (plugins/app.rs) is the write path
 // and emits the read path, the sticky `runtimePolicies` event. Core's
 // `runtimePolicies` record adds the JS-side members (the touch tuning, the
 // text rendering source).
@@ -179,6 +179,58 @@ pub fn default_frame_pacing(touch: bool) -> FramePacing {
   }
 }
 
+/// What the app needs of the device: speed, or a long battery life. The names
+/// of the web's `powerPreference`, which there chooses a GPU adapter; here it
+/// chooses where the frame threads run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PowerPreference {
+  /// The frame threads stay on the fast cores: a burst of work is done
+  /// within its frame.
+  HighPerformance,
+  /// The OS places them, by their average load: mostly on the slow cores.
+  LowPower,
+}
+
+/// The runtime's default, on every device: an app is smooth without a word
+/// from its author, and one that runs a light animation for hours asks for
+/// `LowPower`.
+pub const DEFAULT_POWER_PREFERENCE: PowerPreference = PowerPreference::HighPerformance;
+
+impl PowerPreference {
+  /// The JS name (`setPowerPreference`, the `runtimePolicies` event).
+  pub fn name(self) -> &'static str {
+    match self {
+      PowerPreference::HighPerformance => "high-performance",
+      PowerPreference::LowPower => "low-power",
+    }
+  }
+
+  /// A preference by its JS name; None for anything else.
+  pub fn parse(text: &str) -> Option<Self> {
+    [PowerPreference::HighPerformance, PowerPreference::LowPower].into_iter().find(|p| p.name() == text)
+  }
+
+  fn placement(self) -> FramePlacement {
+    match self {
+      PowerPreference::HighPerformance => FramePlacement::FastCores,
+      PowerPreference::LowPower => FramePlacement::Os,
+    }
+  }
+}
+
+/// `SOLIDRT_POWER_PREFERENCE` (`high-performance` or `low-power`): the
+/// measurement override of the power preference, over the default and the
+/// app's choice. Read once, beside `frame_pacing_env_override`; anything
+/// else warns and is ignored.
+pub fn power_preference_env_override() -> Option<PowerPreference> {
+  let v = std::env::var("SOLIDRT_POWER_PREFERENCE").ok()?;
+  let preference = PowerPreference::parse(v.trim());
+  if preference.is_none() {
+    log::warn!("[sol] SOLIDRT_POWER_PREFERENCE={v}: expected high-performance or low-power; ignored");
+  }
+  preference
+}
+
 /// The values in force of the native policies and who chose each: what
 /// the `runtimePolicies` event carries.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -187,11 +239,15 @@ pub struct PolicySnapshot {
   pub cadence_hold: (CadenceHold, PolicySource),
   /// None is no budget.
   pub snapshot_raster_budget: (Option<Duration>, PolicySource),
+  pub power_preference: (PowerPreference, PolicySource),
+  /// What the power preference came to on this machine.
+  pub frame_placement: FramePlacement,
 }
 
 /// Lattice's native runtime policies, one owner: the layers of each, the
-/// application of every value in force (alloy for the frame pacing and the
-/// cadence hold, the platform for the snapshot raster budget), and the
+/// application of every value in force (alloy for the frame pacing, the
+/// cadence hold and the frame threads' placement, the platform for the
+/// snapshot raster budget), and the
 /// snapshot the `runtimePolicies` event carries. Shared by the
 /// input-device arm, the engine loop and every engine's sol:app.
 pub struct RuntimePolicies {
@@ -202,22 +258,26 @@ pub struct RuntimePolicies {
   pacing: Layered<FramePacing>,
   /// None is no budget (alloy's None, JS's Infinity).
   budget: Layered<Option<Duration>>,
+  power: Layered<PowerPreference>,
   alloy_cmd_tx: Sender<AlloyCommand>,
   platform: Arc<PlatformContext>,
 }
 
 impl RuntimePolicies {
-  /// The layers at the runtime's defaults; the budget's default reaches the
-  /// platform at once (alloy holds no budget until told).
+  /// The layers at the runtime's defaults; the defaults of the budget and
+  /// the power preference apply at once (alloy holds no budget, and leaves
+  /// its threads to the OS, until told).
   pub fn new(alloy_cmd_tx: Sender<AlloyCommand>, platform: Arc<PlatformContext>) -> Self {
     let policies = RuntimePolicies {
       cadence: CadencePolicy::new(alloy_cmd_tx.clone()),
       pacing: Layered::new(FramePacing::VsyncLocked),
       budget: Layered::new(Some(SNAPSHOT_RASTER_BUDGET)),
+      power: Layered::new(DEFAULT_POWER_PREFERENCE),
       alloy_cmd_tx,
       platform,
     };
     policies.apply_budget();
+    policies.apply_power();
     policies
   }
 
@@ -255,13 +315,37 @@ impl RuntimePolicies {
     changed
   }
 
+  /// The app's power preference; None hands it back. Under the environment
+  /// override it waits.
+  pub fn set_power_preference_app(&mut self, preference: Option<PowerPreference>) -> Changed {
+    if let (Some(env), Some(preference)) = (self.power.env(), preference) {
+      log::info!("[sol] power preference: the app's {preference:?} waits under the override {env:?}");
+    }
+    let changed = self.power.set_app(preference);
+    if changed.value {
+      self.apply_power();
+    }
+    changed
+  }
+
+  /// The power preference's measurement override, for the process's whole
+  /// life.
+  pub fn set_power_preference_env(&mut self, preference: PowerPreference) -> Changed {
+    let changed = self.power.set_env(preference);
+    if changed.value {
+      self.apply_power();
+    }
+    changed
+  }
+
   /// A new engine: every app layer goes back to the runtime's default. The
   /// cadence hold's always applies (a new app starts unheld).
   pub fn clear_app(&mut self) -> Changed {
     let pacing = self.pacing.clear_app();
     let pacing = self.apply_pacing(pacing);
     let budget = self.set_snapshot_raster_budget_app(None);
-    pacing | budget | self.cadence.set_app(None)
+    let power = self.set_power_preference_app(None);
+    pacing | budget | power | self.cadence.set_app(None)
   }
 
   /// The values in force and their sources.
@@ -270,6 +354,8 @@ impl RuntimePolicies {
       frame_pacing: (self.pacing.effective(), self.pacing.source()),
       cadence_hold: (self.cadence.effective(), self.cadence.source()),
       snapshot_raster_budget: (self.budget.effective(), self.budget.source()),
+      power_preference: (self.power.effective(), self.power.source()),
+      frame_placement: alloy::frame_placement(),
     }
   }
 
@@ -282,5 +368,9 @@ impl RuntimePolicies {
 
   fn apply_budget(&self) {
     self.platform.set_snapshot_raster_budget(self.budget.effective());
+  }
+
+  fn apply_power(&self) {
+    alloy::place_frame_threads(self.power.effective().placement());
   }
 }

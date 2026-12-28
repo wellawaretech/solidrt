@@ -4,7 +4,9 @@
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use crate::policy::{parse_frame_pacing, Changed, Layered, PolicySource, RuntimePolicies, SNAPSHOT_RASTER_BUDGET};
+use crate::policy::{
+  parse_frame_pacing, Changed, Layered, PolicySource, PowerPreference, RuntimePolicies, SNAPSHOT_RASTER_BUDGET,
+};
 use alloy::rendertree::PlatformContext;
 use alloy::{AlloyCommand, FramePacing};
 
@@ -134,4 +136,32 @@ fn the_frame_pacing_env_override_wins() {
   assert_eq!(p.set_frame_pacing_default(true), Changed::default());
   assert_eq!(pacing_sent(&rx), vec![]);
   assert_eq!(p.snapshot().frame_pacing, (FramePacing::SwapPaced, PolicySource::Env));
+}
+
+#[test]
+fn power_preference_names() {
+  for preference in [PowerPreference::HighPerformance, PowerPreference::LowPower] {
+    assert_eq!(PowerPreference::parse(preference.name()), Some(preference));
+  }
+  assert_eq!(PowerPreference::parse("default"), None);
+  assert_eq!(PowerPreference::parse(" low-power"), None, "the JS name is exact; the env reader trims");
+}
+
+#[test]
+fn the_power_preference_is_high_performance_until_the_app_chooses() {
+  let (mut p, _rx, _platform) = policies();
+  assert_eq!(p.snapshot().power_preference, (PowerPreference::HighPerformance, PolicySource::Runtime));
+  assert_eq!(p.set_power_preference_app(Some(PowerPreference::HighPerformance)), SOURCE_ONLY);
+  assert!(p.set_power_preference_app(Some(PowerPreference::LowPower)).value);
+  assert_eq!(p.snapshot().power_preference, (PowerPreference::LowPower, PolicySource::App));
+  assert_eq!(p.clear_app(), BOTH);
+  assert_eq!(p.snapshot().power_preference, (PowerPreference::HighPerformance, PolicySource::Runtime));
+}
+
+#[test]
+fn the_power_preference_env_override_wins() {
+  let (mut p, _rx, _platform) = policies();
+  assert_eq!(p.set_power_preference_env(PowerPreference::LowPower), BOTH);
+  assert_eq!(p.set_power_preference_app(Some(PowerPreference::HighPerformance)), Changed::default());
+  assert_eq!(p.snapshot().power_preference, (PowerPreference::LowPower, PolicySource::Env));
 }

@@ -340,7 +340,8 @@ mod imp {
       let pgid = libc::pid_t::try_from(pid)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("no such process id: {pid}")))?;
       sweep();
-      let spawned = Command::new(shell)
+      let mut guard = Command::new(shell);
+      guard
         .arg("-c")
         .arg(GUARD_SCRIPT)
         .arg(GUARD_NAME)
@@ -352,9 +353,8 @@ mod imp {
         .current_dir("/")
         // Its own group: a Ctrl+C or hangup aimed at this process's group
         // does not end the guard before the group it guards.
-        .process_group(0)
-        .spawn();
-      match spawned {
+        .process_group(0);
+      match crate::threads::released(|| guard.spawn()) {
         Ok(mut guard) => {
           // A shell that cannot run the script ends at once; one caught
           // here is said (the group runs without a lifeline), as is one the

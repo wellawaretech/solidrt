@@ -104,6 +104,23 @@ There are two engines:
 - A compiler (the `wasm-native` feature) on most targets. On calculations,
   it is 18x to 960x faster than JavaScript.
 
+## Fast cores or a long battery life
+
+Many phones and tablets have fast and slow CPU cores. By default, SolidRT
+keeps the threads that make the frames on the fast cores. Thus, a swipe and a
+fling are smooth.
+
+The cost is small. On a phone that was measured, an app at rest and a list that
+scrolls use the same power in both modes. A light animation that runs on every
+frame uses about 13% more CPU power, which is about 2% of the power of the
+phone.
+
+If your app shows a light animation for a long time, for example a clock, you
+can save that part. Call `setPowerPreference("low-power")`. The operating system
+then selects the cores, and a frame with much work can be late. To go back to
+the default, call `setPowerPreference(null)`. You can change the mode while the
+app runs.
+
 ## Your own engine code: Rust
 
 Code that must run at full native speed belongs in Rust. A

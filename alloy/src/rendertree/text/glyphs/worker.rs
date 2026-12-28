@@ -123,7 +123,7 @@ impl CellWorker {
     let (done_tx, done_rx) = channel::<CellsDone>();
     let cancelled = Arc::new(Mutex::new(HashSet::new()));
     let skip = cancelled.clone();
-    let thread = std::thread::Builder::new().name(name.to_string()).spawn(move || {
+    let thread = ore::threads::spawn_worker(name, move || {
       let mut rasterizer = Rasterizer::default();
       let mut inbox = Inbox::default();
       while let Some(mut job) = inbox.next(&job_rx) {

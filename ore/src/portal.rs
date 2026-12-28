@@ -80,7 +80,7 @@ pub(crate) fn settle_from_portal() {
     return;
   }
   STARTED.call_once(|| {
-    let spawned = std::thread::Builder::new().name("sol-portal-probe".into()).spawn(probe);
+    let spawned = crate::threads::spawn_worker("sol-portal-probe", probe);
     if let Err(e) = spawned {
       log::info!("[ore] portal introspection not started: {e}; dialog and link stay unknown");
     }

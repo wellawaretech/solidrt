@@ -336,9 +336,7 @@ impl Recorder {
     let (ready_tx, ready_rx) = mpsc::channel();
     let shared = Arc::new(RecorderShared { duration_us: AtomicI64::new(0), error: Mutex::new(None) });
     let thread_shared = shared.clone();
-    let thread = std::thread::Builder::new()
-      .name("sol-record".to_string())
-      .spawn(move || run(config, ready_tx, rx, thread_shared))
+    let thread = ore::threads::spawn_worker("sol-record", move || run(config, ready_tx, rx, thread_shared))
       .map_err(|e| StreamError::unsupported(format!("spawn the recorder thread: {e}")))?;
     match ready_rx.recv() {
       Ok(Ok(tracks)) => Ok(Recorder {
@@ -442,10 +440,7 @@ impl Drop for Recorder {
 }
 
 fn spawn_pump(name: &str, body: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>, StreamError> {
-  std::thread::Builder::new()
-    .name(name.to_string())
-    .spawn(body)
-    .map_err(|e| StreamError::unsupported(format!("spawn {name}: {e}")))
+  ore::threads::spawn_worker(name, body).map_err(|e| StreamError::unsupported(format!("spawn {name}: {e}")))
 }
 
 /// The video pump's cursor and its counts: frames taken and dropped.

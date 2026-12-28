@@ -19,7 +19,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 
 use tokio::sync::oneshot;
 
@@ -294,9 +294,7 @@ impl Reader {
     });
     let (answer, opened) = oneshot::channel();
     let worker = shared.clone();
-    let thread = thread::Builder::new()
-      .name("sol-video-reader".to_string())
-      .spawn(move || run(worker, open, answer))
+    let thread = ore::threads::spawn_worker("sol-video-reader", move || run(worker, open, answer))
       .map_err(|e| log::warn!("[forge::video] spawn reader: {e}"))
       .ok();
     (Reader { shared, thread }, opened)

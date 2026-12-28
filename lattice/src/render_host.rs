@@ -146,9 +146,7 @@ impl FrameWriters {
       .map(|index| {
         let shared = shared.clone();
         let prefix = prefix.to_string();
-        std::thread::Builder::new()
-          .name(format!("png-writer-{index}"))
-          .spawn(move || write_frames(&shared, &prefix))
+        ore::threads::spawn_worker(format!("png-writer-{index}"), move || write_frames(&shared, &prefix))
           .map_err(|e| format!("could not start the frame writer {index}: {e}"))
       })
       .collect::<Result<Vec<_>, _>>()?;

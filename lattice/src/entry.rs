@@ -146,6 +146,17 @@ macro_rules! android_entry {
   };
 }
 
+/// The tokio runtime of a host with an engine on its own thread. Tokio starts
+/// the threads of its blocking pool from the thread that hands them work, a
+/// frame-building one included, so each gives up the placement it inherits.
+pub(crate) fn host_runtime() -> tokio::runtime::Runtime {
+  tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .on_thread_start(ore::threads::release)
+    .build()
+    .expect("build the tokio runtime")
+}
+
 // Flag mistakes are usage errors: report and exit instead of panicking with a
 // backtrace note. Exit code 2 matches the "no app to run" path below.
 fn usage(msg: &str) -> ! {
@@ -319,7 +330,7 @@ fn command_line(program: Program) {
       }
     }
     let launch = crate::Launch { link, ..Default::default() };
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("Failed to build Tokio runtime");
+    let rt = crate::entry::host_runtime();
     let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: Some(payload.app_id) };
     crate::start(
       &rt,
@@ -589,7 +600,7 @@ fn command_line(program: Program) {
       program,
     });
   }
-  let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("Failed to build Tokio runtime");
+  let rt = crate::entry::host_runtime();
   let size = size.or(manifest_size).unwrap_or(DEFAULT_WINDOW_SIZE);
   crate::start(
     &rt,
@@ -662,7 +673,7 @@ fn run_render(args: RenderArgs) -> ! {
     settle: args.settle,
     seed: args.seed.unwrap_or(flux::DEFAULT_SEED),
   };
-  let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("Failed to build Tokio runtime");
+  let rt = crate::entry::host_runtime();
   let outcome = crate::start_render(
     &rt,
     app,
@@ -705,7 +716,7 @@ fn run_tests(args: TestArgs) -> ! {
     std::path::absolute(&dir).unwrap_or_else(|e| usage(&format!("--failures path '{dir}' is unusable: {e}")))
   });
   let run = crate::TestRun { options, failures };
-  let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("Failed to build Tokio runtime");
+  let rt = crate::entry::host_runtime();
   let passed = crate::start_tests(
     &rt,
     app,

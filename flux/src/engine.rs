@@ -49,7 +49,8 @@ pub const fn native_stack_size(js_limit: usize) -> usize {
 /// on deep recursion and aborts the process instead of throwing a catchable
 /// `RangeError`. The thread keeps its name for its life
 /// (`ore::threads::keep_name`, its first statement, before `f` can reach a
-/// facility or library that attaches it to the JavaVM). The window's UI
+/// facility or library that attaches it to the JavaVM) and runs on every
+/// core, whatever its spawner's placement (`ore::threads::release`). The window's UI
 /// thread is alloy's, not spawned here, and lattice derives its JS limit
 /// from that thread's reservation. Errs as `std::thread::Builder::spawn`.
 pub fn engine_thread<F, T>(
@@ -63,6 +64,7 @@ where
 {
   std::thread::Builder::new().name(name.into()).stack_size(native_stack_size(js_limit)).spawn(move || {
     ore::threads::keep_name();
+    ore::threads::release();
     f()
   })
 }

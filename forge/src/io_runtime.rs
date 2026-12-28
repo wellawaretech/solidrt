@@ -15,15 +15,13 @@ pub(crate) fn handle() -> &'static tokio::runtime::Handle {
   static HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
   HANDLE.get_or_init(|| {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-      .name("forge-io".into())
-      .spawn(move || {
-        let runtime =
-          tokio::runtime::Builder::new_current_thread().enable_all().build().expect("build the forge I/O runtime");
-        let _ = tx.send(runtime.handle().clone());
-        runtime.block_on(std::future::pending::<()>());
-      })
-      .expect("spawn the forge I/O thread");
+    ore::threads::spawn_worker("forge-io", move || {
+      let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("build the forge I/O runtime");
+      let _ = tx.send(runtime.handle().clone());
+      runtime.block_on(std::future::pending::<()>());
+    })
+    .expect("spawn the forge I/O thread");
     rx.recv().expect("the forge I/O runtime reports its handle")
   })
 }

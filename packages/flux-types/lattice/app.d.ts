@@ -6,8 +6,8 @@ declare module "sol:app" {
    * Android the activity finishes). Prefer the @solidrt/core `exit`, which
    * runs `onQuit` first. In the background entry (`solidrt.background`)
    * it ends the run at once; `background`, `setCadenceHold`,
-   * `resetCadenceHold`, `setFramePacing` and `setSnapshotRasterBudget` do
-   * nothing there.
+   * `resetCadenceHold`, `setFramePacing`, `setSnapshotRasterBudget` and
+   * `setPowerPreference` do nothing there.
    */
   export function exit(): void
   /**
@@ -66,17 +66,36 @@ declare module "sol:app" {
    */
   export function setSnapshotRasterBudget(ms: number | null): void
   /**
+   * What the app needs of the device. "high-performance", the runtime's
+   * default: the threads that build and draw frames stay on the fast cores
+   * of the CPU. "low-power": the OS places them, mostly on the slow cores.
+   * null hands the choice back to the runtime. Applies at once and ends
+   * with the app. The environment override (`SOLIDRT_POWER_PREFERENCE`,
+   * `high-performance` or `low-power`) goes over it. Anything else throws a
+   * TypeError naming the accepted values. The mode in force and where it
+   * put the threads come back on the sticky "runtimePolicies" event. Prefer
+   * the @solidrt/core `setPowerPreference`.
+   */
+  export function setPowerPreference(mode: "high-performance" | "low-power" | null): void
+  /**
    * The native runtime policies in force and who chose each: the payload
    * of the sticky "runtimePolicies" bus event, emitted on every engine
    * build and re-sent whole on every change of a value in force or its
    * source. `source` is "runtime" (the runtime's default), "app" (the
    * setter above) or "env" (a `SOLIDRT_*` measurement override, which wins
    * over the app). `snapshotRasterBudget.ms` is `Infinity` for no budget.
+   * `powerPreference.placement` is where the frame threads run: "os" in
+   * both modes on a device without fast cores to give.
    * Prefer the @solidrt/core `runtimePolicies` record.
    */
   export interface RuntimePoliciesEvent {
     framePacing: { mode: "vsyncLocked" | "swapPaced"; source: "runtime" | "app" | "env" }
     cadenceHold: { policy: "off" | "auto" | number; source: "runtime" | "app" | "env" }
     snapshotRasterBudget: { ms: number; source: "runtime" | "app" }
+    powerPreference: {
+      mode: "high-performance" | "low-power"
+      placement: "fastCores" | "os"
+      source: "runtime" | "app" | "env"
+    }
   }
 }

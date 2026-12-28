@@ -526,3 +526,20 @@ reports the mode in force.
 - `SOLIDRT_FRAME_PACING` (`vsyncLocked` or `swapPaced`, e.g.
   `sol android --env SOLIDRT_FRAME_PACING=swapPaced`) overrides the app's
   choice for a measurement, as `SOLIDRT_CADENCE_HOLD` does.
+
+## The CPU cores under a frame
+
+On a device with fast and slow CPU cores the runtime keeps the threads that
+build and draw frames on the fast ones, so a burst of JavaScript and layout
+is done within its frame. This is the `"high-performance"` mode of the
+power preference, the default. Without it a list fling on a tablet ran at
+38 to 51 frames per second, with it at 56 to 59.
+
+- An app that runs a light animation for hours asks
+  `setPowerPreference("low-power")`, which leaves the threads to the OS.
+- `powerPreference()` reads `{ mode, placement, source }`; `placement` is
+  `"os"` where the device has no fast cores to give.
+- Compare two builds in the same mode. In `"low-power"` the build with the
+  shorter frames can run on the slower cores.
+- `SOLIDRT_POWER_PREFERENCE` (`high-performance` or `low-power`) overrides
+  the app's choice for a measurement.

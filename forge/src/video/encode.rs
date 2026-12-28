@@ -187,9 +187,9 @@ pub fn probe_availability() {
   }
   static PROBED: std::sync::Once = std::sync::Once::new();
   PROBED.call_once(|| {
-    let spawned = std::thread::Builder::new()
-      .name("sol-video-encode-probe".to_string())
-      .spawn(|| ore::video_codec::report_encoder(default_codec().is_ok()));
+    let spawned = ore::threads::spawn_worker("sol-video-encode-probe", || {
+      ore::video_codec::report_encoder(default_codec().is_ok())
+    });
     if let Err(e) = spawned {
       log::warn!("[forge::video] video-encode probe did not start: {e}");
     }

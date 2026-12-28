@@ -122,7 +122,7 @@ pub(super) fn start() {
   }
   THREAD.get_or_init(|| {
     let (commands, receiver) = unbounded_channel();
-    let spawned = std::thread::Builder::new().name("ore-notify".to_string()).spawn(move || run(receiver));
+    let spawned = crate::threads::spawn_worker("ore-notify", move || run(receiver));
     if let Err(e) = spawned {
       // The receiver went with the closure: every post answers Unavailable.
       log::info!("[ore] The notification thread could not start: {e}");

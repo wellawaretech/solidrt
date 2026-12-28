@@ -740,6 +740,9 @@ fn ui_thread(
     if let Some(mode) = policy::frame_pacing_env_override() {
       policies.set_frame_pacing_env(mode);
     }
+    if let Some(preference) = policy::power_preference_env_override() {
+      policies.set_power_preference_env(preference);
+    }
   }
   platform.set_stats_enabled(stats);
   apply_paint_policy(&platform);
@@ -790,13 +793,14 @@ fn ui_thread(
       let _ = commands.send(alloy::AlloyCommand::RaiseWindow);
     });
   }
-  std::thread::spawn(move || {
+  let bridge = ore::threads::spawn_worker("sol-events", move || {
     while let Ok(alloy::Arrival { event, at }) = event_rx.recv() {
       if ev_tx.send_at(event, at).is_err() {
         break;
       }
     }
   });
+  bridge.expect("failed to spawn the event bridge thread");
 
   handle.block_on(async {
     let local = tokio::task::LocalSet::new();
@@ -1102,6 +1106,13 @@ fn ui_thread(
                 if let Some(exec) = current_exec_policies.borrow().as_ref() {
                   plugins::app::emit_runtime_policies(exec, snapshot);
                 }
+              }
+            }
+            AlloyEvent::FramePlacement => {
+              let snapshot = policies_events.lock().expect("runtime policies lock poisoned").snapshot();
+              log::info!("[sol] the frame threads' placement is now {:?}", snapshot.frame_placement);
+              if let Some(exec) = current_exec_policies.borrow().as_ref() {
+                plugins::app::emit_runtime_policies(exec, snapshot);
               }
             }
             _ => {}
@@ -1472,6 +1483,7 @@ fn ui_thread(
         let policies_hold = policies.clone();
         let policies_pacing = policies.clone();
         let policies_budget = policies.clone();
+        let policies_power = policies.clone();
         let policies_reset = policies.clone();
         let own = own_scheme(storage_spec.app_id.as_deref(), display_name.as_deref());
         builder.plugin(move |ctx| {
@@ -1494,6 +1506,10 @@ fn ui_thread(
               set_snapshot_raster_budget: Box::new(move |budget| {
                 let mut policies = policies_budget.lock().expect("runtime policies lock poisoned");
                 policies.set_snapshot_raster_budget_app(budget).any().then(|| policies.snapshot())
+              }),
+              set_power_preference: Box::new(move |preference| {
+                let mut policies = policies_power.lock().expect("runtime policies lock poisoned");
+                policies.set_power_preference_app(preference).any().then(|| policies.snapshot())
               }),
             }),
           );

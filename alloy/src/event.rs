@@ -208,6 +208,11 @@ pub enum AlloyEvent {
     policy: crate::cadence::CadenceHold,
     hold: u32,
   },
+  // Where the frame threads run, when that changed without a
+  // `place_frame_threads`: the OS refused the fast cores at a renewal, or gave
+  // them after a refusal. It carries no value: `frame_placement` has the one
+  // of the moment, which a call since may have changed.
+  FramePlacement,
   // The window surface needs a repaint without any visibility change: SDL
   // WINDOW_EXPOSED (damage, or a recreated swapchain surface whose contents
   // are undefined). Repaint trigger only; never surfaces to JS.

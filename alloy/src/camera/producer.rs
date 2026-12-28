@@ -30,9 +30,7 @@ const EARLY_MARGIN: Duration = Duration::from_millis(5);
 /// thread closes the device on its way out; join the handle after closing
 /// the tap to have the device released when the close returns.
 pub(super) fn spawn(camera: ore::camera::Camera, tap: FrameTap) -> Result<JoinHandle<()>, String> {
-  std::thread::Builder::new()
-    .name("sol-camera".into())
-    .spawn(move || run(camera, tap))
+  ore::threads::spawn_worker("sol-camera", move || run(camera, tap))
     .map_err(|e| format!("camera thread failed to start: {e}"))
 }
 

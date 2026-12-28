@@ -5,7 +5,7 @@ use flux::rquickjs::module::{Declarations, Exports, ModuleDef};
 use flux::rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
 use flux::ExecHandle;
 
-use crate::policy::PolicySnapshot;
+use crate::policy::{PolicySnapshot, PowerPreference};
 
 // The `sol:app` module: the running application's own surface. exit() ends
 // the current app instance, background() leaves it to the OS without ending
@@ -20,8 +20,8 @@ use crate::policy::PolicySnapshot;
 //
 // It is also the write path of lattice's native runtime policies
 // (policy.rs): setFramePacing(), setCadenceHold() with resetCadenceHold(),
-// and setSnapshotRasterBudget() are the app's layer of each. The read path
-// is the sticky `runtimePolicies` event emitted here (emit_runtime_policies):
+// setSnapshotRasterBudget() and setPowerPreference() are the app's layer of
+// each. The read path is the sticky `runtimePolicies` event emitted here (emit_runtime_policies):
 // the values in force and who chose each, re-sent whole on every change.
 
 // The app control installed as context userdata: the engine-agnostic
@@ -42,6 +42,8 @@ pub struct AppControlInner {
   /// The app's snapshot raster budget: the outer None hands it back to the
   /// default, `Some(None)` is no budget.
   pub set_snapshot_raster_budget: Box<dyn Fn(Option<Option<Duration>>) -> Option<PolicySnapshot>>,
+  /// The app's power preference; None hands it back to the default.
+  pub set_power_preference: Box<dyn Fn(Option<PowerPreference>) -> Option<PolicySnapshot>>,
 }
 
 impl AppControl {
@@ -81,7 +83,8 @@ pub fn emit_runtime_policies(exec: &ExecHandle, snapshot: PolicySnapshot) {
 }
 
 // `{ framePacing: { mode, source }, cadenceHold: { policy, source },
-// snapshotRasterBudget: { ms, source } }`, the shape app.d.ts declares
+// snapshotRasterBudget: { ms, source }, powerPreference: { mode, placement,
+// source } }`, the shape app.d.ts declares
 // (RuntimePoliciesEvent).
 fn emit_runtime_policies_in(ctx: &Ctx<'_>, snapshot: PolicySnapshot) {
   let member = |source: crate::policy::PolicySource| {
@@ -108,10 +111,19 @@ fn emit_runtime_policies_in(ctx: &Ctx<'_>, snapshot: PolicySnapshot) {
   let snapshot_raster_budget = member(source);
   let ms = budget.map_or(f64::INFINITY, |budget| budget.as_secs_f64() * MS_PER_SECOND);
   snapshot_raster_budget.set("ms", ms).expect("set ms");
+  let (preference, source) = snapshot.power_preference;
+  let power_preference = member(source);
+  power_preference.set("mode", preference.name()).expect("set mode");
+  let placement = match snapshot.frame_placement {
+    alloy::FramePlacement::FastCores => "fastCores",
+    alloy::FramePlacement::Os => "os",
+  };
+  power_preference.set("placement", placement).expect("set placement");
   let obj = Object::new(ctx.clone()).expect("create object");
   obj.set("framePacing", frame_pacing).expect("set framePacing");
   obj.set("cadenceHold", cadence_hold).expect("set cadenceHold");
   obj.set("snapshotRasterBudget", snapshot_raster_budget).expect("set snapshotRasterBudget");
+  obj.set("powerPreference", power_preference).expect("set powerPreference");
   flux::emit_sticky(ctx, "runtimePolicies", obj);
 }
 
@@ -226,6 +238,28 @@ fn set_snapshot_raster_budget_impl<'js>(ctx: Ctx<'js>, ms: Value<'js>) -> flux::
   Ok(())
 }
 
+// setPowerPreference(mode): "high-performance", "low-power", or null (the
+// choice back to the runtime). The mode in force and where it put the frame
+// threads come back on "runtimePolicies".
+fn set_power_preference_impl<'js>(ctx: Ctx<'js>, mode: Value<'js>) -> flux::rquickjs::Result<()> {
+  let control = app_control(&ctx)?;
+  let parsed = match mode.as_string() {
+    Some(name) => PowerPreference::parse(&name.to_string()?).map(Some),
+    None if mode.is_null() => Some(None),
+    None => None,
+  };
+  let Some(preference) = parsed else {
+    return Err(Exception::throw_type(
+      &ctx,
+      &format!("setPowerPreference: expected \"high-performance\", \"low-power\" or null, got {}", described(&mode)?),
+    ));
+  };
+  if let Some(snapshot) = (control.0.set_power_preference)(preference) {
+    emit_runtime_policies_in(&ctx, snapshot);
+  }
+  Ok(())
+}
+
 // resetCadenceHold(): end the hold the runtime learned, at once, keeping the
 // policy.
 fn reset_cadence_hold_impl(ctx: Ctx<'_>) -> flux::rquickjs::Result<()> {
@@ -244,6 +278,7 @@ impl ModuleDef for SolAppModule {
     decl.declare("resetCadenceHold")?;
     decl.declare("setFramePacing")?;
     decl.declare("setSnapshotRasterBudget")?;
+    decl.declare("setPowerPreference")?;
     Ok(())
   }
 
@@ -254,6 +289,7 @@ impl ModuleDef for SolAppModule {
     exports.export("resetCadenceHold", Function::new(ctx.clone(), reset_cadence_hold_impl)?)?;
     exports.export("setFramePacing", Function::new(ctx.clone(), set_frame_pacing_impl)?)?;
     exports.export("setSnapshotRasterBudget", Function::new(ctx.clone(), set_snapshot_raster_budget_impl)?)?;
+    exports.export("setPowerPreference", Function::new(ctx.clone(), set_power_preference_impl)?)?;
     Ok(())
   }
 }

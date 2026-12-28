@@ -65,21 +65,19 @@ pub fn open_input() -> Option<mpsc::UnboundedReceiver<Input>> {
     return None;
   }
   let (tx, rx) = mpsc::unbounded_channel();
-  std::thread::Builder::new()
-    .name("stdin-input".into())
-    .spawn(move || {
-      let stdin = std::io::stdin();
-      let mut line = String::new();
-      loop {
-        let input = if RAW.load(Ordering::SeqCst) { read_key() } else { Some(read_line(&stdin, &mut line)) };
-        let Some(input) = input else { continue };
-        let eof = matches!(input, Input::Eof);
-        if tx.send(input).is_err() || eof {
-          break;
-        }
+  crate::threads::spawn_worker("stdin-input", move || {
+    let stdin = std::io::stdin();
+    let mut line = String::new();
+    loop {
+      let input = if RAW.load(Ordering::SeqCst) { read_key() } else { Some(read_line(&stdin, &mut line)) };
+      let Some(input) = input else { continue };
+      let eof = matches!(input, Input::Eof);
+      if tx.send(input).is_err() || eof {
+        break;
       }
-    })
-    .expect("spawn stdin reader thread");
+    }
+  })
+  .expect("spawn stdin reader thread");
   Some(rx)
 }
 

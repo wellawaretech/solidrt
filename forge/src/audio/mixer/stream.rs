@@ -7,7 +7,6 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
 use std::time::Duration;
 
 use super::ring::RingProducer;
@@ -121,7 +120,7 @@ impl Decoder {
   pub(crate) fn spawn() -> Decoder {
     let jobs: Arc<(Mutex<Vec<Job>>, Condvar)> = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
     let shared = Arc::clone(&jobs);
-    let spawned = thread::Builder::new().name("sol-audio-decode".into()).spawn(move || {
+    let spawned = ore::threads::spawn_worker("sol-audio-decode", move || {
       let (lock, cvar) = &*shared;
       let mut jobs = lock.lock().expect("audio decode lock poisoned");
       loop {

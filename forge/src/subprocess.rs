@@ -160,7 +160,7 @@ impl CommandSpec {
       ore::child::group(command.as_std_mut());
     }
 
-    let mut child = command.spawn().map_err(|e| spawn_err(&self.cmd, e))?;
+    let mut child = ore::threads::released(|| command.spawn()).map_err(|e| spawn_err(&self.cmd, e))?;
     // Declared after the child, so it drops first: the group is killed while
     // the leader is not yet reaped.
     let group = self.adopt(&child)?;
@@ -336,7 +336,7 @@ impl CommandSpec {
       command.env(k, v);
     }
 
-    let mut child = command.spawn().map_err(|e| spawn_err(&self.cmd, e))?;
+    let mut child = ore::threads::released(|| command.spawn()).map_err(|e| spawn_err(&self.cmd, e))?;
     let group = self.adopt(&child)?;
     let pid = child.id();
     let stdout = pipe_stream(child.stdout.take());

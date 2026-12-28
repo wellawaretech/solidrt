@@ -584,6 +584,21 @@ runs after layout and before paint in a loop with a bound. Rejected: one
 extra pass whose result no handler sees (what the frame had before), and
 a loop without a bound.
 
+### D12. The frame threads run on the fast cores
+
+A frame thread works in bursts, so its average load is low, and a scheduler
+that places by the average puts it on the slow cores, where the bursts miss
+their frames. alloy keeps `sol-ui` and `sol-raster` on the cores above the
+smallest capacity (`alloy/src/frame_threads.rs`, over
+`ore::threads::ThreadRef`). It places them by thread id from one place, and
+makes the placement again when it is 500 ms old and input or a present says
+that frames flow, because Android takes it away when the app changes its
+scheduling group. A worker does not inherit it (`ore::threads::spawn_worker`).
+lattice chooses, by the power preference, a runtime policy with
+`"high-performance"` as the default. The cadence hold is separate: it reads
+the frames that come of the placement. The readings and what was rejected:
+[frame-thread-on-fast-cores](../done/frame-thread-on-fast-cores.md).
+
 ## Known limits and open items
 
 - Presentation timestamps are modeled, not measured: [presentation-feedback].

@@ -175,7 +175,11 @@ impl Inner {
     // SAFETY: the spec is a valid local; `userdata` points at an Inner that
     // is never freed while a stream on it exists (see `Playback::open`), and
     // `on_pull` reads it as exactly that.
-    unsafe { SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(on_pull), userdata) }
+    // The device's thread starts in here: `released`, or it runs where the
+    // calling thread was placed.
+    crate::threads::released(|| unsafe {
+      SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(on_pull), userdata)
+    })
   }
 }
 
@@ -474,7 +478,10 @@ impl Recording {
     // SAFETY: the spec is a valid local; `callback` is an owned allocation
     // that outlives the stream (reclaimed only after the destroy), and
     // `on_captured_c` reads it as exactly that type.
-    let stream = unsafe { SDL_OpenAudioDeviceStream(devid, &spec, Some(on_captured_c), callback as *mut c_void) };
+    // The device's thread starts in here (see `Inner::open_stream`).
+    let stream = crate::threads::released(|| unsafe {
+      SDL_OpenAudioDeviceStream(devid, &spec, Some(on_captured_c), callback as *mut c_void)
+    });
     if stream.is_null() {
       let err = format!("failed to open microphone: {}", crate::sdl_error());
       // SAFETY: no stream took the pointer; reclaimed once.

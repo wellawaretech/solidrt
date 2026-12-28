@@ -10,7 +10,7 @@ completed: 2026-12-28
 Built on `lane/virtual-list`, approved by the maintainer on 2026-12-27. The
 readings and the look are at the end of "Findings". What a fling still lacked
 on the tablet was not in the list:
-[frame-thread-on-fast-cores](../backlog/frame-thread-on-fast-cores.md).
+[frame-thread-on-fast-cores](../done/frame-thread-on-fast-cores.md).
 
 ## Problem
 

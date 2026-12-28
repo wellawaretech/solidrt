@@ -460,6 +460,13 @@ impl App {
         );
       }
     };
+    // Keep the frame threads where they belong while frames flow (see
+    // frame_threads.rs).
+    let renew_placement = || {
+      if crate::frame_threads::renew() {
+        event_tx.send(AlloyEvent::FramePlacement).ok();
+      }
+    };
     let mut fps_last_second = Instant::now();
     let mut fps_frame_count: u32 = 0;
     let mut fps: u32 = 0;
@@ -501,6 +508,12 @@ impl App {
         None => tick_period.saturating_sub(last_frame_signal.elapsed()),
       };
       let events = platform.wait(remaining, &window);
+      // Input starts a motion, so the frame threads are where they belong
+      // before its first frame; the presents below keep them there. A loop
+      // that only wakes at rest renews nothing.
+      if !events.is_empty() {
+        renew_placement();
+      }
 
       // The dev-tool user-input mute (user_input_muted), read once per
       // iteration: the translated-event path below drops muted input
@@ -536,6 +549,7 @@ impl App {
               ore::redraw::answer(generation);
             }
             fps_frame_count += 1;
+            renew_placement();
             // The frame's work time (see cadence.rs): its signal's emission
             // to the swap call on the raster thread, plus the GPU time of
             // the last retired window draw (a frame or two behind; the

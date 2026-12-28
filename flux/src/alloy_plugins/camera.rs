@@ -249,7 +249,7 @@ fn spawn_scanner(tap: FrameTap) -> Arc<StreamScanner> {
       }
     }
   };
-  if let Err(e) = std::thread::Builder::new().name("sol-qr".into()).spawn(run) {
+  if let Err(e) = ore::threads::spawn_worker("sol-qr", run) {
     log::warn!("[camera] barcode scanner thread failed to start: {e}");
   }
   scanner

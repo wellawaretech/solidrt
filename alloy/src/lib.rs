@@ -9,6 +9,7 @@ pub mod clock;
 mod context;
 mod egl_headless;
 mod event;
+mod frame_threads;
 mod frame_timestamps;
 mod gpu;
 // The GPU gate (no GPU work in the background). Public, hidden, for the GL
@@ -46,6 +47,7 @@ pub use context::{
   YuvFrameSink,
 };
 pub use event::{AlloyCommand, AlloyEvent, Arrival, DisplayFacts, EventSender, WindowGeometry};
+pub use frame_threads::{frame_placement, place_frame_threads, FramePlacement};
 pub use gl::TapRect;
 pub use gpu::{
   check_cube_faces, mip_levels, mip_size, DrawListFacts, GpuBufferLayoutInfo, GpuResources, LostContent, SamplerFilter,

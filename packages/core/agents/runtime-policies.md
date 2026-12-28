@@ -2,7 +2,7 @@
 
 Read this before overriding a runtime default, or reading which value is
 in force: frame pacing, the cadence hold, the snapshot raster budget, the
-touch tuning, the text rendering.
+power preference, the touch tuning, the text rendering.
 
 ```ts
 import { For, onSettled } from "solid-js"
@@ -11,6 +11,7 @@ import {
   framePacing, setFramePacing,
   cadenceHold, setCadenceHold, resetCadenceHold,
   snapshotRasterBudget, setSnapshotRasterBudget,
+  powerPreference, setPowerPreference,
   touch, setTouch,
   textRendering, setTextRendering,
 } from "@solidrt/core"
@@ -52,13 +53,14 @@ The rules every member keeps:
   screen detached) and ends with the app: a reload starts at the
   runtime's defaults, text rendering included.
 - The native members (frame pacing, the cadence hold, the snapshot raster
-  budget) are applied by the runtime and come back over the bus: the
+  budget, the power preference) are applied by the runtime and come back over the bus: the
   reader shows the new value after the next flush, not on the line after
   the setter. In an app test, `await app.settle()` between the setter and
   the read; never a sleep.
-- An env override (`SOLIDRT_FRAME_PACING`, `SOLIDRT_CADENCE_HOLD`) wins
-  over the app for the whole process: an app call under it logs and
-  waits, and the reader reports `source: "env"`. The override is for
+- An env override (`SOLIDRT_FRAME_PACING`, `SOLIDRT_CADENCE_HOLD`,
+  `SOLIDRT_POWER_PREFERENCE`) wins over the app for the whole process: an
+  app call under it logs and waits, and the reader reports
+  `source: "env"`. The override is for
   measurements (`sol android --env SOLIDRT_FRAME_PACING=swapPaced`), not
   for shipping.
 
@@ -69,7 +71,7 @@ forwarding to the member's reader, so it is reactive in a tracked scope:
 
 ```ts
 Object.keys(runtimePolicies)
-// ["framePacing", "cadenceHold", "snapshotRasterBudget", "touch", "textRendering"]
+// ["framePacing", "cadenceHold", "snapshotRasterBudget", "powerPreference", "touch", "textRendering"]
 ```
 
 Every value has `source`. It is what a debug HUD, a settings screen and a
@@ -90,6 +92,7 @@ lands.
 | frame pacing | `framePacing(): { mode, source }` | `setFramePacing("vsyncLocked" \| "swapPaced" \| null)` | `"vsyncLocked"` with touch, `"swapPaced"` without (`env.inputDevices.touch`) | runtime, app, env |
 | cadence hold | `cadenceHold(): { policy, hold, source }` | `setCadenceHold("off" \| "auto" \| n \| null)`, `resetCadenceHold()` | `"auto"` without a mouse, `"off"` with one (`env.inputDevices.mouse`) | runtime, app, env |
 | snapshot raster budget | `snapshotRasterBudget(): { ms, source }` | `setSnapshotRasterBudget(ms \| null)` | 4 ms (a constant) | runtime, app |
+| power preference | `powerPreference(): { mode, placement, source }` | `setPowerPreference("high-performance" \| "low-power" \| null)` | `"high-performance"` (a constant) | runtime, app, env |
 | touch tuning | `touch(): TouchMetrics` | `setTouch(values \| null)` | the platform's values, else the runtime's constants | platform, runtime, app |
 | text rendering | `textRendering(): TextRenderingPolicy` | `setTextRendering(options \| null)` | light hinting and stem darkening below 2x, neither above (`displayScale()`) | runtime, app |
 
@@ -126,6 +129,35 @@ to the runtime's 4 ms. Negative, NaN or a non-number throws. App-wide: an
 app has one window. The effect shows as `snapshotsDeferred` in
 `get_stats`. A first raster and a raster for changed content are never
 deferred, whatever the budget (agents/performance.md, rule 5).
+
+### Power preference
+
+Whether the app needs speed or a long battery life. A phone, a tablet and
+some boards have fast and slow CPU cores, and the OS puts a thread that
+works in short bursts, as a frame does, on the slow ones.
+`"high-performance"` keeps the two threads that build and draw frames on
+the fast cores. `"low-power"` leaves them to the OS: a frame with much
+JavaScript or layout can be late, and a little battery is saved. Every
+other thread is the OS's in both modes.
+
+The saving, measured on a phone with three sizes of core: none at rest,
+none while a list is flung, and about 13% of the CPU's power (2% of the
+phone's) in a light animation that draws every frame.
+
+`placement` is what the mode came to on this device: `"fastCores"`, or
+`"os"`. It is `"os"` in both modes where there is nothing to choose: a CPU
+of one kind of core, a kernel that does not report the capacity of its
+cores, and every platform but Android and Linux. The mode then changes
+nothing. It can also change on its own: Android can take the fast cores
+from an app, in the background for example, and the runtime takes them back
+as soon as frames flow.
+
+Leave the default alone in an app with scrolling, gestures or a game. Ask
+for `"low-power"` in an app that shows a light animation for hours (a
+clock, an ambient screen); it can follow the app's phases. The name is the
+web's, where `powerPreference` chooses a GPU adapter; here it chooses CPU
+cores. Env override: `SOLIDRT_POWER_PREFERENCE` (`high-performance` or
+`low-power`).
 
 ### Touch tuning
 

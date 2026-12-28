@@ -15,7 +15,7 @@ pub fn main(argc: i32, argv: *mut *mut i8, program: crate::Program) -> i32 {
   let args = android_args(argc, argv);
   let dev_server = dev_server_arg(&args);
   let launch = launch_arg(&args);
-  let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("build tokio runtime");
+  let rt = crate::entry::host_runtime();
   // Android resolves its own sandboxed root; no flags, no packed identity.
   // No app argument channel either: the activity is launched by intent, not
   // from a command line.
@@ -64,7 +64,7 @@ pub fn main(argc: i32, argv: *mut *mut i8, program: crate::Program) -> i32 {
     return 1;
   };
   forge::fs::set_assets_base(Some(payload.base));
-  let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("build tokio runtime");
+  let rt = crate::entry::host_runtime();
   // Storage anchors into the app's data sandbox under the Android-resolved
   // root, keyed by the packed identity like every packed distribution. No
   // argument channel: the activity is launched by intent.

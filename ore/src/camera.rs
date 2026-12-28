@@ -102,7 +102,7 @@ pub fn start() -> Start {
   let mut state = INIT_STATE.lock().expect("camera init state poisoned");
   match &*state {
     InitState::NotStarted => {
-      let spawned = std::thread::Builder::new().name("sol-camera-init".into()).spawn(|| {
+      let spawned = crate::threads::spawn_worker("sol-camera-init", || {
         let result = if subsystem_init() {
           Ok(())
         } else {
@@ -361,7 +361,9 @@ impl Camera {
     // asked (see `crate::permission`).
     permission::note_asking(Permission::Camera);
     // SAFETY: `spec` is a live, fully initialized spec SDL only reads.
-    let raw = unsafe { SDL_OpenCamera(SDL_CameraID(id), &spec) };
+    // The device's thread starts in here: `released`, or it runs where the
+    // calling thread was placed.
+    let raw = crate::threads::released(|| unsafe { SDL_OpenCamera(SDL_CameraID(id), &spec) });
     if raw.is_null() {
       return Err(format!("failed to open camera {id}: {}", crate::sdl_error()));
     }

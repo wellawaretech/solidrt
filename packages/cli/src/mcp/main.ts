@@ -649,7 +649,7 @@ let TOOLS: {
     name: "get_policies",
     annotations: READ_ONLY,
     description:
-      "The runtime policies in force in the running app (core's `runtimePolicies`): framePacing, cadenceHold, snapshotRasterBudget, touch and textRendering, each with its `source` (runtime, platform, app or env). A snapshot raster budget of no budget reads as the string \"Infinity\". What to read when a frame feels wrong on one device class, or to confirm an app's setFramePacing/setCadenceHold/setSnapshotRasterBudget landed. null until the app's core reported.",
+      "The runtime policies in force in the running app (core's `runtimePolicies`): framePacing, cadenceHold, snapshotRasterBudget, powerPreference, touch and textRendering, each with its `source` (runtime, platform, app or env). A snapshot raster budget of no budget reads as the string \"Infinity\". What to read when a frame feels wrong on one device class, or to confirm an app's setFramePacing/setCadenceHold/setSnapshotRasterBudget/setPowerPreference landed. null until the app's core reported.",
     inputSchema: { client: CLIENT_ARG },
   },
   {

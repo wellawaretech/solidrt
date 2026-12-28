@@ -307,6 +307,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
     | AlloyEvent::Tick { .. }
     | AlloyEvent::Quit
     | AlloyEvent::Suspend { .. }
+    | AlloyEvent::FramePlacement
     | AlloyEvent::Exposed => return false,
   }
   true

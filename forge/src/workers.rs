@@ -26,9 +26,7 @@ impl Workers {
     let jobs = Arc::new(Mutex::new(jobs));
     for index in 0..threads {
       let jobs = jobs.clone();
-      std::thread::Builder::new()
-        .name(format!("{name}-{index}"))
-        .spawn(move || work(&jobs))
+      ore::threads::spawn_worker(format!("{name}-{index}"), move || work(&jobs))
         .unwrap_or_else(|e| panic!("cannot start the worker thread {name}-{index}: {e}"));
     }
     Workers { queue }

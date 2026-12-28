@@ -241,11 +241,12 @@ struct Watchdog {
 impl Watchdog {
   fn arm(flag: Arc<AtomicBool>, after: Duration) -> Self {
     let (disarm, armed) = mpsc::channel::<()>();
-    std::thread::spawn(move || {
+    let watch = ore::threads::spawn_worker("test-watchdog", move || {
       if let Err(mpsc::RecvTimeoutError::Timeout) = armed.recv_timeout(after) {
         flag.store(true, Ordering::Relaxed);
       }
     });
+    watch.expect("spawn the test watchdog");
     Self { _disarm: disarm }
   }
 }

@@ -684,19 +684,18 @@ Shaped, not started.
   run against a synthetic vsync grid; stage 1, the harness in alloy's tests,
   is what remains. Stage 2 became the cadence hold and stage 3 was superseded
   by the refresh count (both 2026-09-21).
-- **[The frame-building thread runs on the slow cores, and a fling stutters](backlog/frame-thread-on-fast-cores.md)** [2026-12-28]
-  On an Android tablet with fast and slow cores the UI thread spends a fling
-  on the slow ones while the fast ones idle, so frames are late, and the
-  cadence hold then drops to 20 frames per second; pinned to the fast cores
-  the same flings run at 46 to 57 frames per second. Find the placement policy
-  for the frame threads, with its knob and observable, and what the hold
-  should do in a short motion.
 - **[Gamepad rumble](backlog/gamepad-haptics.md)** [2026-08-30]
   gamepads() is a read-only snapshot; there is no path from the app back to
   the pad, so a collision, a landing or an engine can be seen and heard but
   not felt. SDL3 has SDL_RumbleGamepad (low/high frequency motors, duration)
   and trigger rumble on pads that support it; one call to plumb, keyed by the
   pad's slot.
+- **[A garbage collection stops the JS thread for 60 to 80 ms, and can cost a fling](backlog/garbage-collection-pauses-a-fling.md)** [2026-12-28]
+  QuickJS collects its cycles in one pass on the JS thread, when the heap has
+  grown by half; on an Android tablet that is one gap of 66 to 84 ms in every
+  few swipes of a list, and when it falls under the finger the fling is lost.
+  Find when the runtime may collect, so that no motion pays for it, and make a
+  late frame not end a fling.
 - **[Go client crashes at launch on the x86_64 emulator](backlog/go-client-emulator-launch-crash.md)** [2026-09-01]
   The currently staged solidrt-go.apk aborts within a second of launch on the
   srt_pixel6 emulator (FORTIFY, destroyed mutex inside libhwui's CommonPool);
@@ -2602,6 +2601,13 @@ Finished, kept for the reasoning.
   that in lattice; a cumulative drift estimator with hysteresis makes the
   count exact at full rate under swap jitter and honest below it. Tier 2 of
   okf/design/frame-timing.md.
+- **[The frame-building thread runs on the slow cores, and a fling stutters](done/frame-thread-on-fast-cores.md)** [2026-12-28]
+  On an Android tablet with fast and slow cores the UI thread spends a fling
+  on the slow ones while the fast ones idle, so frames are late, and the
+  cadence hold then drops to 20 frames per second; pinned to the fast cores
+  the same flings run at 46 to 57 frames per second. The default becomes high
+  performance (the frame threads on the fast cores), an app can choose low
+  power; the mechanism is a pin to the fast cores.
 - **[Gaussian splat rendering](done/gaussian-splats.md)** [2026-09-27]
   Captured 3DGS scenes (phone scans, photogrammetry successors) are a growing
   content class nothing here can display. The viewer is proven by a probe
@@ -4544,6 +4550,11 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   pixels() paints afresh, so neither sees a frame as its own paint drew it; a
   capture requested from inside the frame does, and so does /snapshot?step=1
   under a paused clock.
+- **[Frame threads on the fast cores, the readings](notes/frame-thread-findings.md)** [2026-12-28]
+  The readings behind the power preference of 2026-12-28 (flings on an SM-T500
+  and a Pixel 7 in both modes and with a finger, the affinity of every thread,
+  the CPU power of both modes from the Pixel's rail meters, the desktop test
+  runs), and how to read the power of an app on a phone over USB.
 - **[The splat viewer against the field](notes/gaussian-splats-against-the-field.md)** [2026-09-27]
   Where the shipped splat viewer stands against the WebGL viewers
   (antimatter15, GaussianSplats3D, PlayCanvas, Babylon) and the compute

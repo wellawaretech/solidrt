@@ -5,7 +5,7 @@
 // TypeError naming the accepted values. `runtimePolicies` enumerates them.
 //
 // The native members (frame pacing, the cadence hold, the snapshot raster
-// budget) are lattice's: it keeps their layers (the runtime's default, the
+// budget, the power preference) are lattice's: it keeps their layers (the runtime's default, the
 // app's choice, the `SOLIDRT_*` override), applies the value in force and
 // emits the choices on the sticky "runtimePolicies" bus event, re-sent
 // whole on every change, so a read sees an app's call after the next
@@ -16,7 +16,11 @@
 // imports theirs without a cycle.
 
 import { createEffect, createRoot, createSignal, runWithOwner } from "@solidjs/signals"
-import { setFramePacing as nativeSetFramePacing, setSnapshotRasterBudget as nativeSetSnapshotRasterBudget } from "sol:app"
+import {
+  setFramePacing as nativeSetFramePacing,
+  setPowerPreference as nativeSetPowerPreference,
+  setSnapshotRasterBudget as nativeSetSnapshotRasterBudget,
+} from "sol:app"
 import type { RuntimePoliciesEvent } from "sol:app"
 import { available as devAvailable, reportRuntimePolicies } from "sol:dev"
 import { on } from "sol:events"
@@ -53,19 +57,42 @@ export interface SnapshotRasterBudgetState {
   source: Extract<PolicySource, "runtime" | "app">
 }
 
+/**
+ * What the app needs of the device. "high-performance": the threads that
+ * build and draw frames stay on the fast cores of the CPU, so a burst of
+ * work is done within its frame. "low-power": the OS places them, mostly on
+ * the slow cores, which saves battery and makes a heavy frame late.
+ */
+export type PowerPreference = "high-performance" | "low-power"
+
+/** The power preference in force, what it came to, and who chose it. */
+export interface PowerPreferenceState {
+  mode: PowerPreference
+  /**
+   * Where the frame threads run: "fastCores", or "os" where the OS places
+   * them. It is "os" in both modes on a device without fast cores to give
+   * (a CPU of one kind of core, a kernel that does not say, and every
+   * platform but Android and Linux), and while the OS refuses them.
+   */
+  placement: "fastCores" | "os"
+  source: Extract<PolicySource, "runtime" | "app" | "env">
+}
+
 // The runtime's snapshot raster budget in milliseconds: mirrors lattice's
 // SNAPSHOT_RASTER_BUDGET (lattice/src/policy.rs). Only the provisional
 // read before the first "runtimePolicies" event shows it.
 const DEFAULT_SNAPSHOT_RASTER_BUDGET_MS = 4
 
 // What a read returns before the first "runtimePolicies" event: alloy's
-// starting pacing and hold and lattice's budget constant. The engine build
+// starting pacing, hold and placement, and lattice's budget and power
+// preference defaults. The engine build
 // emits the real record before the app's entry module runs, so only a read
 // that beats it sees this.
 const PROVISIONAL: RuntimePoliciesEvent = {
   framePacing: { mode: "vsyncLocked", source: "runtime" },
   cadenceHold: { policy: "off", source: "runtime" },
   snapshotRasterBudget: { ms: DEFAULT_SNAPSHOT_RASTER_BUDGET_MS, source: "runtime" },
+  powerPreference: { mode: "high-performance", placement: "os", source: "runtime" },
 }
 
 let nativeAccessor: (() => RuntimePoliciesEvent) | undefined
@@ -158,12 +185,37 @@ export function setSnapshotRasterBudget(ms: number | null): void {
 }
 
 /**
+ * The power preference in force, where it put the frame threads
+ * (`placement`) and its `source`, as a reactive accessor. The runtime's
+ * default is "high-performance" on every device.
+ */
+export function powerPreference(): PowerPreferenceState {
+  return nativePolicies().powerPreference
+}
+
+/**
+ * Choose what the app needs of the device: "high-performance" (the default)
+ * for motion without late frames, "low-power" for an app that runs a light
+ * animation for a long time (a clock, an ambient screen), or null to hand
+ * the choice back to the runtime. Applies at once, so it can follow the
+ * app's phases, and ends with the app. `SOLIDRT_POWER_PREFERENCE` goes over
+ * it. Anything else throws a TypeError. `powerPreference()` reads the new
+ * mode after the next flush.
+ */
+export function setPowerPreference(mode: PowerPreference | null): void {
+  if (mode !== null && mode !== "high-performance" && mode !== "low-power") {
+    throw new TypeError(`setPowerPreference: expected "high-performance", "low-power" or null, got ${described(mode)}`)
+  }
+  nativeSetPowerPreference(mode)
+}
+
+/**
  * The runtime policies, one getter per member, each forwarding to its
  * reactive reader: `Object.keys(runtimePolicies)` lists them, and every
  * value carries `source`. What a debug HUD, a settings screen or a test
  * reads. The setters are the named functions (`setFramePacing`,
- * `setCadenceHold`, `setSnapshotRasterBudget`, `setTouch`,
- * `setTextRendering`), not assignment.
+ * `setCadenceHold`, `setSnapshotRasterBudget`, `setPowerPreference`,
+ * `setTouch`, `setTextRendering`), not assignment.
  */
 export let runtimePolicies = {
   get framePacing() {
@@ -174,6 +226,9 @@ export let runtimePolicies = {
   },
   get snapshotRasterBudget() {
     return snapshotRasterBudget()
+  },
+  get powerPreference() {
+    return powerPreference()
   },
   get touch() {
     return touch()

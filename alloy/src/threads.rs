@@ -147,6 +147,10 @@ pub(crate) fn run_context(
       crate::set_gpu_info(crate::GpuInfo { vendor, renderer: renderer_name, version, limits });
     }
 
+    // Last, so that a thread the driver started with the context does not
+    // inherit the placement (see ore::threads::release).
+    let _placed = crate::frame_threads::register(crate::frame_threads::Role::Raster);
+
     let state = RasterState::new(gl, renderer, binding, surface_size, sink, raster_stats, tx, wake);
     // Map the window now rather than at the first frame, so a UI thread that
     // never submits one is still visible on Wayland (see prime_window).
@@ -165,6 +169,7 @@ pub(crate) fn run_context(
     // Same display-priority rationale as the raster thread, one tier lower
     // (the raster thread owns the present deadline).
     ore::threads::raise(ore::threads::Tier::Interactive);
+    let _placed = crate::frame_threads::register(crate::frame_threads::Role::Ui);
     closure(Arc::new(Context::new(raster_tx, stats, context_wake)));
     // The embedder's producer returned: the run loop winds the process
     // down once it notices, so say so here, where the cause lives.

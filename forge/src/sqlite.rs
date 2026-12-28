@@ -165,10 +165,7 @@ impl SqliteConnection {
     let flags = open_flags(mode)?;
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Command>();
     let (open_tx, open_rx) = oneshot::channel::<rusqlite::Result<()>>();
-    std::thread::Builder::new()
-      .name("flux-sqlite".to_string())
-      .spawn(move || actor_main(path, flags, cmd_rx, open_tx))
-      .map_err(sqlite_err)?;
+    ore::threads::spawn_worker("flux-sqlite", move || actor_main(path, flags, cmd_rx, open_tx)).map_err(sqlite_err)?;
     match open_rx.await {
       Ok(Ok(())) => Ok(SqliteConnection { cmd_tx }),
       Ok(Err(e)) => Err(sqlite_err(e)),

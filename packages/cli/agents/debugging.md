@@ -421,7 +421,9 @@ when exactly one client is connected.
   policy is on (touch and remote-driven clients) and `SOLIDRT_CADENCE_HOLD`
   (`off`, `auto`, or a number of refreshes) pins for a measurement, as
   `SOLIDRT_FRAME_PACING` (`vsyncLocked` or `swapPaced`) pins the frame
-  pacing (`/policies` shows both in force, with `source: "env"`);
+  pacing and `SOLIDRT_POWER_PREFERENCE` (`high-performance` or
+  `low-power`) the cores of the frame threads (`/policies` shows all three
+  in force, with `source: "env"`);
   `frameWorkMeanMs` / `frameWorkMaxMs` are that work time over the last
   second (frame signal to swap call plus GPU time), what the hold's
   step-down prediction reads; `videoLatched`, `videoSkipped` and
@@ -675,14 +677,16 @@ when exactly one client is connected.
   `runtimePolicies`, MCP `get_policies`), each with its `source`
   (`"runtime"`, `"platform"`, `"app"` or `"env"`): `{ policies: {
   framePacing: { mode, source }, cadenceHold: { policy, hold, source },
-  snapshotRasterBudget: { ms, source }, touch: { tapSlop, panSlop,
+  snapshotRasterBudget: { ms, source }, powerPreference: { mode,
+  placement, source }, touch: { tapSlop, panSlop,
   doubleTapSlop, swipeMinDistance, swipeMinVelocity, source },
   textRendering: { coverage, gamma, contrast, darken, hint, source } } |
   null }`. JSON has no Infinity, so a snapshot raster budget of no budget
   reads as the string `"Infinity"` here. `policies` is null until the
   app's core reported (an app without core reports nothing). Read it when
   a frame feels wrong on one device class, or to confirm an app's
-  `setFramePacing` / `setCadenceHold` / `setSnapshotRasterBudget` landed.
+  `setFramePacing` / `setCadenceHold` / `setSnapshotRasterBudget` /
+  `setPowerPreference` landed.
 - `/wake` - POST `/wake?reason=<reason>&<key>=<value>...` delivers a wake
   the way the OS pokes an app while its window runs (MCP `send_wake`): the
   app's background entry (`solidrt.background`) runs in a JavaScript

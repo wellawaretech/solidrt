@@ -26,7 +26,7 @@ fn timer() -> &'static Timer {
     Timer { changed: Mutex::new(false), wake: Condvar::new() }
   });
   if started {
-    let spawned = std::thread::Builder::new().name("ore-wake".to_string()).spawn(run);
+    let spawned = crate::threads::spawn_worker("ore-wake", run);
     if let Err(e) = spawned {
       log::error!("[ore] The wake timer could not start: {e}");
     }

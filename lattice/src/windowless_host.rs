@@ -342,6 +342,7 @@ pub(crate) fn run_engine(
           reset_cadence_hold: Box::new(|| {}),
           set_frame_pacing: Box::new(|_| None),
           set_snapshot_raster_budget: Box::new(|_| None),
+          set_power_preference: Box::new(|_| None),
         }),
       );
     })

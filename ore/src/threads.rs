@@ -4,9 +4,13 @@
 //! itself to `Tier::Deadline`, a frame-building thread to
 //! `Tier::Interactive`, a worker whose bursts are lag the user sees (a sort
 //! worker) takes `place_burst_worker`, and a long-lived thread that per-thread
-//! reads look for by name calls `keep_name`. Every call acts on the calling
-//! thread only and is best-effort: what the OS refuses is logged at debug
-//! and the thread runs as it was.
+//! reads look for by name calls `keep_name`. A `ThreadRef` places a thread on
+//! the fast cores from any thread of the process, and `release` keeps a
+//! thread from inheriting such a placement; every other call acts on the
+//! calling thread only. All are best-effort: what the OS refuses is logged at
+//! debug and the thread runs as it was.
+
+use std::sync::OnceLock;
 
 /// Keep the calling thread's name for the rest of its life, where the
 /// platform would rename it. On Android a thread's first attach to the
@@ -169,15 +173,15 @@ const BURST_WORKER_UTIL_MIN: u32 = 1024;
 /// the re-pin fails and the thread runs where the group allows; the next
 /// job in the top-app group restores it.
 pub struct Placement {
-  /// The cores the thread was pinned to; empty when it was not.
-  cores: Vec<usize>,
+  /// The thread to pin again; None when it was not pinned.
+  pinned: Option<ThreadRef>,
 }
 
 impl Placement {
   /// Re-apply the pin, when there is one.
   pub fn reassert(&self) {
-    if !self.cores.is_empty() {
-      pin_thread_to(&self.cores);
+    if let Some(thread) = self.pinned {
+      thread.place(Cores::Fast);
     }
   }
 }
@@ -197,16 +201,19 @@ impl Placement {
 /// like `raise`: desktop Linux denies the nice, and the floor only costs
 /// clock on a uniform CPU.
 pub fn place_burst_worker() -> Placement {
+  // The spawner's placement is not the worker's: where the floor is taken
+  // the scheduler chooses among all cores.
+  release();
   thread_nice(BURST_WORKER_NICE);
   if thread_util_min(BURST_WORKER_UTIL_MIN) {
-    return Placement { cores: Vec::new() };
+    return Placement { pinned: None };
   }
-  let cores = performance_cores();
-  if !cores.is_empty() && pin_thread_to(&cores) {
-    log::debug!("[ore] burst worker pinned to cpus {cores:?}");
-    Placement { cores }
+  let thread = ThreadRef::current();
+  if thread.place(Cores::Fast) {
+    log::debug!("[ore] burst worker pinned to the fast cores");
+    Placement { pinned: Some(thread) }
   } else {
-    Placement { cores: Vec::new() }
+    Placement { pinned: None }
   }
 }
 
@@ -292,48 +299,182 @@ fn thread_util_min(util: u32) -> bool {
   }
 }
 
-/// The cores above the smallest capacity, from the kernel's per-cpu
-/// `cpu_capacity` (Android and Linux): on the Pixel 7 the two mid and two
-/// big cores beside four little ones. Empty on a uniform CPU, where the
-/// files say one capacity, or without the files.
-fn performance_cores() -> Vec<usize> {
+/// Which cores a thread may run on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cores {
+  /// The cores above the smallest capacity (`CoreMap::fast`).
+  Fast,
+  /// Every core this process may use: the scheduler places it.
+  All,
+}
+
+/// A thread of this process, to place it from any other one. Two threads
+/// that run at the same time are never equal. On Android and Linux it is the
+/// kernel's thread id, which a new thread can get once this one ended: drop
+/// it when the thread ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThreadRef {
   #[cfg(any(target_os = "android", target_os = "linux"))]
-  {
-    let max_cpus = std::mem::size_of::<libc::cpu_set_t>() * 8;
-    let mut capacities: Vec<(usize, u32)> = Vec::new();
-    for cpu in 0..max_cpus {
-      let Ok(text) = std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{cpu}/cpu_capacity")) else { break };
-      let Ok(capacity) = text.trim().parse::<u32>() else { break };
-      capacities.push((cpu, capacity));
-    }
-    let Some(least) = capacities.iter().map(|&(_, capacity)| capacity).min() else { return Vec::new() };
-    capacities.iter().filter(|&&(_, capacity)| capacity > least).map(|&(cpu, _)| cpu).collect()
-  }
+  tid: libc::pid_t,
+  // Nothing is placed here: only which thread it is.
   #[cfg(not(any(target_os = "android", target_os = "linux")))]
-  {
-    Vec::new()
+  id: std::thread::ThreadId,
+}
+
+impl ThreadRef {
+  /// The calling thread.
+  pub fn current() -> Self {
+    ThreadRef {
+      // SAFETY: gettid has no preconditions and names the calling thread.
+      #[cfg(any(target_os = "android", target_os = "linux"))]
+      tid: unsafe { libc::gettid() },
+      #[cfg(not(any(target_os = "android", target_os = "linux")))]
+      id: std::thread::current().id(),
+    }
+  }
+
+  /// Let the thread run on `cores` only. Whether it is placed there now: a
+  /// CPU of one kind of core has no fast ones, and its threads are never
+  /// touched; the kernel refuses a set with no core that the thread's cpuset
+  /// allows. Android and Linux on a CPU whose cores report a capacity; false
+  /// elsewhere (macOS and iOS place by the QoS `raise` sets, Windows by its
+  /// own scheduler). A cpuset move takes the placement away (see
+  /// `Placement`), and a thread inherits its spawner's (see `release`).
+  pub fn place(self, cores: Cores) -> bool {
+    core_map().place(self, cores)
   }
 }
 
-/// Pin the calling thread to `cores` (Android and Linux; false elsewhere).
+/// Give the calling thread every core, when a thread on the fast cores
+/// started it: a thread inherits its spawner's affinity, and a worker that
+/// did would compete with the frame threads for the cores they were given,
+/// and stay there when they leave. (`released` is for a start that is not
+/// ours, a child process or a library's thread.) A thread a frame-building thread can
+/// start calls it first, unless it takes a placement of its own;
+/// `spawn_worker` does.
+pub fn release() {
+  core_map().place(ThreadRef::current(), Cores::All);
+}
+
+/// Start the worker thread `name` that runs `work`, on every core whatever
+/// its spawner's placement (`release`). How this workspace starts a thread
+/// that is not a frame thread and has no need of its own (a stack size, a
+/// placement).
+pub fn spawn_worker<T: Send + 'static>(
+  name: impl Into<String>,
+  work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
+  std::thread::Builder::new().name(name.into()).spawn(move || {
+    release();
+    work()
+  })
+}
+
+/// Run `start` with the calling thread on every core, then put its affinity
+/// back. For a child process and for a call in which a library starts a
+/// thread (SDL's audio and camera devices): both inherit the affinity of the
+/// calling thread and have no first statement of ours to `release` in.
+pub fn released<T>(start: impl FnOnce() -> T) -> T {
+  core_map().released(start)
+}
+
+/// The cores of this machine by what they can do. `fast` is empty on a
+/// uniform CPU and where the kernel does not say.
+pub(crate) struct CoreMap {
+  all: Vec<usize>,
+  fast: Vec<usize>,
+}
+
+impl CoreMap {
+  /// The map of a CPU with these cores and capacities. The fast cores are
+  /// those above the smallest capacity: the mid and the big ones of a CPU
+  /// with three clusters.
+  pub(crate) fn new(capacities: &[(usize, u32)]) -> Self {
+    let least = capacities.iter().map(|&(_, capacity)| capacity).min().unwrap_or(0);
+    CoreMap {
+      all: capacities.iter().map(|&(core, _)| core).collect(),
+      fast: capacities.iter().filter(|&&(_, capacity)| capacity > least).map(|&(core, _)| core).collect(),
+    }
+  }
+
+  #[cfg(test)]
+  pub(crate) fn fast(&self) -> &[usize] {
+    &self.fast
+  }
+
+  pub(crate) fn place(&self, thread: ThreadRef, cores: Cores) -> bool {
+    if self.fast.is_empty() {
+      return false;
+    }
+    set_affinity(
+      thread,
+      match cores {
+        Cores::Fast => &self.fast,
+        Cores::All => &self.all,
+      },
+    )
+  }
+
+  pub(crate) fn released<T>(&self, start: impl FnOnce() -> T) -> T {
+    let thread = ThreadRef::current();
+    let before = if self.fast.is_empty() { Vec::new() } else { affinity(thread) };
+    if before.is_empty() || !self.place(thread, Cores::All) {
+      return start();
+    }
+    let started = start();
+    set_affinity(thread, &before);
+    started
+  }
+}
+
+/// This machine's cores, from the kernel's per-cpu `cpu_capacity` (Android
+/// and Linux): on the Pixel 7 the two mid and two big cores beside four
+/// little ones. Read once. Empty without the files. On Linux only the cores
+/// the process was started on count (its main thread's affinity, which
+/// nothing here changes), so a `taskset` holds. Android has no such choice,
+/// and its answer would be the scheduling group of the moment.
+fn core_map() -> &'static CoreMap {
+  static MAP: OnceLock<CoreMap> = OnceLock::new();
+  MAP.get_or_init(|| {
+    #[cfg_attr(not(any(target_os = "android", target_os = "linux")), allow(unused_mut))]
+    let mut capacities: Vec<(usize, u32)> = Vec::new();
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    for core in 0..CPU_SET_CORES {
+      let Ok(text) = std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{core}/cpu_capacity")) else { break };
+      let Ok(capacity) = text.trim().parse::<u32>() else { break };
+      capacities.push((core, capacity));
+    }
+    #[cfg(target_os = "linux")]
+    {
+      // SAFETY: getpid has no preconditions; the process id is the main
+      // thread's thread id.
+      let started_on = affinity(ThreadRef { tid: unsafe { libc::getpid() } });
+      capacities.retain(|(core, _)| started_on.is_empty() || started_on.contains(core));
+    }
+    CoreMap::new(&capacities)
+  })
+}
+
+/// How many cores a `cpu_set_t` can name.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+const CPU_SET_CORES: usize = std::mem::size_of::<libc::cpu_set_t>() * 8;
+
+/// Let `thread` run on `cores` only (Android and Linux; false elsewhere).
 /// Whether the kernel took it: it refuses a set with no core the thread's
-/// cpuset allows (EINVAL, logged at debug).
-fn pin_thread_to(cores: &[usize]) -> bool {
+/// cpuset allows (EINVAL) and a thread that ended (ESRCH), both logged at
+/// debug.
+pub(crate) fn set_affinity(thread: ThreadRef, cores: &[usize]) -> bool {
   #[cfg(any(target_os = "android", target_os = "linux"))]
   {
     // SAFETY: cpu_set_t is a plain bit array; all zeroes is the empty set.
     let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-    // SAFETY: CPU_ZERO and CPU_SET write only bits of the live `set`; each
-    // core comes from `performance_cores`, below the set's capacity.
-    unsafe {
-      libc::CPU_ZERO(&mut set);
-      for &cpu in cores {
-        libc::CPU_SET(cpu, &mut set);
-      }
+    for &core in cores.iter().filter(|&&core| core < CPU_SET_CORES) {
+      // SAFETY: CPU_SET writes one bit of the live `set`, inside its size.
+      unsafe { libc::CPU_SET(core, &mut set) };
     }
     // SAFETY: the kernel reads size_of::<cpu_set_t>() bytes from the live
-    // `set` and changes only the calling thread (pid 0).
-    if unsafe { libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set) } != 0 {
+    // `set` and changes only the affinity of the thread `tid`.
+    if unsafe { libc::sched_setaffinity(thread.tid, std::mem::size_of::<libc::cpu_set_t>(), &set) } != 0 {
       log::debug!("[ore] sched_setaffinity({cores:?}) refused: {}", std::io::Error::last_os_error());
       return false;
     }
@@ -341,7 +482,30 @@ fn pin_thread_to(cores: &[usize]) -> bool {
   }
   #[cfg(not(any(target_os = "android", target_os = "linux")))]
   {
-    let _ = cores;
+    let _ = (thread, cores);
     false
+  }
+}
+
+/// The cores `thread` may run on; empty when the kernel does not say, and
+/// off Android and Linux.
+pub(crate) fn affinity(thread: ThreadRef) -> Vec<usize> {
+  #[cfg(any(target_os = "android", target_os = "linux"))]
+  {
+    // SAFETY: cpu_set_t is a plain bit array; all zeroes is the empty set.
+    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    // SAFETY: the kernel writes at most size_of::<cpu_set_t>() bytes into
+    // the live `set`.
+    if unsafe { libc::sched_getaffinity(thread.tid, std::mem::size_of::<libc::cpu_set_t>(), &mut set) } != 0 {
+      log::debug!("[ore] sched_getaffinity failed: {}", std::io::Error::last_os_error());
+      return Vec::new();
+    }
+    // SAFETY: CPU_ISSET reads one bit of the live `set`, inside its size.
+    (0..CPU_SET_CORES).filter(|&core| unsafe { libc::CPU_ISSET(core, &set) }).collect()
+  }
+  #[cfg(not(any(target_os = "android", target_os = "linux")))]
+  {
+    let _ = thread;
+    Vec::new()
   }
 }
