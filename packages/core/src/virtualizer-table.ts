@@ -358,8 +358,9 @@ export function neededRows(
  * this frame measured at that end (`fresh`), or all of `had` without one. When
  * none of `had` is needed any more, they count from the offset to both sides.
  * `batch` says which one of the frame this is: rows that came out smaller than
- * the mean before can do so again, and the rounds of a frame are few, so the
- * second one counts them at half of it, the third one at a third.
+ * the mean before can do so again, and the rounds of a frame are few, so they
+ * count as the mean over the square of it: a few rows too many in a frame that
+ * would else show a hole.
  */
 export function fillWindow(
   table: SizeTable,
@@ -395,11 +396,12 @@ export function fillWindow(
     }
     return index
   }
+  let doubt = batch * batch
   let ahead = lead + sizeBefore(table, start) - (offset - overscan)
   let behind = offset + viewport + overscan - (lead + sizeBefore(table, end))
   return {
-    start: Math.min(needs.start, fill(start - 1, -1, ahead, beside(had.start, 1) / batch) + 1),
-    end: Math.max(needs.end, fill(end, 1, behind, beside(had.end - 1, -1) / batch)),
+    start: Math.min(needs.start, fill(start - 1, -1, ahead, beside(had.start, 1) / doubt) + 1),
+    end: Math.max(needs.end, fill(end, 1, behind, beside(had.end - 1, -1) / doubt)),
   }
 }
 

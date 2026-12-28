@@ -307,7 +307,7 @@ test("fillWindow goes on with rows like the measured ones beside them", () => {
   // 320 px left: 4 rows by the estimate, 16 by their neighbours.
   expect(fill(from, from + 400)).toEqual({ start: 500, end: 520 })
   // The next ones of a frame leave less to the guess.
-  expect(fill(from, from + 400, 2)).toEqual({ start: 500, end: 536 })
+  expect(fill(from, from + 400, 2)).toEqual({ start: 500, end: 568 })
   // At both ends, and within the list.
   expect(fill(from - 200, from + 100)).toEqual({ start: 490, end: 505 })
   expect(fill(from, 1e6)).toEqual({ start: 500, end: 1000 })
