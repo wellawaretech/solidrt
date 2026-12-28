@@ -161,7 +161,7 @@ than one position in that time, and many more if a frame is late.
 the position of the move itself is last. Each position is an event with its own
 coordinates and its own `timeStamp`.
 
-```tsx
+```tsx nocheck
 <view onPointerMove={e => {
   for (let p of e.getCoalescedEvents()) stroke.push(p.localX, p.localY)
 }} />

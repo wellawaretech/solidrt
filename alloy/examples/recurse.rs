@@ -237,9 +237,19 @@ fn main() {
           if pointer_type == PointerType::Mouse {
             mouse = Some(((pointer_type, pointer_id), (x, y)));
           }
-          for ev in router
-            .dispatch(&tree, InputEvent::PointerMove { pointer_id, pointer_type, x, y, dx: 0.0, dy: 0.0, modifiers: m })
-          {
+          for ev in router.dispatch(
+            &tree,
+            InputEvent::PointerMove {
+              pointer_id,
+              pointer_type,
+              x,
+              y,
+              dx: 0.0,
+              dy: 0.0,
+              modifiers: m,
+              coalesced: Vec::new(),
+            },
+          ) {
             dirty |= handle(&mut tree, &ev, &mut toggle);
           }
         }
