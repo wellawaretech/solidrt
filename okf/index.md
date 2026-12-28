@@ -441,11 +441,10 @@ Shaped, not started.
   forge compresses and decompresses gzip, deflate and brotli streams but
   cannot open a zip or a tar or decode zstd, so an app that downloads a
   content pack has to ship its own reader in JavaScript.
-- **[Find why the asset stage test file runs near its bound on Windows](backlog/asset-stage-test-near-its-bound-on-windows.md)** [2026-12-23]
-  packages/cli/tests/asset-stage.test.ts did not finish inside sol test's 120
-  s file bound on the Windows PC on 2026-12-23, while each of its tests passes
-  alone and the whole file takes about 30 s on Linux; time each test there and
-  find what is slow on Windows.
+- **[Find why the asset stage test file is slow on Windows](backlog/asset-stage-test-slow-on-windows.md)** [2026-12-23]
+  packages/cli/tests/asset-stage.test.ts takes twice as long on Windows as on
+  Linux in CI, and took more than 120 s on the Windows PC on 2026-12-23; time
+  each test there and find what is slow on Windows.
 - **[The mixer has one effect and no meters - a per-bus effect chain, levels out, a tap on the mix](backlog/audio-mixer-effects-and-metering.md)** [2026-12-23]
   The mixer has clips, streams, sinks, buses, fades, pan, rate, spatial
   parameters and a low-pass for occlusion, but no other effect (reverb, EQ,
@@ -1207,10 +1206,6 @@ Shaped, not started.
   the parent's environment, opens a console window when a GUI host on Windows
   starts a console program, cannot be given a terminal, and a job queued on
   the worker pool cannot be cancelled.
-- **[Make a test's window size land reliably](backlog/test-window-size-flaky.md)** [2026-11-04]
-  An app test with { size } sometimes mounts at the run's window (1280x720)
-  instead of the size it set; seen twice in CI on "a size alone keeps scale
-  1", while the same commit passes on rerun.
 - **[Bidirectional text in the owned layout](backlog/text-bidi.md)** [2026-08-17]
   The owned text engine places wrap units on a line in logical order and
   treats "start" as left, so RTL rich text spanning styled runs on one line,
@@ -3957,6 +3952,10 @@ Finished, kept for the reasoning.
   mounts at that window, built on a headless window that is a framebuffer the
   raster thread owns rather than the EGL surface, so the size is an allocation
   and not a platform question.
+- **[Make a test's window size land reliably](done/test-window-size-flaky.md)** [2026-12-28]
+  An app test with { size } sometimes mounts at the run's window (1280x720)
+  instead of the size it set; seen four times in CI on "a size alone keeps
+  scale 1", while the same commit passes on rerun.
 - **[Drop what text kept from its layer era](done/text-after-direct-draw.md)** [2026-11-19]
   Since text draws straight into the frame (own-renderer stage 2), several
   parts of the text path still follow the layer model; a paint change reshapes

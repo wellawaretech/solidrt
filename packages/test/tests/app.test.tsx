@@ -4,7 +4,7 @@
 // verbs beneath it, on plain host elements.
 
 import { test, expect } from "../src/index.ts"
-import { createSignal, displayScale, setFocus, windowSize } from "@solidrt/core"
+import { createSignal, displayScale, onResize, setFocus, windowSize } from "@solidrt/core"
 import { openFiles } from "flux:dialog"
 import { setWindow } from "sol:test"
 
@@ -681,6 +681,24 @@ test("a size alone keeps scale 1", async app => {
   expect(root.find({ text: "narrow" }).visible).toBe(true)
   expect(root.pixels()).toMatchObject({ width: 500, height: 400 })
 }, { size: [500, 400] })
+
+test("a test has the run's window from its first line, ahead of the mount", () => {
+  expect(windowSize()).toEqual({ width: 1280, height: 720 })
+  expect(displayScale()).toBe(1)
+})
+
+test("a sized test has its own window there", () => {
+  expect(windowSize()).toEqual({ width: 500, height: 400 })
+  expect(displayScale()).toBe(2)
+}, { size: [500, 400], scale: 2 })
+
+test("a size that is the run's own is no resize for the app", async app => {
+  let widths: number[] = []
+  onResize(size => widths.push(size.width))
+  await app.mount(() => <Shell />)
+  await app.frame()
+  expect(widths).toEqual([1280])
+}, { size: [1280, 720] })
 
 test("the window is set before the first frame, in whole pixels", async app => {
   expect(() => setWindow(101, 100, 1.5)).toThrow("not a whole number of pixels")

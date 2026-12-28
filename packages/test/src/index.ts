@@ -1026,8 +1026,9 @@ async function mountUi(ui: () => unknown, verb: string): Promise<number> {
     root = win.id
     return win
   })
-  // The window builds its first frame on its size, which the engine may
-  // not have been told yet.
+  // The app has its window (see `test`). Core draws the first frame on it two
+  // microtasks after the render: this wait is one of them, the async returns
+  // to the test are the others.
   await windowReady()
   return root
 }
@@ -1276,16 +1277,22 @@ export function test(
   fn: (app: TestApp) => void | Promise<void>,
   options: TestOptions = {},
 ): void {
-  register(name, () => {
+  register(name, async () => {
+    // The window's size reaches the engine as an event. A body that ran ahead
+    // of it would read a 0 x 0 window, and an app that mounted there would
+    // render at that size first; on a display the size is there from the
+    // start. The run's own size comes first, then the one the test sets.
+    await windowReady()
     if (options.fps !== undefined) setFrameRate(options.fps)
+    if (options.touch !== undefined) setPlatformTouch(options.touch)
+    if (options.pointsPerMm !== undefined) setPointsPerMm(options.pointsPerMm)
     if (options.size !== undefined || options.scale !== undefined) {
       let size = options.size
       if (size !== undefined && (!Array.isArray(size) || size.length !== 2))
         throw new TypeError("test: size is [width, height], like { size: [390, 844] }")
       setWindow(size?.[0] ?? null, size?.[1] ?? null, options.scale ?? null)
+      await windowReady()
     }
-    if (options.touch !== undefined) setPlatformTouch(options.touch)
-    if (options.pointsPerMm !== undefined) setPointsPerMm(options.pointsPerMm)
     return fn(app)
   })
 }

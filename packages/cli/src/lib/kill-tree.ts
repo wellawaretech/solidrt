@@ -1,7 +1,7 @@
 // Kill a process and every process below it, from bun, which has no group
 // or job kill to use: the launcher, when the dev server did not exit within
-// its grace; the test runner, at a file's timeout; a bun flow, for an
-// asset stage that did not stop. Playwright's two forms: `taskkill /T /F`
+// its grace; the test runner, when a file's process reports no more; a bun
+// flow, for an asset stage that did not stop. Playwright's two forms: `taskkill /T /F`
 // on Windows, which walks the parent links itself; a `ps -A -o pid=,ppid=`
 // walk and SIGKILL to each elsewhere. The flux side stops its children
 // through their groups (lib/stop-tree.ts); this is bun's last resort.

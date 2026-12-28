@@ -8,9 +8,9 @@ import type { BuiltAsset } from "../types/assets"
 import { fail } from "../lib/fail"
 import { projectEntry } from "../lib/mode"
 import { requireBinary } from "../lib/util"
-import { killTree } from "../lib/kill-tree"
 import { remapPositions } from "../server/remap"
 import { discover, TEST_FILE, TESTS_DIR, type Tree } from "./discover"
+import { followHost } from "./host-process"
 import { FAILURES_DIR, publishFailures, runDir } from "./run-dir"
 
 // sol test: run the test files of a project on the runtime the code ships
@@ -38,14 +38,12 @@ const APP_MODULE = /^sol:|^runtime:|^flux:(rendertree|camera|microphone|audio|gp
 // test on the dev client.
 const LAYERS = ["flux", "app"] as const
 type Layer = (typeof LAYERS)[number]
-// Marks a stdout line as a record of the test host's, not something a
-// native library printed. It starts with a control character (the ASCII
-// record separator) so that nothing prints it by accident.
-const RECORD_PREFIX = "\x1esol-test "
-// How long one file may run before its process is stopped. A safety cap
-// against a wedged process, which the host's own cap per test cannot see;
-// not a wait.
-const FILE_TIMEOUT_MS = 120_000
+// How long a file's process may go without a record (the file loaded, a
+// test ended) before it is stopped. A safety cap against a wedged process,
+// which the host's own cap per test cannot see, so it is well above that
+// one (flux's DEFAULT_TIMEOUT); not a bound on the file, which takes as long
+// as its tests do on the machine it runs on.
+const STALL_TIMEOUT_MS = 120_000
 
 /**
  * One test's result, with what its engine logged while it ran and, for a
@@ -230,18 +228,6 @@ function workingDir(file: string): string {
   return basename(dir) === TESTS_DIR ? dirname(dir) : dir
 }
 
-async function lines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  let decoder = new TextDecoder()
-  let rest = ""
-  for await (let chunk of stream) {
-    rest += decoder.decode(chunk, { stream: true })
-    let parts = rest.split("\n")
-    rest = parts.pop()!
-    for (let line of parts) onLine(line)
-  }
-  if (rest !== "") onLine(rest)
-}
-
 async function runFile(file: string, filter: string | undefined, seed: number | undefined, only: Layer | undefined): Promise<FileOutcome> {
   let outcome: FileOutcome = { tests: [], output: [], error: null, skipped: false }
   let unbundled = (log: string) => {
@@ -313,13 +299,6 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
     })
   }
   let maps = map ? { [ENTRY_MODULE]: map } : null
-  let timedOut = false
-  let timer = setTimeout(() => {
-    timedOut = true
-    // With what the test started: a file past its time takes its processes
-    // with it.
-    killTree(proc.pid)
-  }, FILE_TIMEOUT_MS)
 
   // What a test logged arrives inside its record; a line that is no record
   // is something the process printed beside them.
@@ -327,12 +306,8 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
   let failed: string[] = []
   let loaded = false
   let done = false
-  let onLine = (line: string) => {
-    if (!line.startsWith(RECORD_PREFIX)) {
-      outcome.output.push(remapPositions(line, maps))
-      return
-    }
-    let record = JSON.parse(line.slice(RECORD_PREFIX.length)) as RunRecord
+  let onRecord = (json: string) => {
+    let record = JSON.parse(json) as RunRecord
     if (record.type === "result") {
       outcome.tests.push({ ...record.result, output: remap(record.result.output) })
     } else if (record.type === "loaded") {
@@ -345,9 +320,11 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
       done = true
     }
   }
-  let stderr: string[] = []
-  await Promise.all([lines(proc.stdout, onLine), lines(proc.stderr, (line) => stderr.push(line)), proc.exited])
-  clearTimeout(timer)
+  let { stalled, stderr } = await followHost(proc, {
+    stallMs: STALL_TIMEOUT_MS,
+    onRecord,
+    onOutput: (line) => outcome.output.push(remapPositions(line, maps)),
+  })
   // The stage goes with the next run; the snapshots in it stay.
   let failures = stage === null ? null : { from: join(stage, FAILURES_DIR), to: publishFailures(workingDir(file), testName(file), stage) }
 
@@ -373,7 +350,7 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
 
   let last = outcome.tests.at(-1)?.name
   let after = last === undefined ? "before its first test reported" : `after "${last}"`
-  if (timedOut) outcome.error = `The file did not finish within ${FILE_TIMEOUT_MS / 1000} s and was stopped ${after}`
+  if (stalled) outcome.error = `The file reported nothing for ${STALL_TIMEOUT_MS / 1000} s and was stopped ${after}`
   else if (failed.length > 0) {
     // An uncaught error is in the output already; the host's own reason (a
     // file that timed out or never finished loading) is only here.

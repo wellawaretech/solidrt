@@ -95,7 +95,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 - **Android** (2): [make-goals-and-dist-profile](../backlog/make-goals-and-dist-profile.md) [verify], [tty-repl-platform-runs](../backlog/tty-repl-platform-runs.md) [verify]
 - **two networks** (1): [p2p-relay-across-nats](../backlog/p2p-relay-across-nats.md) [decide]
 - **Play Console** (1): [play-store-aab](../backlog/play-store-aab.md) [ready]
-- **CI** (1): [test-window-size-flaky](../backlog/test-window-size-flaky.md) [investigate]
+- **CI** (1): [test-window-size-flaky](../done/test-window-size-flaky.md) [investigate]
 - **headset** (1): [vr-openxr](../horizon/vr-openxr.md) [decide]
 
 ## Investigations (18)
@@ -116,7 +116,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 - [polyline-points-write-cost](../backlog/polyline-points-write-cost.md): TV; profile first
 - [snapshot-outside-window-empty](../backlog/snapshot-outside-window-empty.md): desktop; repro and a test first
 - [stats-window-frames-zero](../backlog/stats-window-frames-zero.md): tablet; not reproduced
-- [test-window-size-flaky](../backlog/test-window-size-flaky.md): CI
+- [test-window-size-flaky](../done/test-window-size-flaky.md): CI
 - [text-multi-child-replacement](../backlog/text-multi-child-replacement.md): desktop; repro first
 
 ## Parked (16)
@@ -215,7 +215,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [render-data-and-output-safety](../backlog/render-data-and-output-safety.md) | devloop | ready | - | S |  |
 | [runtime-sourcemap-remap](../done/runtime-sourcemap-remap.md) | devloop | parked | - | M | explicitly not unless server remap fails |
 | [snapshot-diff-helper](../backlog/snapshot-diff-helper.md) | devloop | ready | - | S |  |
-| [test-window-size-flaky](../backlog/test-window-size-flaky.md) | devloop | investigate | CI | S |  |
+| [test-window-size-flaky](../done/test-window-size-flaky.md) | devloop | investigate | CI | S |  |
 | [watch-settle-asset-write-bursts](../backlog/watch-settle-asset-write-bursts.md) | devloop | ready | - | S |  |
 | [xdg-storage-layout](../backlog/xdg-storage-layout.md) | devloop | decide | - | M |  |
 | [core-docs-generated-props](../backlog/core-docs-generated-props.md) | docs | ready | - | M |  |

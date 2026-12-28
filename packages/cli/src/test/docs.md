@@ -118,8 +118,10 @@ These also make a test fail:
 | a test that is not complete after 30 seconds, also in a synchronous loop | the test fails with a timeout |
 | a test that waits for a promise that nothing can settle | the test fails immediately |
 
-Thus, a test that never ends cannot pass. If a test fails, the exit code of the
-command is not zero.
+Thus, a test that never ends cannot pass. The full time of a file has no
+limit. If a file completes no test for 120 seconds, the command stops the file
+and continues with the next file. If a test fails or a file is stopped, the
+exit code of the command is not zero.
 
 The line of a file shows the time of its tests. The last line shows the time of
 the full run. `--durations` lists the time of every test. Use it to find a test
