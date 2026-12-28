@@ -2,12 +2,15 @@
 title: A virtualized list for long scrolling content
 description: A long list mounts a node tree for every row, because the only shape is a For in a ScrollView. The plan - first the runtime parts (the live scroll offset, a shift of a running scroll track, element resize and scroll events, post-layout rounds), then a headless virtualizer in core and a VirtualList in components that composes ScrollView; rows are measured and the offset is corrected in the frame that mounts them. Approved 2026-12-27; the components' Text gets cheaper to mount first.
 created: 2026-12-27
+completed: 2026-12-28
 ---
 
 # A virtualized list for long scrolling content
 
-State: approved by the maintainer on 2026-12-27, being built on
-`lane/virtual-list`. Both probes ran; the TV is not read (see "Findings").
+Built on `lane/virtual-list`, approved by the maintainer on 2026-12-27. The
+readings and the look are at the end of "Findings". What a fling still lacked
+on the tablet was not in the list:
+[frame-thread-on-fast-cores](../backlog/frame-thread-on-fast-cores.md).
 
 ## Problem
 
@@ -931,6 +934,32 @@ Appended during the work.
   table, the skin and the scroll handle, against the tests: 101 are found. The
   two that are not are the two of the point above that change the cost alone.
 
+- **Step B5: the readings.** Release players, production bundle, rows of two
+  texts in mixed heights that nobody tells the list. A drag brings one row in
+  and lets one go about every sixth frame.
+
+  | Reading | Tablet | TV |
+  |---|---|---|
+  | `VirtualList` mounts 100 / 1,000 / 10,000 rows, JS, ms | 35 / 39 / 47 | - / 30 / 40 |
+  | a plain `<For>` mounts 1,000 rows, JS, ms | 1,167 | 4,020 |
+  | nodes, at any length / plain at 1,000 | 143 / 10,008 | 121 / 10,008 |
+  | relayout for a new width, list / plain at 1,000, ms | 15 / 89 | 7 / 287 |
+  | drag, frame p95, list, ms | 16.3 to 17.8 | 7.8 to 8.9 |
+  | the same rows swapped in a plain list, frame p95, ms | 14.2 to 15.5 | 6.8 to 7.7 |
+  | the drag before the two fix rounds, frame p95, ms | 32 to 35 | 19 to 20 |
+  | drag, missed presents, list / plain swap | 7 to 10 of 86 / 4 to 5 of 88 | 0 / 0 |
+  | 130 px per frame, frame p95, ms | 16.8 | 14.6 |
+
+  A jump to a row far away takes about 0.1 s on the tablet by the clock, before
+  and after the redesign. The frame shows it only since the redesign: before,
+  the same work ran ahead of the frame.
+- **Step B5: the look.** The maintainer saw no jumping row and no blank band to
+  report, but much stutter in a fast fling on the tablet. The thread that builds
+  the frames was on a fast core in 2 of 70 samples. Kept on the fast cores by a
+  throwaway build, the same flings ran at 46 to 57 frames per second against 18
+  to 54, and the maintainer called the difference huge. That is a change for
+  every app and an item of its own (see the top).
+
 ## Decided during the work
 
 After the review of stage A.
@@ -1223,11 +1252,21 @@ After the third review of stage B.
   backward went on forward. `scrollBy` still counts from `offset()`, as its docs
   say.
 
-Open, older than this item and the same without a virtual list: content that
-gets shorter under a glide or behind a wheel leaves the painted offset past the
-range, and the view glides back over a blank band. Browsers clamp the painted
-offset at once. This is a change of every `ScrollView`, so the maintainer
-decides it.
+Older than this item and the same without a virtual list: content that gets
+shorter under a glide leaves the painted offset past the range
+([scroll-range-shrinks-in-motion](../backlog/scroll-range-shrinks-in-motion.md)).
+
+After the look of the maintainer.
+
+- **Rows of unknown height stay**, decided by the maintainer. A list of known
+  heights only would be much shorter, and it would mount its rows at the same
+  cost.
+- **No reused rows, read again.** A throwaway version, whose rows took other
+  items in place, showed the right rows in the right places and made 14 rows in
+  340 frames. Real flings over the example ran at 46 and 47 frames per second
+  with it and at 38, 45 and 48 without it. The gain of a reused row (1 to 2 ms
+  of JS against 4 to 8) is lost in the frame of a fling. A larger overscan (600
+  to 2,400 px) did not mend the fling either.
 
 ## Related
 

@@ -318,10 +318,9 @@ Rules, in order of leverage:
    such a container to hundreds of blocks.
 
 11. A long list costs its mount, not its scroll. Paint visits only what the
-   viewport shows, but every row of a `<For>` is built once: small rows of two
-   texts took 0.28 s for 100, 2.3 s for 1,000 on a mid-range 2020 tablet,
-   and 7 s and 1.1 GB for 10,000 on a desktop. From about a hundred rows on
-   mount only the rows near the viewport: `VirtualList` in
+   viewport shows, but every row of a `<For>` is built once, and with a
+   thousand rows the user waits for it. From about a hundred rows on mount
+   only the rows near the viewport: `VirtualList` in
    @solidrt/components, or `createVirtualizer` in core under a skin of your
    own. Its cost per frame is that of the rows that come into the window,
    so keep the row itself light: a template string (`` {`Row ${n}`} ``) is

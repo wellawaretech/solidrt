@@ -157,14 +157,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
-- **[A virtualized list for long scrolling content](plans/virtualized-list.md)** [2026-12-27]
-  A long list mounts a node tree for every row, because the only shape is a
-  For in a ScrollView. The plan - first the runtime parts (the live scroll
-  offset, a shift of a running scroll track, element resize and scroll events,
-  post-layout rounds), then a headless virtualizer in core and a VirtualList
-  in components that composes ScrollView; rows are measured and the offset is
-  corrected in the frame that mounts them. Approved 2026-12-27; the
-  components' Text gets cheaper to mount first.
 - **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
   Four items, started 2026-12-21 as the first half of a wave split in two -
   the asset build stage (the app names source files, the dev server and the
@@ -692,6 +684,13 @@ Shaped, not started.
   run against a synthetic vsync grid; stage 1, the harness in alloy's tests,
   is what remains. Stage 2 became the cadence hold and stage 3 was superseded
   by the refresh count (both 2026-09-21).
+- **[The frame-building thread runs on the slow cores, and a fling stutters](backlog/frame-thread-on-fast-cores.md)** [2026-12-28]
+  On an Android tablet with fast and slow cores the UI thread spends a fling
+  on the slow ones while the fast ones idle, so frames are late, and the
+  cadence hold then drops to 20 frames per second; pinned to the fast cores
+  the same flings run at 46 to 57 frames per second. Find the placement policy
+  for the frame threads, with its knob and observable, and what the hold
+  should do in a short motion.
 - **[Gamepad rumble](backlog/gamepad-haptics.md)** [2026-08-30]
   gamepads() is a read-only snapshot; there is no path from the app back to
   the pad, so a collision, a landing or an engine can be seen and heard but
@@ -1120,6 +1119,12 @@ Shaped, not started.
   "Back to a list screen remounts it, so its scroll offset and focused row are
   lost; each stack entry should own a keyed store that lives while the entry
   is on the stack, with ScrollView opting in and focus restored on pop."
+- **[Content that gets shorter under a scroll shows a blank band](backlog/scroll-range-shrinks-in-motion.md)** [2026-12-28]
+  When the content of a ScrollView gets shorter near its end while the view
+  glides, or just after a wheel, the painted offset lies past the new range
+  and the view glides back over an empty area for up to 14 frames; browsers
+  clamp the painted offset at once. Decide to do the same, for every
+  ScrollView.
 - **[Secure storage for small secrets](backlog/secure-storage.md)** [2026-12-27]
   An app that stays signed in can keep its token only in a file (flux:fs with
   private true at best), because nothing reaches the platform's secret store;
@@ -4205,6 +4210,14 @@ Finished, kept for the reasoning.
   enters, exits, stagger and layout slides always run at rate 1; add the same
   timeScale to the render tree and make the surface one model across core, 2d
   and 3d, changing the spatial side where that is what consistency needs.
+- **[A virtualized list for long scrolling content](done/virtualized-list.md)** [2026-12-28]
+  A long list mounts a node tree for every row, because the only shape is a
+  For in a ScrollView. The plan - first the runtime parts (the live scroll
+  offset, a shift of a running scroll track, element resize and scroll events,
+  post-layout rounds), then a headless virtualizer in core and a VirtualList
+  in components that composes ScrollView; rows are measured and the offset is
+  corrected in the frame that mounts them. Approved 2026-12-27; the
+  components' Text gets cheaper to mount first.
 - **[A JS-bound app under VsyncLocked gets two frame signals per present](done/vsync-locked-js-bound-double-signal.md)** [2026-09-21]
   When the JS thread builds a frame for longer than the fallback deadline
   (~1.6 periods), FrameRelease gives the in-flight window up, idle Ticks
