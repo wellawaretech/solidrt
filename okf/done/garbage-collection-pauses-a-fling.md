@@ -2,14 +2,16 @@
 title: A garbage collection stops the JS thread for 60 to 80 ms, and can cost a fling
 description: QuickJS collects its cycles in one pass on the JS thread, when the heap has grown by half; on an Android tablet that is one gap of 80 to 99 ms in every few swipes of a list. The runtime collects when the app is at rest, with a bound on the growth for an app that never rests; the app can choose, ask for a collection and see each one; and a lift reads the raw positions of the finger, so that a late frame does not end a fling.
 created: 2026-12-28
+completed: 2026-12-28
 ---
 
 # A garbage collection stops the JS thread for 60 to 80 ms, and can cost a fling
 
 Found on 2026-12-28 on the SM-T500 with
-[frame-thread-on-fast-cores](../done/frame-thread-on-fast-cores.md). It is about
-every app, not about lists. **State: approved on
-2026-12-28, being built.**
+[frame-thread-on-fast-cores](frame-thread-on-fast-cores.md). It is about
+every app, not about lists. The plan was approved, built and
+measured on the same day; the maintainer flung the list on the tablet and
+approved the result.
 
 The hardest requirement: no motion pays for a collection, and the heap of an app
 that never rests stays bounded, without a change to the engine. A prototype of

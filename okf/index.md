@@ -110,13 +110,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "Implements the update-mechanism research: data-root resolution, a
   hardlinked version store with dev-push-as-install and offline relaunch,
   assets in the manifest, then signed OTA."
-- **[A garbage collection stops the JS thread for 60 to 80 ms, and can cost a fling](plans/garbage-collection-pauses-a-fling.md)** [2026-12-28]
-  QuickJS collects its cycles in one pass on the JS thread, when the heap has
-  grown by half; on an Android tablet that is one gap of 80 to 99 ms in every
-  few swipes of a list. The runtime collects when the app is at rest, with a
-  bound on the growth for an app that never rests; the app can choose, ask for
-  a collection and see each one; and a lift reads the raw positions of the
-  finger, so that a late frame does not end a fling.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
@@ -2603,6 +2596,13 @@ Finished, kept for the reasoning.
   the same flings run at 46 to 57 frames per second. The default becomes high
   performance (the frame threads on the fast cores), an app can choose low
   power; the mechanism is a pin to the fast cores.
+- **[A garbage collection stops the JS thread for 60 to 80 ms, and can cost a fling](done/garbage-collection-pauses-a-fling.md)** [2026-12-28]
+  QuickJS collects its cycles in one pass on the JS thread, when the heap has
+  grown by half; on an Android tablet that is one gap of 80 to 99 ms in every
+  few swipes of a list. The runtime collects when the app is at rest, with a
+  bound on the growth for an app that never rests; the app can choose, ask for
+  a collection and see each one; and a lift reads the raw positions of the
+  finger, so that a late frame does not end a fling.
 - **[Gaussian splat rendering](done/gaussian-splats.md)** [2026-09-27]
   Captured 3DGS scenes (phone scans, photogrammetry successors) are a growing
   content class nothing here can display. The viewer is proven by a probe

@@ -256,7 +256,7 @@ The readings of the built version are in
 ## Open points
 
 None. The gap that a garbage collection leaves is an item of its own:
-[garbage-collection-pauses-a-fling](../plans/garbage-collection-pauses-a-fling.md).
+[garbage-collection-pauses-a-fling](garbage-collection-pauses-a-fling.md).
 
 ## Done looks like
 

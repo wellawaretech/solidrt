@@ -75,4 +75,4 @@ most of the time flawless". The recording: 58.8 frames per second, the hold at 1
 no series of late frames, and ten single gaps of 66 to 84 ms (four more of 48 to
 50, three of them right after one of the ten). Their length is that of the garbage
 collections profiled before; this recording was not profiled. That is
-[garbage-collection-pauses-a-fling](../plans/garbage-collection-pauses-a-fling.md).
+[garbage-collection-pauses-a-fling](../done/garbage-collection-pauses-a-fling.md).
