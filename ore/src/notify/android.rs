@@ -8,7 +8,7 @@
 //! through the wake receiver and the activity, through the host
 //! (`super::tapped`), never through this arm.
 
-use jni::objects::{JObjectArray, JString, JValue};
+use jni::objects::JValue;
 
 use super::{Kind, Notification, NotifyError, Sound};
 
@@ -40,20 +40,6 @@ fn sound_number(sound: Sound) -> i32 {
   }
 }
 
-/// A Java `String[]` of `strings`, in order.
-fn java_string_array<'local, 's>(
-  env: &mut jni::Env<'local>,
-  strings: impl ExactSizeIterator<Item = &'s str>,
-) -> Result<JObjectArray<'local, JString<'local>>, jni::errors::Error> {
-  let empty = env.new_string("")?;
-  let array = JObjectArray::<JString>::new(env, strings.len(), &empty)?;
-  for (i, s) in strings.enumerate() {
-    let element = env.new_string(s)?;
-    array.set_element(env, i, &element)?;
-  }
-  Ok(array)
-}
-
 /// Show `notification` as the platform presents `kind` now (see the
 /// module doc). `NotAllowed` when the person turned notifications off for
 /// the app (Android would drop the post silently).
@@ -63,8 +49,8 @@ pub(super) fn post(notification: &Notification, kind: Kind) -> Result<(), Notify
     let title = env.new_string(notification.title.as_str())?;
     let body = env.new_string(notification.body.as_str())?;
     let actions = &notification.actions;
-    let ids = java_string_array(env, actions.iter().map(|action| action.id.as_str()))?;
-    let labels = java_string_array(env, actions.iter().map(|action| action.label.as_str()))?;
+    let ids = crate::android::java_string_array(env, actions.iter().map(|action| action.id.as_str()))?;
+    let labels = crate::android::java_string_array(env, actions.iter().map(|action| action.label.as_str()))?;
     let opens = env.new_boolean_array(actions.len())?;
     let flags: Vec<bool> = actions.iter().map(|action| action.opens).collect();
     opens.set_region(env, 0, &flags)?;

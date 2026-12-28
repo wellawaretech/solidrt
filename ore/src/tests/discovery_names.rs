@@ -37,7 +37,7 @@ fn resolved(host: &str, port: u16, value: &str, addresses: &[&str]) -> Resolved 
 fn shown(table: &Table) -> Vec<String> {
   let line = |service: crate::discovery::Service| {
     let addresses: Vec<String> = service.addresses.iter().map(ToString::to_string).collect();
-    format!("{}:{} {} {}", service.host, service.port, service.txt[0].1, addresses.join(","))
+    format!("{}:{} {} {}", service.host.unwrap_or_default(), service.port, service.txt[0].1, addresses.join(","))
   };
   table.services().into_iter().map(line).collect()
 }
@@ -126,7 +126,7 @@ fn a_service_that_stays_silent_goes_and_comes_back() {
   let (mut names, mut table, mut now) = start();
   names.seen("C", now, &mut table);
   let mut answer = |answer: Option<Resolved>, names: &mut Names, table: &mut Table| {
-    now += LATER;
+    now = names.next_due().expect("asked again");
     assert_eq!(names.due(now).as_deref(), Some("C"));
     names.resolved("C", answer, now, table);
     shown(table).len()
@@ -138,6 +138,28 @@ fn a_service_that_stays_silent_goes_and_comes_back() {
   assert_eq!(answer(None, &mut names, &mut table), 1);
   assert_eq!(answer(None, &mut names, &mut table), 0, "two in a row");
   assert_eq!(answer(good(), &mut names, &mut table), 1);
+}
+
+#[test]
+fn a_service_that_stays_silent_is_asked_ever_less_until_it_is_seen_again() {
+  let (mut names, mut table, start) = start();
+  let mut now = start;
+  names.seen("C", now, &mut table);
+  let mut waits = Vec::new();
+  for _ in 0..12 {
+    names.due(now);
+    names.resolved("C", None, now, &mut table);
+    let next = names.next_due().expect("asked again");
+    waits.push((next - now).as_secs());
+    now = next;
+  }
+  assert_eq!(waits[..4], [15, 30, 60, 120]);
+  assert_eq!(waits[9..], [3840, 3840, 3840]);
+  now += Duration::from_secs(1);
+  names.due(now);
+  names.resolved("C", None, now, &mut table);
+  names.seen("C", now, &mut table);
+  assert_eq!(names.next_due(), Some(now));
 }
 
 #[test]

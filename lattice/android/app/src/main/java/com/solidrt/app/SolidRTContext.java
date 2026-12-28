@@ -783,4 +783,35 @@ public final class SolidRTContext {
             return false;
         }
     }
+
+    // Service discovery (SolidRTDiscovery; ore discovery/android.rs).
+
+    public static boolean discoveryWatches() {
+        return SolidRTDiscovery.watches();
+    }
+
+    public static int discoveryAdvertise(Context context, long id, String type, String name, int port, String[] keys, String[] values) {
+        return SolidRTDiscovery.advertise(context, id, type, name, port, keys, values);
+    }
+
+    public static int discoveryBrowse(Context context, long id, String type) {
+        return SolidRTDiscovery.browse(context, id, type);
+    }
+
+    public static int discoveryWatch(Context context, long id, String type, String name, long network) {
+        return SolidRTDiscovery.watch(context, id, type, name, network);
+    }
+
+    // `network` is not used: it is not known where this is called.
+    public static int discoveryResolve(Context context, long id, String type, String name, long network) {
+        return SolidRTDiscovery.resolve(context, id, type, name);
+    }
+
+    public static void discoveryResetResolver() {
+        SolidRTDiscovery.resetResolver();
+    }
+
+    public static void discoveryStop(long id) {
+        SolidRTDiscovery.stop(id);
+    }
 }

@@ -37,7 +37,7 @@ pub(super) const MAX_TXT_BYTES: usize = 8 * 1024;
 /// whatever else tells its reports of one name apart).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Scope {
-  pub interface: u32,
+  pub interface: u64,
   pub family: u8,
 }
 
@@ -97,8 +97,10 @@ impl Record {
     self.port != 0 && !self.addresses.is_empty()
   }
 
+  /// Of the loopback interface. macOS has a link-local address on it too, so
+  /// one loopback address tells.
   fn loopback(&self) -> bool {
-    self.addresses.iter().all(|address| address.ip.is_loopback())
+    self.addresses.iter().any(|address| address.ip.is_loopback())
   }
 }
 
@@ -109,8 +111,9 @@ pub struct Service {
   pub name: String,
   /// The service type, as `_mygame._tcp`.
   pub service_type: String,
-  /// The host's name, as `printer.local`.
-  pub host: String,
+  /// The host's name, as `printer.local`; None where the platform does not
+  /// tell it (Android before 16).
+  pub host: Option<String>,
   pub port: u16,
   /// At least one, in the order to try them.
   pub addresses: Vec<Address>,
@@ -231,7 +234,7 @@ impl Table {
     Some(Service {
       name: name.to_string(),
       service_type: self.service_type.clone(),
-      host: newest.host.clone(),
+      host: Some(newest.host.clone()).filter(|host| !host.is_empty()),
       port: newest.port,
       addresses,
       txt: newest.txt.clone(),
@@ -259,6 +262,21 @@ pub(crate) fn next_event(reported: &mut BTreeMap<String, Service>, now: &[Servic
     }
   }
   None
+}
+
+/// The strings of a TXT record as on the wire, each after a byte with its
+/// length; what does not fit is left out.
+#[cfg_attr(not(any(test, target_os = "android", target_os = "macos", target_os = "ios")), allow(dead_code))]
+pub(crate) fn txt_strings(mut record: &[u8]) -> Vec<&[u8]> {
+  let mut strings = Vec::new();
+  while let Some((length, rest)) = record.split_first() {
+    let Some((string, rest)) = rest.split_at_checked(usize::from(*length)) else {
+      break;
+    };
+    strings.push(string);
+    record = rest;
+  }
+  strings
 }
 
 /// The attributes in the TXT strings of a received service: a key without

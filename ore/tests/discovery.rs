@@ -1,8 +1,9 @@
 //! Service discovery against the service of the OS, on the network this
-//! machine is on (Linux: Avahi, Windows: its DNS Client). It fails where
-//! that service does not run: a skipped test would hide a broken arm. Each
-//! test has a service type of its own, so runs side by side do not meet.
-#![cfg(any(target_os = "linux", target_os = "windows"))]
+//! machine is on (Linux: Avahi, Windows: its DNS Client, macOS:
+//! mDNSResponder). It fails where that service does not run: a skipped test
+//! would hide a broken arm. Each test has a service type of its own, so runs
+//! side by side do not meet.
+#![cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 
 use std::future::Future;
 use std::process::{Command, Stdio};
@@ -90,7 +91,7 @@ fn a_service_is_found_whole_and_lost_when_it_closes() {
     let service = found(&mut events, &name).await;
     assert_eq!(service.service_type, service_type);
     assert_eq!(service.port, PORT);
-    assert!(service.host.ends_with(".local"), "{}", service.host);
+    assert!(service.host.as_ref().is_some_and(|host| host.ends_with(".local")), "{:?}", service.host);
     assert!(!service.addresses.is_empty());
     let mut txt = service.txt.clone();
     txt.sort();
@@ -113,23 +114,34 @@ fn a_browse_that_starts_later_finds_what_is_there() {
 }
 
 #[test]
-fn a_taken_name_gives_the_second_another() {
+fn a_taken_name_gives_one_of_the_two_another() {
   block_on(async {
     let (one, two, service_type) = (Session::new(), Session::new(), unique_type());
     let first = advertise(&one, offer(&service_type, Some("Same"), PORT)).await;
     let second = advertise(&two, offer(&service_type, Some("Same"), PORT + 1)).await;
-    assert_eq!(first.name(), "Same");
-    assert_ne!(second.name(), "Same");
+    // macOS registers both at once and changes one some seconds later.
+    let (before_first, before_second) = (first.name(), second.name());
+    if before_first == before_second {
+      let changed = async {
+        tokio::select! {
+          name = first.renamed(before_first) => name,
+          name = second.renamed(before_second) => name,
+        }
+      };
+      tokio::time::timeout(TIMEOUT, changed).await.expect("another name in time").expect("both run");
+    }
+    assert_ne!(first.name(), second.name());
+    assert!(first.name() == "Same" || second.name() == "Same");
     let browser = browse(&one, &service_type).await;
     let mut events = browser.events();
-    let mut ports = Vec::new();
-    while ports.len() < 2 {
-      if let Event::Found(service) = next(&mut events).await {
-        ports.push((service.name, service.port));
-      }
+    let wanted = [(first.name(), PORT), (second.name(), PORT + 1)];
+    let all_there = |services: Vec<Service>| {
+      let there = |(name, port): &(String, u16)| services.iter().any(|s| s.name == *name && s.port == *port);
+      services.len() == wanted.len() && wanted.iter().all(there)
+    };
+    while !all_there(browser.services()) {
+      next(&mut events).await;
     }
-    ports.sort();
-    assert_eq!(ports, [("Same".to_string(), PORT), (second.name(), PORT + 1)]);
   });
 }
 

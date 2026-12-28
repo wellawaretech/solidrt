@@ -2,8 +2,8 @@
 //! which ask the DNS Client service, the responder of the system.
 //!
 //! The answers come on threads of the system. Each callback turns what it
-//! gets into owned data, frees it, and posts it to the one thread of this
-//! arm (`ore-discovery`), which does the rest. A callback carries an id and
+//! gets into owned data, frees it, and posts it to the thread of this arm
+//! (`worker`), which does the rest. A callback carries an id and
 //! never a pointer: one that comes late, after a cancel or a stop, names a
 //! request that is no longer in the thread's tables, and is dropped. What a
 //! request points to is kept until its last callback.
@@ -34,9 +34,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr::null;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows_sys::core::{PCWSTR, PWSTR};
@@ -46,6 +44,7 @@ use windows_sys::Win32::System::SystemInformation::{ComputerNameDnsHostname, Get
 
 use super::names::{DnsRecord, Names, Resolved};
 use super::table::{txt_entries, MAX_TXT_ENTRIES};
+use super::worker::{next_id, Mailbox, Request, Worker};
 use super::{AdvertisementFacts, BrowserFacts, DiscoveryError, Offer, Running};
 use crate::availability::Availability;
 
@@ -90,36 +89,15 @@ enum Message {
   Registered(usize, u32, Option<String>),
 }
 
-static THREAD: OnceLock<Sender<Message>> = OnceLock::new();
+static MAILBOX: Mailbox<Message> = Mailbox::new();
 
-/// Post `message`, starting the thread with the first one.
 fn post(message: Message) -> Result<(), DiscoveryError> {
-  let sender = THREAD.get_or_init(|| {
-    let (sender, receiver) = channel();
-    let spawned = std::thread::Builder::new().name("ore-discovery".to_string()).spawn(move || Worker::run(receiver));
-    if let Err(e) = spawned {
-      // The receiver went with the closure: every call answers Unavailable.
-      log::info!("[ore] The discovery thread could not start: {e}");
-    }
-    sender
-  });
-  sender.send(message).map_err(|_| DiscoveryError::Unavailable)
+  MAILBOX.post::<Dnsapi>(message)
 }
 
-/// The id of the next request; 0 is none.
-fn next_id() -> usize {
-  static NEXT: AtomicUsize = AtomicUsize::new(1);
-  NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Stops its request when dropped.
-struct Request(usize);
-
-impl Drop for Request {
-  fn drop(&mut self) {
-    // No thread: nothing runs.
-    let _ = post(Message::Stop(self.0));
-  }
+fn request(id: usize) -> Running {
+  // No thread: nothing runs.
+  Box::new(Request { id, stop: |id| drop(post(Message::Stop(id))) })
 }
 
 pub(super) fn probe() -> Availability {
@@ -129,13 +107,13 @@ pub(super) fn probe() -> Availability {
 pub(super) fn advertise(offer: Offer, facts: Arc<AdvertisementFacts>) -> Result<Running, DiscoveryError> {
   let id = next_id();
   post(Message::Advertise(id, offer, facts))?;
-  Ok(Box::new(Request(id)))
+  Ok(request(id))
 }
 
 pub(super) fn browse(service_type: &str, facts: Arc<BrowserFacts>) -> Result<Running, DiscoveryError> {
   let id = next_id();
   post(Message::Browse(id, service_type.to_string(), facts))?;
-  Ok(Box::new(Request(id)))
+  Ok(request(id))
 }
 
 // ---- the thread --------------------------------------------------------------
@@ -216,35 +194,16 @@ struct Registration {
   cancel: Box<DNS_SERVICE_CANCEL>,
 }
 
-struct Worker {
+#[derive(Default)]
+struct Dnsapi {
   browses: HashMap<usize, Browse>,
   queries: HashMap<usize, Query>,
   resolves: HashMap<usize, Resolve>,
   registrations: HashMap<usize, Registration>,
 }
 
-impl Worker {
-  fn run(messages: Receiver<Message>) {
-    let mut worker = Worker {
-      browses: HashMap::new(),
-      queries: HashMap::new(),
-      resolves: HashMap::new(),
-      registrations: HashMap::new(),
-    };
-    loop {
-      let message = match worker.next_time() {
-        None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
-        Some(time) => messages.recv_timeout(time.saturating_duration_since(Instant::now())),
-      };
-      match message {
-        Ok(message) => worker.take(message),
-        Err(RecvTimeoutError::Timeout) => {}
-        // The sender is a static: never.
-        Err(RecvTimeoutError::Disconnected) => return,
-      }
-      worker.tick();
-    }
-  }
+impl Worker for Dnsapi {
+  type Message = Message;
 
   fn take(&mut self, message: Message) {
     match message {
@@ -270,7 +229,6 @@ impl Worker {
     }
   }
 
-  /// When `tick` has something to do next.
   fn next_time(&self) -> Option<Instant> {
     let browses =
       self.browses.values().filter(|browse| browse.facts.is_some()).flat_map(|b| [b.restart, b.names.next_due()]);
@@ -309,7 +267,9 @@ impl Worker {
       }
     }
   }
+}
 
+impl Dnsapi {
   fn stop(&mut self, id: usize) {
     if let Some(browse) = self.browses.get_mut(&id) {
       browse.facts = None;

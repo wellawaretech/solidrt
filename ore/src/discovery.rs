@@ -4,8 +4,9 @@
 //! beside the OS's shares its port badly, answers for the same host name,
 //! and is not allowed on iOS (okf/plans/service-discovery.md).
 //!
-//! The arms: Avahi over D-Bus (`linux`, Linux and the BSDs) and the DNS-SD
-//! calls of Windows (`windows`).
+//! The arms: Avahi over D-Bus (`linux`, Linux and the BSDs), the
+//! DNS-SD calls of Windows (`windows`), `NsdManager` (`android`) and `dns_sd`
+//! (`apple`, macOS and iOS).
 //!
 //! An arm reports facts and nothing else. For a browse it reports names and
 //! records, and one table (`table`) makes the services, so found, changed
@@ -28,12 +29,20 @@ mod local;
 #[cfg(any(test, target_os = "windows", target_os = "android"))]
 pub(crate) mod names;
 pub(crate) mod table;
+#[cfg(all(not(test), any(target_os = "windows", target_os = "android", target_os = "macos", target_os = "ios")))]
+mod worker;
 
 #[cfg(all(not(test), not(any(target_os = "windows", target_os = "macos", target_os = "android", target_os = "ios"))))]
 #[path = "discovery/linux.rs"]
 mod arm;
 #[cfg(all(not(test), target_os = "windows"))]
 #[path = "discovery/windows.rs"]
+mod arm;
+#[cfg(all(not(test), target_os = "android"))]
+#[path = "discovery/android.rs"]
+mod arm;
+#[cfg(all(not(test), any(target_os = "macos", target_os = "ios")))]
+#[path = "discovery/apple.rs"]
 mod arm;
 
 use std::collections::BTreeMap;
@@ -582,7 +591,7 @@ pub(crate) fn probe() -> Availability {
 
 /// No arm here: each comes with its platform. The unit tests have none
 /// either: a test reaches no network but a session's own.
-#[cfg(any(test, target_os = "macos", target_os = "android", target_os = "ios"))]
+#[cfg(test)]
 mod arm {
   use std::sync::Arc;
 

@@ -65,8 +65,11 @@ declare module "flux:discovery" {
     name: string
     /** The service type, for example `"_mygame._tcp"`. */
     type: string
-    /** The name of the host, for example `"desk.local"`. */
-    host: string
+    /**
+     * The name of the host, for example `"desk.local"`. `null` where the
+     * platform does not give it: Android before 16.
+     */
+    host: string | null
     port: number
     /**
      * The addresses of the host, at least one, IPv4 first. A link-local

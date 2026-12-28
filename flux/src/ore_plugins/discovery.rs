@@ -444,7 +444,10 @@ impl<'js> IntoJs<'js> for ServiceJs {
     let object = Object::new(ctx.clone())?;
     define_field(&object, "name", service.name)?;
     define_field(&object, "type", service.service_type)?;
-    define_field(&object, "host", service.host)?;
+    match service.host {
+      Some(host) => define_field(&object, "host", host)?,
+      None => define_field(&object, "host", Value::new_null(ctx.clone()))?,
+    }
     define_field(&object, "port", service.port)?;
     define_field(&object, "addresses", JsArray(service.addresses.iter().map(ToString::to_string).collect()))?;
     let txt = Object::new(ctx.clone())?;

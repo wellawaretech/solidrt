@@ -4219,6 +4219,7 @@ dependencies = [
  "block2",
  "cc",
  "crossterm",
+ "dispatch2",
  "iana-time-zone",
  "jni 0.22.5",
  "khronos-egl",

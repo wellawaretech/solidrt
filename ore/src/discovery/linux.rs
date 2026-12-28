@@ -626,7 +626,7 @@ async fn browse_once(
 
 fn scope_of(interface: i32, family: i32) -> Scope {
   // Both are small numbers of the daemon's, or -1 for "any".
-  Scope { interface: interface.max(0) as u32, family: family.max(0) as u8 }
+  Scope { interface: interface.max(0) as u64, family: family.max(0) as u8 }
 }
 
 /// Keep `item` resolved: its record, again when it changes, for as long as
@@ -676,7 +676,8 @@ async fn resolve_once(
         if host.get_or_insert_with(|| found.5.clone()) != &found.5 {
           return Ok(Resolved::OtherHost);
         }
-        let address = found.7.parse::<IpAddr>().ok().and_then(|ip| Address::seen_on(ip, Some(scope.interface)));
+        let address =
+          found.7.parse::<IpAddr>().ok().and_then(|ip| Address::seen_on(ip, u32::try_from(scope.interface).ok()));
         let record = Record {
           host: found.5.trim_end_matches('.').to_string(),
           port: found.8,

@@ -31,7 +31,7 @@ pub fn main(argc: i32, argv: *mut *mut i8, program: crate::Program) -> i32 {
     false,
     dev_server,
     crate::manifest::AppFonts::default(),
-    Vec::new(),
+    crate::manifest::Declared::default(),
     storage,
     Vec::new(),
     program,

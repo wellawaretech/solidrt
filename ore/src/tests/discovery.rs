@@ -96,7 +96,7 @@ fn a_name_taken_by_another_host_is_the_new_owners() {
   table.record("Same", LAN, record("two.local", 4245, &["192.0.2.2"]));
   assert_eq!(reader.read(&table), ["~Same:4245"]);
   let service = &table.services()[0];
-  assert_eq!((service.host.as_str(), service.addresses[0].ip), ("two.local", ip("192.0.2.2")));
+  assert_eq!((service.host.as_deref(), service.addresses[0].ip), (Some("two.local"), ip("192.0.2.2")));
   // Its resolver fails, though its name never goes.
   table.record_gone("Same", LOOPBACK);
   table.gone("Same", LAN);
@@ -122,6 +122,21 @@ fn a_service_of_this_machine_only_is_reached_by_loopback() {
   table.seen("a", LOOPBACK);
   table.record("a", LOOPBACK, record("h", 80, &["127.0.0.1"]));
   assert_eq!(table.services()[0].addresses[0].ip, ip("127.0.0.1"));
+}
+
+// What macOS gives for a service of its own.
+#[test]
+fn the_link_local_address_of_the_loopback_interface_goes_with_it() {
+  let mut table = table();
+  table.seen("a", LOOPBACK);
+  let mut own = record("h", 80, &["127.0.0.1", "::1"]);
+  own.addresses.extend(Address::seen_on(ip("fe80::1"), Some(1)));
+  table.record("a", LOOPBACK, own);
+  assert_eq!(table.services()[0].addresses.len(), 3);
+  table.seen("a", LAN);
+  table.record("a", LAN, record("h", 80, &["192.0.2.1"]));
+  let addresses: Vec<String> = table.services()[0].addresses.iter().map(ToString::to_string).collect();
+  assert_eq!(addresses, ["192.0.2.1"]);
 }
 
 #[test]

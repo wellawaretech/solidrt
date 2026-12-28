@@ -19,6 +19,11 @@ use super::table::{Address, Record, Scope, Table};
 /// service at that rate.
 const RESOLVE_AGAIN: Duration = Duration::from_secs(15);
 
+/// How often the wait of a silent service doubles: from `RESOLVE_AGAIN` to
+/// about an hour. A device that sleeps can stay listed for that long, and
+/// Android spends seconds and a connection on each try.
+const MAX_DOUBLINGS: u32 = 8;
+
 /// The resolves in a row that may fail before a service is no longer shown.
 /// One lost packet is common on Wi-Fi.
 const MAX_SILENT: u32 = 2;
@@ -28,6 +33,7 @@ const SCOPE: Scope = Scope { interface: 0, family: 0 };
 /// The answer of one resolve.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Resolved {
+  /// "" where the platform does not tell it.
   pub host: String,
   pub port: u16,
   /// None where the platform gives them another way (`DnsRecord::Text`).
@@ -93,7 +99,8 @@ struct Known {
 
 impl Known {
   fn at_host(&mut self, host: &str, port: u16) {
-    if !self.host.eq_ignore_ascii_case(host) {
+    // With no name to go by, the addresses of before may be another host's.
+    if host.is_empty() || !self.host.eq_ignore_ascii_case(host) {
       self.v4.clear();
       self.v6.clear();
       self.interface = None;
@@ -242,7 +249,6 @@ impl Names {
       return;
     };
     known.running = false;
-    known.due = Some(if std::mem::take(&mut known.again) { now } else { now + RESOLVE_AGAIN });
     match answer {
       Some(answer) => {
         known.silent = 0;
@@ -266,5 +272,7 @@ impl Names {
         }
       }
     }
+    let wait = RESOLVE_AGAIN * 2u32.pow(known.silent.saturating_sub(1).min(MAX_DOUBLINGS));
+    known.due = Some(if std::mem::take(&mut known.again) { now } else { now + wait });
   }
 }
